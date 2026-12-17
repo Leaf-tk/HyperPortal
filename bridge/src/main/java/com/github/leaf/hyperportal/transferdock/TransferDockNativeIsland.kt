@@ -170,6 +170,9 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                 xposed.hook(dispatch).setId("hyperportal-dock-native-drag").intercept { chain ->
                     val window = chain.thisObject as? View
                     if (window?.javaClass?.name != WINDOW_VIEW) return@intercept chain.proceed()
+                    // A hot reload can happen after PluginFactory created its context.
+                    // Recover the real plug-in loader from its live window as well.
+                    if (panelIsCurrent == null) bind(xposed, window.javaClass.classLoader, dock)
                     val event = chain.args[0] as? DragEvent ?: return@intercept chain.proceed()
                     val controller = dock.get() ?: return@intercept chain.proceed()
                     if (event.action == DragEvent.ACTION_DRAG_STARTED) {
@@ -296,6 +299,7 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                         if (handled == true) null else chain.proceed()
                     }
                     installed[real] = Unit
+                    Log.i(TAG, "Native island bound uid=${android.os.Process.myUid()} interactive=${panelIsCurrent != null}")
                 }
             } catch (_: ClassNotFoundException) {
                 // The plug-in normally loads after SystemUI.

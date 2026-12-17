@@ -8910,8 +8910,9 @@ public final class Bridge {
         }
         int budget = 240;
         int ops = 0;
-        long deadline = SystemClock.uptimeMillis() + 8L;
-        while (!queue.isEmpty() && budget > 0 && ops < 512) {
+        long probeStart = SystemClock.uptimeMillis();
+        long deadline = probeStart + 200L;
+        while (!queue.isEmpty() && budget > 0 && ops < 4096) {
             if ((ops++ & 31) == 0 && SystemClock.uptimeMillis() > deadline) break;
             Object node = queue.poll();
             Integer depthBox = depths.poll();
@@ -9046,6 +9047,7 @@ public final class Bridge {
         }
         PortalLog.i(TAG, "sticker-source-v2 pkg=" + pkg + " view=" + root.getClass().getName()
                 + " nodes=" + seen.size() + " pending=" + queue.size()
+                + " ops=" + ops + " took=" + (SystemClock.uptimeMillis() - probeStart) + "ms"
                 + " paths=" + hint.candidatePaths.size() + " uris=" + hint.candidateUris.size()
                 + " bytes=" + hint.candidateBytes.size() + " hashes=" + hint.hashes.size());
         return hint.isEmpty() ? null : hint;
@@ -12633,7 +12635,6 @@ public final class Bridge {
         return null;
     }
 }
-
 
 
 

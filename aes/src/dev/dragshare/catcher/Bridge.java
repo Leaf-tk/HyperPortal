@@ -8713,6 +8713,16 @@ public final class Bridge {
                 return viewName.contains("Emoji") || viewName.contains("Sticker")
                         || viewName.contains("Emoticon");
             }
+            if ("com.ss.android.ugc.aweme".equals(pkg) || "com.ss.android.ugc.aweme.lite".equals(pkg)) {
+                if (view instanceof ImageView || isImageLikeView(view)) {
+                    if (view instanceof ImageView) {
+                        Drawable d = ((ImageView) view).getDrawable();
+                        PortalLog.i(TAG, "aweme probe candidate view=" + view.getClass().getName()
+                                + " drawable=" + (d == null ? "null" : d.getClass().getName()));
+                    }
+                    return true;
+                }
+            }
             return false;
         } catch (Throwable ignored) {
             return false;
@@ -8730,7 +8740,9 @@ public final class Bridge {
             "getBigMsgUrl", "getRawMsgUrl", "getMd5", "getMD5", "getEmojiInfo",
             "getEmoji", "getFullPath", "getOriginalAbsolutePath", "getThumbAbsolutePath",
             "getEmoticon", "getEmoticonInfo", "getElements", "getElement", "getMd5Bytes",
-            "getLocalFilePath", "getFile", "getAbsolutePath"
+            "getLocalFilePath", "getFile", "getAbsolutePath",
+            "getImageUri", "getController", "getHierarchy", "getTopLevelDrawable",
+            "getControllerBuilder"
     };
 
     private static final class AnimatedClassPlan {
@@ -8811,6 +8823,7 @@ public final class Bridge {
         }
         final ArrayList<String> candidatePaths = new ArrayList<>();
         final ArrayList<Uri> candidateUris = new ArrayList<>();
+        final ArrayList<String> candidateUrls = new ArrayList<>();
         final ArrayList<byte[]> candidateBytes = new ArrayList<>();
         final ArrayList<String> hashes = new ArrayList<>();
         final int[] drawableGeometry;
@@ -8821,8 +8834,8 @@ public final class Bridge {
         }
 
         boolean isEmpty() {
-            return candidatePaths.isEmpty() && candidateUris.isEmpty() && candidateBytes.isEmpty()
-                    && hashes.isEmpty() && drawableGeometry == null;
+            return candidatePaths.isEmpty() && candidateUris.isEmpty() && candidateUrls.isEmpty()
+                    && candidateBytes.isEmpty() && hashes.isEmpty() && drawableGeometry == null;
         }
     }
 
@@ -8908,7 +8921,10 @@ public final class Bridge {
                     || group instanceof android.widget.AdapterView) break;
             tagView = group;
         }
-        int budget = 240;
+        boolean awemeProbe = "com.ss.android.ugc.aweme".equals(pkg)
+                || "com.ss.android.ugc.aweme.lite".equals(pkg);
+        int budget = awemeProbe ? 600 : 240;
+        int maxDepth = awemeProbe ? 8 : 4;
         int ops = 0;
         long probeStart = SystemClock.uptimeMillis();
         long deadline = probeStart + 200L;
@@ -8921,6 +8937,14 @@ public final class Bridge {
                 continue;
             }
             budget--;
+            if (awemeProbe && depth <= maxDepth) {
+                String graphName = node.getClass().getName();
+                if (node instanceof String) {
+                    String graphText = (String) node;
+                    graphName += "=" + graphText.substring(0, Math.min(120, graphText.length()));
+                }
+                PortalLog.d(TAG, "aweme-graph depth=" + depth + " " + graphName);
+            }
             if (node instanceof File) {
                 String path = ((File) node).getAbsolutePath();
                 if (!hint.candidatePaths.contains(path) && hint.candidatePaths.size() < 16) {
@@ -8974,6 +8998,11 @@ public final class Bridge {
             }
             if (node instanceof Uri) {
                 String uriStr = node.toString();
+                if (("http".equals(((Uri) node).getScheme()) || "https".equals(((Uri) node).getScheme()))
+                        && uriStr.length() <= 2048 && hint.candidateUrls.size() < 8
+                        && !hint.candidateUrls.contains(uriStr)) {
+                    hint.candidateUrls.add(uriStr);
+                }
                 if ("content".equals(((Uri) node).getScheme()) && hint.candidateUris.size() < 8
                         && !hint.candidateUris.contains(node)) hint.candidateUris.add((Uri) node);
                 if (uriStr.startsWith("file:") && hint.candidatePaths.size() < 16
@@ -8983,6 +9012,11 @@ public final class Bridge {
                 continue;
             }
             if (node instanceof java.net.URL) {
+                String webUrl = node.toString();
+                if (webUrl.length() <= 2048 && hint.candidateUrls.size() < 8
+                        && !hint.candidateUrls.contains(webUrl)) {
+                    hint.candidateUrls.add(webUrl);
+                }
                 String p = ((java.net.URL) node).getPath();
                 if (!TextUtils.isEmpty(p) && hint.candidatePaths.size() < 16
                         && !hint.candidatePaths.contains(p)) {
@@ -8990,7 +9024,7 @@ public final class Bridge {
                 }
                 continue;
             }
-            if (depth >= 4) {
+            if (depth >= maxDepth) {
                 continue;
             }
             if (node instanceof Context || (node instanceof View && node != root)) continue;
@@ -9049,7 +9083,13 @@ public final class Bridge {
                 + " nodes=" + seen.size() + " pending=" + queue.size()
                 + " ops=" + ops + " took=" + (SystemClock.uptimeMillis() - probeStart) + "ms"
                 + " paths=" + hint.candidatePaths.size() + " uris=" + hint.candidateUris.size()
+                + " web=" + hint.candidateUrls.size()
                 + " bytes=" + hint.candidateBytes.size() + " hashes=" + hint.hashes.size());
+        if (!hint.candidateUrls.isEmpty()) {
+            for (String webUrl : hint.candidateUrls) {
+                PortalLog.i(TAG, "sticker-source-url " + webUrl);
+            }
+        }
         return hint.isEmpty() ? null : hint;
     }
 
@@ -9123,6 +9163,10 @@ public final class Bridge {
                     return new ResolvedAnimation(candidate, null, mime);
                 }
             }
+            for (String webUrl : hint.candidateUrls) {
+                ResolvedAnimation fromUrl = resolveAnimatedUrl(webUrl);
+                if (fromUrl != null) return fromUrl;
+            }
             // Providers can hold the encoded GIF while the view only has a Bitmap.
             if (ctx != null) {
                 for (Uri uri : hint.candidateUris) {
@@ -9170,6 +9214,39 @@ public final class Bridge {
             if (still != null) return still;
         } catch (Throwable throwable) {
             PortalLog.w(TAG, "resolveAnimatedHintOnBg failed", throwable);
+        }
+        return null;
+    }
+
+    private static ResolvedAnimation resolveAnimatedUrl(String url) {
+        if (url == null || url.length() > 2048) return null;
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL parsed = new java.net.URL(url);
+            if (!"http".equals(parsed.getProtocol()) && !"https".equals(parsed.getProtocol())) return null;
+            conn = (java.net.HttpURLConnection) parsed.openConnection();
+            conn.setConnectTimeout(1200);
+            conn.setReadTimeout(2000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            try (InputStream in = conn.getInputStream();
+                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[65536];
+                int count;
+                long total = 0;
+                while ((count = in.read(buffer)) != -1) {
+                    total += count;
+                    if (total > 32L * 1024 * 1024) return null;
+                    bytes.write(buffer, 0, count);
+                }
+                byte[] data = bytes.toByteArray();
+                if (isAnimatedHead(data)) return new ResolvedAnimation(null, data, sniffAnimatedBytesMime(data));
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
         }
         return null;
     }
@@ -12635,10 +12712,6 @@ public final class Bridge {
         return null;
     }
 }
-
-
-
-
 
 
 

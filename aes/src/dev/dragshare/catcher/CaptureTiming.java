@@ -212,6 +212,14 @@ public final class CaptureTiming {
                 || "application/octet-stream".equals(existingNameMime));
     }
 
+    /** Rank encoded sources of the same touched image without decoding their pixels. */
+    public static boolean preferEncodedImage(int width, int height, long bytes,
+            long bestPixels, long bestBytes) {
+        if (width <= 0 || height <= 0 || bytes <= 0) return false;
+        long pixels = (long) width * height;
+        return pixels > bestPixels || (pixels == bestPixels && bytes > bestBytes);
+    }
+
     private static boolean brandEquals(byte[] data, int off, char a, char b, char c, char d) {
         return data[off] == a && data[off + 1] == b && data[off + 2] == c && data[off + 3] == d;
     }

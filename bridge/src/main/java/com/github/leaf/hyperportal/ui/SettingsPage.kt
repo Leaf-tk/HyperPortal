@@ -54,6 +54,9 @@ fun SettingsPage(bottomPadding: Dp) {
     var transferDockIsland by remember {
         mutableStateOf(HyperPortalPreferences.getConfig(context).transferDockIsland)
     }
+    var targetFreeform by remember {
+        mutableStateOf(HyperPortalPreferences.getConfig(context).targetFreeform)
+    }
     var landscapeTrigger by remember {
         mutableStateOf(HyperPortalPreferences.getConfig(context).landscapeTrigger)
     }
@@ -104,6 +107,7 @@ fun SettingsPage(bottomPadding: Dp) {
                 logLevel = config.logLevel
                 dragGlowEnabled = config.dragGlowEnabled
                 transferDockIsland = config.transferDockIsland
+                targetFreeform = config.targetFreeform
                 landscapeTrigger = config.landscapeTrigger
                 edgeScrollMargin = config.edgeScrollMargin
                 longPressDuration = config.longPressDuration
@@ -160,6 +164,20 @@ fun SettingsPage(bottomPadding: Dp) {
                     onCheckedChange = { checked ->
                         dragGlowEnabled = checked
                         HyperPortalPreferences.setDragGlowEnabled(context, checked)
+                    },
+                )
+                SwitchPreference(
+                    title = "小窗打开目标应用",
+                    summary = if (targetFreeform) {
+                        "拖到应用图标松手后，使用小窗打开并接收内容；不支持时普通打开"
+                    } else {
+                        "拖到应用图标松手后，按系统默认方式打开"
+                    },
+                    checked = targetFreeform,
+                    enabled = masterSwitch,
+                    onCheckedChange = { checked ->
+                        targetFreeform = checked
+                        HyperPortalPreferences.setTargetFreeform(context, checked)
                     },
                 )
                 ArrowPreference(

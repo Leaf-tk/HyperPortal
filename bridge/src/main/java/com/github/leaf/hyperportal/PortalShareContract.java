@@ -17,6 +17,8 @@ public final class PortalShareContract {
     public static final String EXTRA_IMAGE_URI = "imageUri";
     public static final String EXTRA_IMAGE_MIME = "imageMime";
     public static final String EXTRA_SHARE_TEXT = "shareText";
+    public static final String EXTRA_TARGET_OPTIONS = "targetOptions";
+    public static final String EXTRA_TARGET_FREEFORM = "targetFreeform";
 
     public static final String PORTAL_PACKAGE = "com.github.leaf.hyperportal";
     public static final String SHARE_PROXY_ACTIVITY =

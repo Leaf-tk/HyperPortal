@@ -217,6 +217,13 @@ public final class PortalSystemUiModule {
         return Looper.myLooper() == Looper.getMainLooper();
     }
 
+    private static Uri ownerSystemUiUri(Uri uri) {
+        if (uri != null && PortalUserRouting.isOwnerSystemUiAuthority(uri.getAuthority())) {
+            return uri.buildUpon().encodedAuthority(SYSUI_PROVIDER_AUTHORITY).build();
+        }
+        return uri;
+    }
+
     private static String extractIncomingName(Uri uri) {
         if (uri == null || !SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
             return null;
@@ -234,6 +241,7 @@ public final class PortalSystemUiModule {
     }
 
     private static boolean awaitIncomingUriReady(Uri uri) {
+        uri = ownerSystemUiUri(uri);
         String name = extractIncomingName(uri);
         if (name == null) {
             return uri != null;
@@ -296,11 +304,11 @@ public final class PortalSystemUiModule {
 
     public static void initSystemUi(XposedInterface xposed, XposedModuleInterface.PackageLoadedParam param) {
         sXposed = xposed;
-        if (isSecondarySystemUiProcess()) {
-            // Only the main SystemUI process owns the portal window and the
-            // FileProvider hooks; a ":xxx" helper process must not install a
-            // second overlay or answer drag broadcasts.
-            PortalLog.i(TAG, "skipping portal overlay in secondary SystemUI process");
+        if (!PortalUserRouting.hostsPortal(android.os.Process.myUid(), Application.getProcessName())) {
+            // Clone-user SystemUI can share the main process name, but has no
+            // visible island plug-in. It must not also consume clone broadcasts.
+            PortalLog.i(TAG, "skipping invisible SystemUI uid=" + android.os.Process.myUid()
+                    + " process=" + Application.getProcessName());
             return;
         }
         try {
@@ -993,6 +1001,16 @@ public final class PortalSystemUiModule {
 
         private final ExecutorService mQrExecutor = previewExecutor("hyperportal-qr");
         private final ExecutorService mImageExecutor = previewExecutor("hyperportal-image");
+        private final ExecutorService mTargetsExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "hyperportal-targets");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private final ExecutorService mIslandExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "hyperportal-island");
+            thread.setDaemon(true);
+            return thread;
+        });
         private final ExecutorService mDropExecutor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "hyperportal-drop");
             thread.setDaemon(true);
@@ -1078,6 +1096,8 @@ public final class PortalSystemUiModule {
             mQrExecutor.shutdownNow();
             mImageExecutor.shutdownNow();
             mDropExecutor.shutdownNow();
+            mTargetsExecutor.shutdownNow();
+            mIslandExecutor.shutdownNow();
             if (mOcrRequest != null) mOcrRequest.cancel();
             if (mTransferDockController != null) mTransferDockController.dispose();
             if (mTransferDockIsland != null) mTransferDockIsland.dispose();
@@ -1341,7 +1361,7 @@ public final class PortalSystemUiModule {
             final String mime = mImageMime;
             final boolean isImage = (mBitmap != null || mHasPreviewBitmap || mImageUri != null);
             final int payloadRevision = mPayloadRevision;
-            executeBackground(() -> {
+            mTargetsExecutor.execute(() -> {
                 long started = SystemClock.uptimeMillis();
                 List<AppTarget> built = null;
                 try {
@@ -1792,7 +1812,7 @@ public final class PortalSystemUiModule {
         private TransferDockIslandController transferDockIsland() {
             if (mTransferDockIsland == null) {
                 mTransferDockIsland = new TransferDockIslandController(
-                        mContext, sHandler, PortalSystemUiModule::executeBackground, this::onTransferDockIslandDrop,
+                        mContext, sHandler, task -> { if (!sDisposed) mIslandExecutor.execute(task); }, this::onTransferDockIslandDrop,
                         (item, clip, x, y) -> onIslandAppBarDrop(item, clip, x, y));
             }
             return mTransferDockIsland;
@@ -1847,7 +1867,7 @@ public final class PortalSystemUiModule {
                     || !clip.getDescription().hasMimeType(PORTAL_DRAG_MIME)) return false;
             // The actual global-drag ClipData is authoritative, not an older ACTION_SHOW.
             ClipData.Item source = clip.getItemAt(0);
-            Uri uri = source.getUri();
+            Uri uri = ownerSystemUiUri(source.getUri());
             String text = source.getText() == null ? null : source.getText().toString();
             if (uri != null) {
                 // startSystemDrag may stage a final bitmap fallback after SHOW's
@@ -1889,7 +1909,7 @@ public final class PortalSystemUiModule {
         private boolean onTransferDockIslandDrop(ClipData clip) {
             if (!mUseTransferDockIsland || !isMasterEnabled() || clip.getItemCount() == 0) return false;
             ClipData.Item item = clip.getItemAt(0);
-            Uri uri = item.getUri();
+            Uri uri = ownerSystemUiUri(item.getUri());
             String text = item.getText() != null ? item.getText().toString() : null;
             if (uri != null) {
                 // AES stages the original in SystemUI before starting the drag.
@@ -2666,6 +2686,24 @@ public final class PortalSystemUiModule {
             sHandler.post(() -> toast(msg));
         }
 
+        private void grantIncomingToSender(String pkg, int uid) {
+            // Identity comes from BroadcastOptions, never a caller-supplied extra.
+            if (uid <= 0 || !isSamePackageUid(uid, pkg)) return;
+            if (PortalUserRouting.userId(uid) == 0) {
+                grantIncomingPrefixToPackage(mContext, pkg);
+                return;
+            }
+            // Context.grantUriPermission always targets the process's own user.
+            // Ask system_server's URI-grants service to target the actual clone.
+            Intent request = new Intent("com.github.leaf.hyperportal.GRANT_CLONE_STAGING");
+            request.setPackage("android");
+            request.putExtra("package", pkg);
+            request.putExtra("source_uid", uid);
+            android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
+            options.setShareIdentityEnabled(true);
+            mContext.sendBroadcast(request, null, options.toBundle());
+        }
+
         public void registerReceivers() {
             IntentFilter filter = new IntentFilter();
             filter.addAction(ACTION_DRAG_STATE);
@@ -2693,7 +2731,19 @@ public final class PortalSystemUiModule {
                     }
                 }
             };
-            mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED);
+            // The receiver lives in owner-user SystemUI; clone apps broadcast
+            // from their own user. Registering only for user 0 silently loses SHOW.
+            try {
+                Method register = Context.class.getMethod("registerReceiverAsUser",
+                        BroadcastReceiver.class, android.os.UserHandle.class, IntentFilter.class,
+                        String.class, Handler.class, int.class);
+                android.os.UserHandle all = (android.os.UserHandle)
+                        android.os.UserHandle.class.getField("ALL").get(null);
+                register.invoke(mContext, mReceiver, all, filter, null, sHandler, Context.RECEIVER_EXPORTED);
+            } catch (ReflectiveOperationException | SecurityException failure) {
+                PortalLog.w(TAG, "Cross-user portal receiver unavailable; owner-user fallback", failure);
+                mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED);
+            }
             // Home-page restart button. Only the HyperPortal app (or the
             // system) may ask SystemUI to recycle itself; the actual kill is
             // posted so the broadcast returns before the process dies.
@@ -2883,7 +2933,7 @@ public final class PortalSystemUiModule {
                 final String requestedPackage = pkg;
                 executeBackground(() -> {
                     if (isSamePackageUid(senderUid, requestedPackage)) {
-                        grantIncomingPrefixToPackage(mContext, requestedPackage);
+                        grantIncomingToSender(requestedPackage, senderUid);
                     }
                 });
                 return;
@@ -2933,16 +2983,15 @@ public final class PortalSystemUiModule {
                 String sourcePkg = intent.getStringExtra("source_package");
                 if (!TextUtils.isEmpty(sourcePkg)) {
                     executeBackground(() -> {
-                        if (isSamePackageUid(senderUid, sourcePkg)) grantIncomingPrefixToPackage(mContext, sourcePkg);
+                        grantIncomingToSender(sourcePkg, senderUid);
                     });
                 }
                 mGallerySavedThisDrag = new java.util.concurrent.atomic.AtomicBoolean();
                 mPayloadRevision++;
                 mPayloadAvailable = true;
                 mIgnoreUntilNextPayload = false;
-                mTargets.clear();
                 mAppTargetsResolved = false;
-                syncIslandAppBarTargets();
+                // Keep the previous targets visible while the new payload builds.
                 if (mTransferDockIsland != null) mTransferDockIsland.prepareAppBarDrag();
                 mText = intent.getStringExtra("viewContent");
                 mBitmap = null;
@@ -2965,7 +3014,7 @@ public final class PortalSystemUiModule {
                 }
                 String uriStr = intent.getStringExtra("imageUri");
                 if (uriStr != null) {
-                    mImageUri = Uri.parse(uriStr);
+                    mImageUri = ownerSystemUiUri(Uri.parse(uriStr));
                 }
                 mDragSourceUri = mImageUri;
                 mImageMime = intent.getStringExtra("imageMimeType");
@@ -2976,7 +3025,8 @@ public final class PortalSystemUiModule {
                         sStagingRegistry.registerPending(stagingName, -1);
                     }
                 }
-                PortalLog.i(TAG, "ACTION_SHOW text=" + (mText == null ? "null" : mText.length())
+                PortalLog.i(TAG, "ACTION_SHOW hostUid=" + android.os.Process.myUid()
+                        + " senderUid=" + senderUid + " text=" + (mText == null ? "null" : mText.length())
                         + " bitmap=" + (mBitmap == null ? "null" : mBitmap.getWidth() + "x" + mBitmap.getHeight())
                         + " previewBytes=" + (mPreviewBytes == null ? 0 : mPreviewBytes.length)
                         + " uri=" + mImageUri + " url=" + mImageUrl + " mime=" + mImageMime);

@@ -1385,27 +1385,22 @@ public final class PortalSystemModule {
         Context context = resolveWmContext(wms);
         if (context == null) return;
 
-        // Match the receiving window's user, including cloned-app tasks. A user-0
-        // grant must not accidentally authorize the main app instead of its clone.
         Object owner = getField(targetWin, "mOwnerUid");
         if (!(owner instanceof Number)) return;
         int targetUid = ((Number) owner).intValue();
         if (targetUid < 0) return;
-        int targetUserId = targetUid / 100000;
-        if (targetUserId != android.os.Process.myUid() / 100000) {
-            Method createContext = Context.class.getMethod("createContextAsUser",
-                    android.os.UserHandle.class, int.class);
-            context = (Context) createContext.invoke(context,
-                    android.os.UserHandle.getUserHandleForUid(targetUid), 0);
-        }
+        int targetUserId = PortalUserRouting.userId(targetUid);
         long identity = android.os.Binder.clearCallingIdentity();
         int granted = 0;
         try {
             for (int i = 0; i < clip.getItemCount(); i++) {
                 Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null && PortalUserRouting.isOwnerSystemUiAuthority(uri.getAuthority())) {
+                    uri = uri.buildUpon().encodedAuthority("com.android.systemui.fileprovider").build();
+                }
                 if (uri == null || !PortalDropGrantPolicy.isOwnFile(
                         uri.getScheme(), uri.getAuthority(), uri.getPathSegments())) continue;
-                context.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                grantPortalUriToUser(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION, targetUserId);
                 granted++;
             }
         } finally {
@@ -2225,7 +2220,13 @@ public final class PortalSystemModule {
                 if (Build.VERSION.SDK_INT >= 29) {
                     shadowBroadcast.addFlags(0x01000000);
                 }
-                context.sendBroadcast(shadowBroadcast);
+                // Only the privileged system process crosses users. The source
+                // Bridge may live in an app-clone user rather than SystemUI's user.
+                Method broadcast = Context.class.getMethod("sendBroadcastAsUser",
+                        Intent.class, android.os.UserHandle.class);
+                android.os.UserHandle all = (android.os.UserHandle)
+                        android.os.UserHandle.class.getField("ALL").get(null);
+                broadcast.invoke(context, shadowBroadcast, all);
             } catch (Throwable throwable) {
                 if (true) {
                     log(PortalLog.WARN, TAG, "notifyPortalState failed: " + throwable);
@@ -2271,14 +2272,69 @@ public final class PortalSystemModule {
         }
     }
 
+    /** Uses the same checked URI-grant path as AMS, with an explicit target user. */
+    private static void grantPortalUriToUser(String pkg, Uri uri, int flags, int targetUserId)
+            throws Exception {
+        ClassLoader loader = sSystemClassLoader != null ? sSystemClassLoader : resolveSystemClassLoader();
+        Class<?> services = Class.forName("com.android.server.LocalServices", false, loader);
+        Class<?> grantsType = Class.forName("com.android.server.uri.UriGrantsManagerInternal", false, loader);
+        Object grants = services.getMethod("getService", Class.class).invoke(null, grantsType);
+        if (grants == null) throw new IllegalStateException("URI grants service unavailable");
+        Intent data = new Intent().setData(uri).setFlags(flags);
+        Method check = grantsType.getMethod("checkGrantUriPermissionFromIntent",
+                Intent.class, int.class, String.class, int.class);
+        Object needed = check.invoke(grants, data, android.os.Process.SYSTEM_UID, pkg, targetUserId);
+        if (needed == null) return; // Target already holds access.
+        for (Method method : grantsType.getMethods()) {
+            if (method.getName().equals("grantUriPermissionUncheckedFromIntent")
+                    && method.getParameterCount() == 2) {
+                method.invoke(grants, needed, null);
+                return;
+            }
+        }
+        throw new NoSuchMethodException("grantUriPermissionUncheckedFromIntent");
+    }
+
+    private static void grantCloneStaging(Context context, Intent intent, int senderUid) {
+        try {
+            int systemUiUid = context.getPackageManager().getApplicationInfo("com.android.systemui", 0).uid;
+            // This action accepts only the SystemUI relay, never a claimed UID.
+            if (senderUid != systemUiUid) return;
+            int uid = intent.getIntExtra("source_uid", -1);
+            String pkg = intent.getStringExtra("package");
+            if (uid < 0 || pkg == null || PortalUserRouting.userId(uid) == 0) return;
+            String[] packages = context.getPackageManager().getPackagesForUid(uid);
+            if (packages == null || !Arrays.asList(packages).contains(pkg)) return;
+            long identity = android.os.Binder.clearCallingIdentity();
+            try {
+                grantPortalUriToUser(pkg,
+                        Uri.parse("content://0@com.android.systemui.fileprovider/hyperportal_incoming/"),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                        PortalUserRouting.userId(uid));
+            } finally {
+                android.os.Binder.restoreCallingIdentity(identity);
+            }
+            log(PortalLog.INFO, TAG, "Clone staging grant uid=" + uid + " package=" + pkg);
+        } catch (Throwable failure) {
+            log(PortalLog.WARN, TAG, "Clone staging grant failed", failure);
+        }
+    }
+
     private static void ensureConfigReceiver(Context ctx) {
         if (sReceiverRegistered || ctx == null) return;
         try {
             IntentFilter filter = new IntentFilter("com.github.leaf.hyperportal.ACTION_CONFIG_CHANGED");
             filter.addAction(ACTION_GRANT_SELFTEST);
+            filter.addAction("com.github.leaf.hyperportal.GRANT_CLONE_STAGING");
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    if (intent != null && "com.github.leaf.hyperportal.GRANT_CLONE_STAGING".equals(intent.getAction())) {
+                        final int senderUid = getSentFromUid();
+                        sNotifyExecutor.execute(() -> grantCloneStaging(context, intent, senderUid));
+                        return;
+                    }
                     if (intent != null && ACTION_GRANT_SELFTEST.equals(intent.getAction())) {
                         runGrantSelfTest(context, intent.getStringExtra("target"),
                                 intent.getStringExtra("file"));
@@ -2395,7 +2451,11 @@ public final class PortalSystemModule {
             if (Build.VERSION.SDK_INT >= 29) {
                 intent.addFlags(0x01000000); // FLAG_RECEIVER_INCLUDE_BACKGROUND
             }
-            ctx.sendBroadcast(intent);
+            Method broadcast = Context.class.getMethod("sendBroadcastAsUser",
+                    Intent.class, android.os.UserHandle.class);
+            android.os.UserHandle all = (android.os.UserHandle)
+                    android.os.UserHandle.class.getField("ALL").get(null);
+            broadcast.invoke(ctx, intent, all);
             log(PortalLog.INFO, TAG, "config snapshot pushed pos=" + sTriggerPosition
                     + " threshold=" + Math.round(sTriggerThreshold * 100));
         } catch (Throwable throwable) {

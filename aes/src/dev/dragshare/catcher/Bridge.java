@@ -118,6 +118,21 @@ public final class Bridge {
     private static final String SYSUI_PROVIDER_AUTHORITY = "com.android.systemui.fileprovider";
     private static final String SYSUI_INCOMING_PREFIX =
             "content://com.android.systemui.fileprovider/hyperportal_incoming/";
+    // SystemUI's staging provider is hosted by the owner user, including when
+    // this bridge is injected into an app-clone process. Keep the user on every
+    // staging/config/commit URI so WMS cannot reinterpret it as the clone user.
+    private static String systemUiIncomingPrefix() {
+        return android.os.Process.myUid() / 100000 == 0 ? SYSUI_INCOMING_PREFIX
+                : "content://0@com.android.systemui.fileprovider/hyperportal_incoming/";
+    }
+
+    private static void sendPortalBroadcast(Context context, Intent intent) {
+        // getSentFromUid is otherwise unavailable to an exported receiver.
+        android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
+        options.setShareIdentityEnabled(true);
+        context.sendBroadcast(intent, null, options.toBundle());
+    }
+
     private static final String ACTION_CONFIG_CHANGED =
             "com.github.leaf.hyperportal.ACTION_CONFIG_CHANGED";
     /**
@@ -284,7 +299,7 @@ public final class Bridge {
             Bundle res = null;
             boolean authoritative = false;
             try (android.database.Cursor cursor = context.getContentResolver().query(
-                    Uri.parse(SYSUI_INCOMING_PREFIX + "__config__"),
+                    Uri.parse(systemUiIncomingPrefix() + "__config__"),
                     null, null, null, null)) {
                 if (cursor != null) {
                     Bundle sysUiConfig = cursor.getExtras();
@@ -382,7 +397,7 @@ public final class Bridge {
             req.setPackage("com.android.systemui");
             req.putExtra("package", context.getPackageName());
             req.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-            context.sendBroadcast(req);
+            sendPortalBroadcast(context, req);
         } catch (Throwable ignored) {
         }
     }
@@ -9321,7 +9336,7 @@ public final class Bridge {
             return;
         }
         try {
-            Uri.Builder b = Uri.parse(SYSUI_INCOMING_PREFIX + "__commit__").buildUpon()
+            Uri.Builder b = Uri.parse(systemUiIncomingPrefix() + "__commit__").buildUpon()
                     .appendQueryParameter("name", cacheName)
                     .appendQueryParameter("ok", ok ? "1" : "0");
             if (!TextUtils.isEmpty(resolvedMime)) {
@@ -9411,7 +9426,7 @@ public final class Bridge {
         if (TextUtils.isEmpty(tentativeMime)) {
             tentativeMime = mimeForStagedFile(name, "application/octet-stream");
         }
-        final Uri cleanUri = Uri.parse(SYSUI_INCOMING_PREFIX + Uri.encode(name));
+        final Uri cleanUri = Uri.parse(systemUiIncomingPrefix() + Uri.encode(name));
         final Uri writeUri = cleanUri.buildUpon().appendQueryParameter("staging", "1").build();
         ParcelFileDescriptor dup = null;
         if (filePfd != null) {
@@ -9618,7 +9633,7 @@ public final class Bridge {
             name = name + suffix;
         }
         name = name.replaceAll("[/\\\\\\x00-\\x1f]", "_");
-        Uri target = Uri.parse(SYSUI_INCOMING_PREFIX + Uri.encode(name));
+        Uri target = Uri.parse(systemUiIncomingPrefix() + Uri.encode(name));
         try {
             if (pfd.getFileDescriptor() != null && pfd.getFileDescriptor().valid()) {
                 try {
@@ -9681,7 +9696,8 @@ public final class Bridge {
     /** True when the URI is already served by SystemUI's staging provider. */
     private static boolean isPortalUri(Uri uri) {
         if (uri == null || !"content".equals(uri.getScheme())) return false;
-        return SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority());
+        return SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority())
+                || ("0@" + SYSUI_PROVIDER_AUTHORITY).equals(uri.getAuthority());
     }
 
     private static String queryDisplayName(Context context, Uri uri) {
@@ -9750,7 +9766,7 @@ public final class Bridge {
         boolean hasAlpha = bitmap.hasAlpha();
         String ext = hasAlpha ? ".png" : ".jpg";
         String name = "drag_" + SystemClock.uptimeMillis() + ext;
-        Uri target = Uri.parse(SYSUI_INCOMING_PREFIX + Uri.encode(name));
+        Uri target = Uri.parse(systemUiIncomingPrefix() + Uri.encode(name));
         OutputStream output = openSystemUiOutput(context, target);
         if (output == null) return null;
         try (OutputStream os = output) {
@@ -10164,7 +10180,7 @@ public final class Bridge {
                 if (!TextUtils.isEmpty(stagedStr)) {
                     imageContentUri = Uri.parse(stagedStr);
                 } else {
-                    imageContentUri = Uri.parse(SYSUI_INCOMING_PREFIX + Uri.encode(imageCacheName));
+                    imageContentUri = Uri.parse(systemUiIncomingPrefix() + Uri.encode(imageCacheName));
                 }
             }
         }
@@ -10177,7 +10193,7 @@ public final class Bridge {
                 if (!TextUtils.isEmpty(stagedStr)) {
                     imageContentUri = Uri.parse(stagedStr);
                 } else {
-                    imageContentUri = Uri.parse(SYSUI_INCOMING_PREFIX + Uri.encode(imageCacheName));
+                    imageContentUri = Uri.parse(systemUiIncomingPrefix() + Uri.encode(imageCacheName));
                 }
             }
             payload.putString("stagedCacheName", imageCacheName);
@@ -10249,7 +10265,7 @@ public final class Bridge {
             if (parcelSize < 0) {
                 PortalLog.w(TAG, "forward SHOW broadcast skipped: parcel exceeds budget");
             } else {
-                context.sendBroadcast(sysUiBroadcast);
+                sendPortalBroadcast(context, sysUiBroadcast);
                 PortalLog.i(TAG, "forward SHOW broadcast sent to SystemUI parcel=" + parcelSize + "B");
             }
         } catch (Throwable throwable) {
@@ -10405,7 +10421,7 @@ public final class Bridge {
             sysUiIntent.putExtra("position", sTriggerPosition);
             sysUiIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             sysUiIntent.setPackage("com.android.systemui");
-            context.sendBroadcast(sysUiIntent);
+            sendPortalBroadcast(context, sysUiIntent);
 
             PortalLog.i(TAG, "notified portal drag state=" + state + " x=" + x + " y=" + y + " pos=" + sTriggerPosition);
         } catch (Throwable t) {

@@ -8740,7 +8740,9 @@ public final class Bridge {
             "getBigMsgUrl", "getRawMsgUrl", "getMd5", "getMD5", "getEmojiInfo",
             "getEmoji", "getFullPath", "getOriginalAbsolutePath", "getThumbAbsolutePath",
             "getEmoticon", "getEmoticonInfo", "getElements", "getElement", "getMd5Bytes",
-            "getLocalFilePath", "getFile", "getAbsolutePath"
+            "getLocalFilePath", "getFile", "getAbsolutePath",
+            "getImageUri", "getController", "getHierarchy", "getTopLevelDrawable",
+            "getControllerBuilder"
     };
 
     private static final class AnimatedClassPlan {
@@ -8918,7 +8920,10 @@ public final class Bridge {
                     || group instanceof android.widget.AdapterView) break;
             tagView = group;
         }
-        int budget = 240;
+        boolean awemeProbe = "com.ss.android.ugc.aweme".equals(pkg)
+                || "com.ss.android.ugc.aweme.lite".equals(pkg);
+        int budget = awemeProbe ? 600 : 240;
+        int maxDepth = awemeProbe ? 8 : 4;
         int ops = 0;
         long probeStart = SystemClock.uptimeMillis();
         long deadline = probeStart + 200L;
@@ -8931,6 +8936,14 @@ public final class Bridge {
                 continue;
             }
             budget--;
+            if (awemeProbe && depth <= maxDepth) {
+                String graphName = node.getClass().getName();
+                if (node instanceof String) {
+                    String graphText = (String) node;
+                    graphName += "=" + graphText.substring(0, Math.min(120, graphText.length()));
+                }
+                PortalLog.d(TAG, "aweme-graph depth=" + depth + " " + graphName);
+            }
             if (node instanceof File) {
                 String path = ((File) node).getAbsolutePath();
                 if (!hint.candidatePaths.contains(path) && hint.candidatePaths.size() < 16) {
@@ -9000,7 +9013,7 @@ public final class Bridge {
                 }
                 continue;
             }
-            if (depth >= 4) {
+            if (depth >= maxDepth) {
                 continue;
             }
             if (node instanceof Context || (node instanceof View && node != root)) continue;
@@ -12645,7 +12658,6 @@ public final class Bridge {
         return null;
     }
 }
-
 
 
 

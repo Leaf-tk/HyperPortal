@@ -212,6 +212,80 @@ public final class CaptureTiming {
                 || "application/octet-stream".equals(existingNameMime));
     }
 
+    /** Static descriptors and filenames may point to GIF thumbnails, not originals. */
+    public static boolean shouldProbeEncodedSource(boolean imageView, boolean hasHint,
+            boolean hasSourcePath, boolean animatedDescriptor) {
+        return imageView && !hasHint && !hasSourcePath && !animatedDescriptor;
+    }
+
+    /** Extract an exact content hash from a getter value or a source's leaf filename. */
+    public static String imageSourceHash(String source) {
+        if (source == null || source.length() > 512) return null;
+        int query = source.indexOf('?');
+        String name = query < 0 ? source : source.substring(0, query);
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".gif") || lower.endsWith(".webp")) {
+            name = name.substring(0, name.lastIndexOf('.'));
+        }
+        if (name.length() != 32) return null;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+                    || (c >= 'A' && c <= 'F'))) return null;
+        }
+        return name.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** WeChat message content stores the sticker MD5 as an emoji XML attribute. */
+    public static String weChatEmojiHash(String content) {
+        if (content == null || content.length() > 65536) return null;
+        int start = content.indexOf("<emoji");
+        if (start < 0 || start + 6 >= content.length()
+                || !Character.isWhitespace(content.charAt(start + 6))) return null;
+        int end = content.indexOf('>', start);
+        if (end < 0) return null;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile(
+                "(?:^|\\s)md5\\s*=\\s*['\"]([0-9a-fA-F]{32})['\"]")
+                .matcher(content.substring(start + 6, end));
+        return match.find() ? imageSourceHash(match.group(1)) : null;
+    }
+
+    /** Decode only fields/getters explicitly named MD5; arbitrary 16-byte data is not a hash. */
+    public static String binaryImageHash(byte[] value) {
+        if (value == null || value.length != 16) return null;
+        char[] out = new char[32];
+        char[] hex = "0123456789abcdef".toCharArray();
+        for (int i = 0; i < value.length; i++) {
+            out[i * 2] = hex[(value[i] & 255) >>> 4];
+            out[i * 2 + 1] = hex[value[i] & 15];
+        }
+        return new String(out);
+    }
+
+    /** Bounded values from metadata containers; never follows arbitrary Java implementation fields. */
+    public static Object[] imageMetadataValues(Object node, int limit) {
+        java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+        int max = Math.max(0, Math.min(16, limit));
+        if (max == 0) return result.toArray();
+        if (node instanceof java.util.Map) {
+            for (Object value : ((java.util.Map<?, ?>) node).values()) {
+                result.add(value);
+                if (result.size() >= max) break;
+            }
+        } else if (node instanceof Iterable) {
+            for (Object value : (Iterable<?>) node) {
+                result.add(value);
+                if (result.size() >= max) break;
+            }
+        } else if (node instanceof Object[]) {
+            Object[] values = (Object[]) node;
+            for (int i = 0; i < values.length && i < max; i++) result.add(values[i]);
+        }
+        return result.toArray();
+    }
+
     private static boolean brandEquals(byte[] data, int off, char a, char b, char c, char d) {
         return data[off] == a && data[off + 1] == b && data[off + 2] == c && data[off + 3] == d;
     }

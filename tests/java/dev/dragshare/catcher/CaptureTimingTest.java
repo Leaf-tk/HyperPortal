@@ -9,6 +9,8 @@ public final class CaptureTimingTest {
         testParseRuleRowForPackage();
         testImmediateShadowAndDimPolicy();
         testImageMagicSniffing();
+        testAnimatedSourceLookup();
+        testStickerMetadata();
         System.out.println("CaptureTimingTest PASSED");
     }
 
@@ -197,6 +199,62 @@ public final class CaptureTimingTest {
                 "real image extension kept");
         assertTrue(!CaptureTiming.shouldAppendSniffedSuffix("doc.pdf", "application/pdf", "application/pdf"),
                 "non-image extension kept");
+    }
+
+    private static void testAnimatedSourceLookup() {
+        assertTrue(CaptureTiming.shouldProbeEncodedSource(true, false, false, false),
+                "static thumbnail descriptor still needs an animated original lookup");
+        assertTrue(!CaptureTiming.shouldProbeEncodedSource(true, false, false, true),
+                "verified animated descriptor is already the original");
+        assertTrue(!CaptureTiming.shouldProbeEncodedSource(true, true, false, false),
+                "do not collect a second hint for the same extraction");
+        assertTrue(!CaptureTiming.shouldProbeEncodedSource(true, false, true, false),
+                "explicit animated source path needs no second lookup");
+        assertTrue(!CaptureTiming.shouldProbeEncodedSource(false, false, false, false),
+                "text and unrelated views must not trigger source probing");
+        String md5 = "0123456789abcdef0123456789abcdef";
+        assertEquals(md5, CaptureTiming.imageSourceHash(md5.toUpperCase()),
+                "getter-returned uppercase MD5 is normalized");
+        assertEquals(md5, CaptureTiming.imageSourceHash("file:/emoji/" + md5 + ".gif"),
+                "hash-named GIF path provides a lookup key");
+        assertEquals(md5, CaptureTiming.imageSourceHash("content://emoji/" + md5 + ".webp?v=1"),
+                "provider source supports hashed leaf names");
+        assertNull(CaptureTiming.imageSourceHash("prefix" + md5), "reject embedded hashes");
+        assertNull(CaptureTiming.imageSourceHash(md5 + ".png"), "do not derive animation from thumbnails");
+        assertNull(CaptureTiming.imageSourceHash("0123456789abcdef0123456789abcdeg"), "reject non-hex");
+        assertNull(CaptureTiming.imageSourceHash(null), "null source");
+    }
+
+    private static void testStickerMetadata() {
+        String hash = "0123456789abcdef0123456789abcdef";
+        assertEquals(hash, CaptureTiming.weChatEmojiHash(
+                "<msg><emoji md5=\"" + hash.toUpperCase() + "\" type=\"2\"/></msg>"),
+                "message XML emoji hash reaches source lookup");
+        assertEquals(hash, CaptureTiming.weChatEmojiHash("<emoji\n md5 = '" + hash + "' />"),
+                "single quotes and XML whitespace");
+        assertNull(CaptureTiming.weChatEmojiHash("<msg md5=\"" + hash + "\"/>"),
+                "other message hashes must not select a sticker");
+        assertNull(CaptureTiming.weChatEmojiHash("<emoji thumbmd5=\"" + hash + "\"/>"),
+                "thumbnail hash must not replace the animation hash");
+        assertNull(CaptureTiming.weChatEmojiHash("<emojilist md5=\"" + hash + "\"/>"),
+                "only the emoji element is accepted");
+        byte[] digest = new byte[]{1,35,69,103,(byte)137,(byte)171,(byte)205,(byte)239,
+                1,35,69,103,(byte)137,(byte)171,(byte)205,(byte)239};
+        assertEquals(hash, CaptureTiming.binaryImageHash(digest), "binary MD5 including signed bytes");
+        assertNull(CaptureTiming.binaryImageHash(new byte[15]), "truncated MD5 rejected");
+        Object payload = new Object();
+        java.util.Map<String, Object> map = new java.util.LinkedHashMap<>();
+        map.put("emoji", payload);
+        Object[] mapped = CaptureTiming.imageMetadataValues(map, 16);
+        assertTrue(mapped.length == 1 && mapped[0] == payload, "map yields payload values");
+        Object[] listed = CaptureTiming.imageMetadataValues(java.util.Arrays.asList(payload), 16);
+        assertTrue(listed.length == 1 && listed[0] == payload, "element list yields message payload");
+        assertEquals(1, CaptureTiming.imageMetadataValues(new Object[]{payload, null}, 1).length,
+                "array traversal respects its bound");
+        assertEquals(0, CaptureTiming.imageMetadataValues(map, 0).length, "zero traversal budget");
+        assertEquals(0, CaptureTiming.imageMetadataValues(payload, 16).length, "no arbitrary objects");
+        Object[] many = new Object[30];
+        assertEquals(16, CaptureTiming.imageMetadataValues(many, 100).length, "hard traversal cap");
     }
 
     private static void assertTrue(boolean cond, String msg) {

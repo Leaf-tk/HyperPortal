@@ -11,6 +11,7 @@ public final class CaptureTimingTest {
         testImageMagicSniffing();
         testAnimatedSourceLookup();
         testStickerMetadata();
+        testEncodedImageSelection();
         System.out.println("CaptureTimingTest PASSED");
     }
 
@@ -255,6 +256,21 @@ public final class CaptureTimingTest {
         assertEquals(0, CaptureTiming.imageMetadataValues(payload, 16).length, "no arbitrary objects");
         Object[] many = new Object[30];
         assertEquals(16, CaptureTiming.imageMetadataValues(many, 100).length, "hard traversal cap");
+    }
+
+    private static void testEncodedImageSelection() {
+        assertTrue(CaptureTiming.preferEncodedImage(4000, 3000, 400000, 360L * 270, 80000),
+                "full image beats larger-byte thumbnail");
+        assertTrue(!CaptureTiming.preferEncodedImage(360, 270, 900000, 4000L * 3000, 400000),
+                "file bytes alone must not select a thumbnail");
+        assertTrue(CaptureTiming.preferEncodedImage(4000, 3000, 900000, 4000L * 3000, 400000),
+                "prefer more encoded data at equal resolution");
+        assertTrue(!CaptureTiming.preferEncodedImage(-1, -1, 900000, 0, 0),
+                "unreadable bounds rejected");
+        assertTrue(!CaptureTiming.preferEncodedImage(4000, 3000, 0, 0, 0),
+                "empty source rejected");
+        assertTrue(CaptureTiming.preferEncodedImage(70000, 70000, 1, 0, 0),
+                "pixel count must not overflow an int");
     }
 
     private static void assertTrue(boolean cond, String msg) {

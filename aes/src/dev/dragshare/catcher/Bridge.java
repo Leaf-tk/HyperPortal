@@ -8715,11 +8715,6 @@ public final class Bridge {
             }
             if ("com.ss.android.ugc.aweme".equals(pkg) || "com.ss.android.ugc.aweme.lite".equals(pkg)) {
                 if (view instanceof ImageView || isImageLikeView(view)) {
-                    if (view instanceof ImageView) {
-                        Drawable d = ((ImageView) view).getDrawable();
-                        PortalLog.i(TAG, "aweme probe candidate view=" + view.getClass().getName()
-                                + " drawable=" + (d == null ? "null" : d.getClass().getName()));
-                    }
                     return true;
                 }
             }
@@ -8731,7 +8726,7 @@ public final class Bridge {
 
     private static final String[] ANIMATED_ACCESSOR_NAMES = {
             "getURL", "getUrl", "getUrlString", "getOriginUrl", "getSrcUrl",
-            "getSourceUri", "getUri", "getFilePath", "getLocalPath", "getImagePath",
+            "getSourceUri", "getSourceFile", "getUri", "getFilePath", "getLocalPath", "getImagePath",
             "getPath", "getSrcPath", "getCacheKey", "getRequest", "getImageRequest",
             "getParams", "getBytes", "getByteBuffer", "getSourceBytes", "getData",
             "getSource", "getDrawable", "getState", "getConstantState", "getOrigin",
@@ -8814,6 +8809,19 @@ public final class Bridge {
         }
     }
 
+    /** One URL candidate: OPPO's UrlCandidate (value + where seen + rank score). */
+    private static final class AnimatedUrlCandidate {
+        final String mUrl;
+        final String mPath;
+        final int mScore;
+
+        AnimatedUrlCandidate(String url, String path, int score) {
+            this.mUrl = url;
+            this.mPath = path;
+            this.mScore = score;
+        }
+    }
+
     private static final class AnimatedProbeHint {
         final String packageName;
         boolean includeStillImages() { return "com.tencent.mobileqq".equals(packageName); }
@@ -8823,7 +8831,7 @@ public final class Bridge {
         }
         final ArrayList<String> candidatePaths = new ArrayList<>();
         final ArrayList<Uri> candidateUris = new ArrayList<>();
-        final ArrayList<String> candidateUrls = new ArrayList<>();
+        final ArrayList<AnimatedUrlCandidate> candidateUrls = new ArrayList<>();
         final ArrayList<byte[]> candidateBytes = new ArrayList<>();
         final ArrayList<String> hashes = new ArrayList<>();
         final int[] drawableGeometry;
@@ -8837,6 +8845,77 @@ public final class Bridge {
             return candidatePaths.isEmpty() && candidateUris.isEmpty() && candidateUrls.isEmpty()
                     && candidateBytes.isEmpty() && hashes.isEmpty() && drawableGeometry == null;
         }
+    }
+
+    /**
+     * Add one HTTP(S) URL candidate. The score is only a ranking hint: the URL is never
+     * trusted as an animated image until {@link #resolveAnimatedUrl(String)} has downloaded
+     * it and {@link #isAnimatedHead(byte[])} has accepted its magic bytes.
+     */
+    private static void addAnimationUrlCandidate(
+            AnimatedProbeHint hint, String raw, String path, int sourceScore) {
+        if (hint == null || raw == null) return;
+        String url = CaptureTiming.normalizeAnimationUrlCandidate(raw);
+        if (url == null) return;
+        int score = CaptureTiming.scoreAnimationUrl(url) + sourceScore;
+        if (score < CaptureTiming.URL_SCORE_MIN_ACCEPT) return;
+        for (int i = 0; i < hint.candidateUrls.size(); i++) {
+            AnimatedUrlCandidate old = hint.candidateUrls.get(i);
+            if (url.equals(old.mUrl)) {
+                if (score > old.mScore) {
+                    hint.candidateUrls.set(i, new AnimatedUrlCandidate(url, path, score));
+                }
+                return;
+            }
+        }
+        if (hint.candidateUrls.size() < CaptureTiming.MAX_URL_CANDIDATES) {
+            hint.candidateUrls.add(new AnimatedUrlCandidate(url, path, score));
+        }
+    }
+
+    private static String animationUrlText(Object value) {
+        if (value instanceof CharSequence) return value.toString();
+        if (value instanceof Uri) return value.toString();
+        return null;
+    }
+
+    /**
+     * OPPO's collectImageRequestUrls field part: List/Object[] fields up to 8 entries, the
+     * first entry gets the variant bonus. Other collections are left to the normal BFS.
+     */
+    private static void addAnimationUrlCandidatesFromContainer(
+            AnimatedProbeHint hint, Object value, String path, int sourceScore) {
+        if (value instanceof List) {
+            List<?> list = (List<?>) value;
+            int n = Math.min(list.size(), 8);
+            for (int i = 0; i < n; i++) {
+                String text = animationUrlText(list.get(i));
+                if (text != null) {
+                    addAnimationUrlCandidate(hint, text, path + "[" + i + "]", sourceScore
+                            + (i == 0 ? CaptureTiming.URL_SCORE_FIRST_INDEX_BONUS : 0));
+                }
+            }
+        } else if (value instanceof Object[]) {
+            Object[] array = (Object[]) value;
+            int n = Math.min(array.length, 8);
+            for (int i = 0; i < n; i++) {
+                String text = animationUrlText(array[i]);
+                if (text != null) {
+                    addAnimationUrlCandidate(hint, text, path + "[" + i + "]", sourceScore
+                            + (i == 0 ? CaptureTiming.URL_SCORE_FIRST_VARIANT_EXTRA : 0));
+                }
+            }
+        }
+    }
+
+    private static boolean isFrescoImageRequestClass(String className) {
+        return className != null
+                && className.contains("imagepipeline.request.ImageRequest");
+    }
+
+    private static boolean isFrescoSourceUriAccessor(String methodName) {
+        return "getSourceUri".equals(methodName) || "getSourceFile".equals(methodName)
+                || "getUri".equals(methodName);
     }
 
     private static final class ResolvedAnimation {
@@ -8923,6 +9002,9 @@ public final class Bridge {
         }
         boolean awemeProbe = "com.ss.android.ugc.aweme".equals(pkg)
                 || "com.ss.android.ugc.aweme.lite".equals(pkg);
+        // OPPO's ComposeVisibleImageExtractHelper walks deeper than our old 4/240 budget.
+        // Douyin's RemoteImageView -> DraweeHolder -> ImageRequest chain is ~depth 2-4
+        // but the generic BFS visits lots of siblings first; only widen for that package.
         int budget = awemeProbe ? 600 : 240;
         int maxDepth = awemeProbe ? 8 : 4;
         int ops = 0;
@@ -8937,14 +9019,6 @@ public final class Bridge {
                 continue;
             }
             budget--;
-            if (awemeProbe && depth <= maxDepth) {
-                String graphName = node.getClass().getName();
-                if (node instanceof String) {
-                    String graphText = (String) node;
-                    graphName += "=" + graphText.substring(0, Math.min(120, graphText.length()));
-                }
-                PortalLog.d(TAG, "aweme-graph depth=" + depth + " " + graphName);
-            }
             if (node instanceof File) {
                 String path = ((File) node).getAbsolutePath();
                 if (!hint.candidatePaths.contains(path) && hint.candidatePaths.size() < 16) {
@@ -8954,6 +9028,10 @@ public final class Bridge {
             }
             if (node instanceof String) {
                 String text = (String) node;
+                if (text.length() <= CaptureTiming.MAX_URL_STRING_LENGTH) {
+                    addAnimationUrlCandidate(hint, text, "string",
+                            CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
+                }
                 String emojiHash = CaptureTiming.weChatEmojiHash(text);
                 if (emojiHash != null && hint.hashes.size() < 8 && !hint.hashes.contains(emojiHash)) {
                     hint.hashes.add(emojiHash);
@@ -8998,10 +9076,9 @@ public final class Bridge {
             }
             if (node instanceof Uri) {
                 String uriStr = node.toString();
-                if (("http".equals(((Uri) node).getScheme()) || "https".equals(((Uri) node).getScheme()))
-                        && uriStr.length() <= 2048 && hint.candidateUrls.size() < 8
-                        && !hint.candidateUrls.contains(uriStr)) {
-                    hint.candidateUrls.add(uriStr);
+                if ("http".equals(((Uri) node).getScheme()) || "https".equals(((Uri) node).getScheme())) {
+                    addAnimationUrlCandidate(hint, uriStr, "uri",
+                            CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
                 }
                 if ("content".equals(((Uri) node).getScheme()) && hint.candidateUris.size() < 8
                         && !hint.candidateUris.contains(node)) hint.candidateUris.add((Uri) node);
@@ -9013,9 +9090,10 @@ public final class Bridge {
             }
             if (node instanceof java.net.URL) {
                 String webUrl = node.toString();
-                if (webUrl.length() <= 2048 && hint.candidateUrls.size() < 8
-                        && !hint.candidateUrls.contains(webUrl)) {
-                    hint.candidateUrls.add(webUrl);
+                String protocol = ((java.net.URL) node).getProtocol();
+                if ("http".equals(protocol) || "https".equals(protocol)) {
+                    addAnimationUrlCandidate(hint, webUrl, "url",
+                            CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
                 }
                 String p = ((java.net.URL) node).getPath();
                 if (!TextUtils.isEmpty(p) && hint.candidatePaths.size() < 16
@@ -9040,6 +9118,7 @@ public final class Bridge {
             if (node instanceof Context || (node instanceof View && node != root)) continue;
             Class<?> type = node.getClass();
             String typeName = type.getName();
+            boolean imageRequestNode = isFrescoImageRequestClass(typeName);
             if (typeName.startsWith("java.") || typeName.startsWith("android.graphics.Bitmap")) {
                 continue;
             }
@@ -9047,6 +9126,19 @@ public final class Bridge {
             for (Method method : plan.accessors) {
                 try {
                     Object value = method.invoke(node);
+                    String urlText = animationUrlText(value);
+                    if (urlText != null && urlText.length() <= CaptureTiming.MAX_URL_STRING_LENGTH) {
+                        int sourceScore = imageRequestNode && isFrescoSourceUriAccessor(method.getName())
+                                ? CaptureTiming.URL_SCORE_SOURCE_URI_METHOD
+                                : CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD;
+                        addAnimationUrlCandidate(hint, urlText,
+                                "getter." + method.getName(), sourceScore);
+                    } else if (value instanceof List || value instanceof Object[]) {
+                        addAnimationUrlCandidatesFromContainer(hint, value,
+                                "getter." + method.getName(),
+                                imageRequestNode ? CaptureTiming.URL_SCORE_IMAGE_REQUEST_COLLECTION
+                                        : CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
+                    }
                     if (value instanceof byte[] && method.getName().toLowerCase(Locale.US).contains("md5")) {
                         String hash = CaptureTiming.binaryImageHash((byte[]) value);
                         if (hash != null && hint.hashes.size() < 8 && !hint.hashes.contains(hash)) {
@@ -9065,6 +9157,16 @@ public final class Bridge {
             for (Field field : plan.fields) {
                 try {
                     Object value = field.get(node);
+                    String urlText = animationUrlText(value);
+                    if (urlText != null && urlText.length() <= CaptureTiming.MAX_URL_STRING_LENGTH) {
+                        addAnimationUrlCandidate(hint, urlText, "field." + field.getName(),
+                                CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
+                    } else if (value instanceof List || value instanceof Object[]) {
+                        addAnimationUrlCandidatesFromContainer(hint, value,
+                                "field." + field.getName(),
+                                imageRequestNode ? CaptureTiming.URL_SCORE_IMAGE_REQUEST_COLLECTION
+                                        : CaptureTiming.URL_SCORE_ANIMATION_URL_FIELD);
+                    }
                     if (value instanceof byte[] && field.getName().toLowerCase(Locale.US).contains("md5")) {
                         String hash = CaptureTiming.binaryImageHash((byte[]) value);
                         if (hash != null && hint.hashes.size() < 8 && !hint.hashes.contains(hash)) {
@@ -9086,8 +9188,9 @@ public final class Bridge {
                 + " web=" + hint.candidateUrls.size()
                 + " bytes=" + hint.candidateBytes.size() + " hashes=" + hint.hashes.size());
         if (!hint.candidateUrls.isEmpty()) {
-            for (String webUrl : hint.candidateUrls) {
-                PortalLog.i(TAG, "sticker-source-url " + webUrl);
+            for (AnimatedUrlCandidate candidate : hint.candidateUrls) {
+                PortalLog.i(TAG, "sticker-source-url score=" + candidate.mScore
+                        + " url=" + candidate.mUrl + " via=" + candidate.mPath);
             }
         }
         return hint.isEmpty() ? null : hint;
@@ -9163,10 +9266,6 @@ public final class Bridge {
                     return new ResolvedAnimation(candidate, null, mime);
                 }
             }
-            for (String webUrl : hint.candidateUrls) {
-                ResolvedAnimation fromUrl = resolveAnimatedUrl(webUrl);
-                if (fromUrl != null) return fromUrl;
-            }
             // Providers can hold the encoded GIF while the view only has a Bitmap.
             if (ctx != null) {
                 for (Uri uri : hint.candidateUris) {
@@ -9207,6 +9306,30 @@ public final class Bridge {
                     return new ResolvedAnimation(resolved, null, mime);
                 }
             }
+            // Last resort: OPPO-style animationUrl candidates. These are only hints; a URL
+            // is accepted after the staging worker downloads it and its magic bytes pass
+            // isAnimatedHead (never announce a URL merely because its score is high).
+            if (!hint.candidateUrls.isEmpty()) {
+                ArrayList<AnimatedUrlCandidate> ordered = new ArrayList<>(hint.candidateUrls);
+                Collections.sort(ordered, new java.util.Comparator<AnimatedUrlCandidate>() {
+                    @Override
+                    public int compare(AnimatedUrlCandidate a, AnimatedUrlCandidate b) {
+                        return Integer.compare(b.mScore, a.mScore);
+                    }
+                });
+                int attempts = 0;
+                long urlStart = SystemClock.uptimeMillis();
+                for (AnimatedUrlCandidate candidate : ordered) {
+                    if (attempts >= 3 || SystemClock.uptimeMillis() - urlStart > 5000L) break;
+                    attempts++;
+                    PortalLog.i(TAG, "animated-url try score=" + candidate.mScore
+                            + " via=" + candidate.mPath + " url=" + candidate.mUrl);
+                    ResolvedAnimation fromUrl = resolveAnimatedUrl(candidate.mUrl);
+                    if (fromUrl != null) return fromUrl;
+                }
+                PortalLog.i(TAG, "animated-url attempts=" + attempts
+                        + " candidates=" + ordered.size());
+            }
             // Only after every animated path (bytes, paths, URIs, hashes, geometry)
             // has had its chance: otherwise a static thumbnail candidate would
             // pre-empt the real animated original.
@@ -9229,8 +9352,10 @@ public final class Bridge {
             conn.setReadTimeout(2000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            conn.setRequestProperty("Accept", "image/*,*/*;q=0.5");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return null;
+            if (conn.getContentLengthLong() > 32L * 1024 * 1024) return null;
             try (InputStream in = conn.getInputStream();
                  ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[65536];
@@ -12712,6 +12837,3 @@ public final class Bridge {
         return null;
     }
 }
-
-
-

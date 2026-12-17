@@ -10,6 +10,7 @@ public final class CaptureTimingTest {
         testImmediateShadowAndDimPolicy();
         testImageMagicSniffing();
         testAnimatedSourceLookup();
+        testAnimationUrlScoring();
         testStickerMetadata();
         testEncodedImageSelection();
         System.out.println("CaptureTimingTest PASSED");
@@ -256,6 +257,39 @@ public final class CaptureTimingTest {
         assertEquals(0, CaptureTiming.imageMetadataValues(payload, 16).length, "no arbitrary objects");
         Object[] many = new Object[30];
         assertEquals(16, CaptureTiming.imageMetadataValues(many, 100).length, "hard traversal cap");
+    }
+
+    private static void testAnimationUrlScoring() {
+        assertEquals(80, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a.gif"),
+                "gif extension and keyword both score");
+        assertEquals(45, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a.webp"),
+                "animated webp extension");
+        assertEquals(45, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a.heic"),
+                "heic extension");
+        assertEquals(30, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a?from=live"),
+                "live substring anywhere in URL");
+        assertEquals(30, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/motion"),
+                "motion keyword");
+        assertEquals(10, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a"),
+                "plain URL gets only base");
+        assertEquals(5, CaptureTiming.scoreAnimationUrl("https://cdn.example.com/a.png"),
+                "static png receives the penalty");
+        assertEquals(0, CaptureTiming.scoreAnimationUrl(null), "null URL scores zero");
+        assertEquals(0, CaptureTiming.scoreAnimationUrl(""), "empty URL scores zero");
+
+        assertEquals("https://cdn.example.com/a.gif",
+                CaptureTiming.normalizeAnimationUrlCandidate("  https://cdn.example.com/a.gif "),
+                "normalize trims a valid https URL");
+        assertEquals("https://cdn.example.com/a.gif",
+                CaptureTiming.normalizeAnimationUrlCandidate("//cdn.example.com/a.gif"),
+                "protocol-relative URL gets https:");
+        assertNull(CaptureTiming.normalizeAnimationUrlCandidate(null), "null candidate");
+        assertNull(CaptureTiming.normalizeAnimationUrlCandidate("not-a-url"), "no scheme rejected");
+        assertNull(CaptureTiming.normalizeAnimationUrlCandidate("https://nodot"), "dotted host required");
+        assertNull(CaptureTiming.normalizeAnimationUrlCandidate("http://"), "too short rejected");
+        assertTrue(CaptureTiming.URL_SCORE_GIF_EXTENSION == 50, "OPPO scoring constant");
+        assertTrue(CaptureTiming.URL_SCORE_SOURCE_URI_METHOD == 110, "OPPO source bonus constant");
+        assertTrue(CaptureTiming.MAX_URL_CANDIDATES == 8, "OPPO candidate cap");
     }
 
     private static void testEncodedImageSelection() {

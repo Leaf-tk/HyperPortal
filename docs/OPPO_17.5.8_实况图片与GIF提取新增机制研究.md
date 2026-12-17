@@ -449,3 +449,15 @@ SELECT method_class, method_name, value FROM method_strings
 ### 附：本文所有“分数/常量”的原始 smali 对照
 
 `scoreAnimationUrl` 的字节码（节选，`dexsql decode ... smali`）：`const/16 v1, 0xa` → 10；`const-string ".gif"` → `add-int/lit8 v1, 50`；`.webp`/`.heif`/`.heic` → `add-int/lit8 0x23`；`live`/`anim`/`gif`/`video`/`motion` → `add-int/lit8 0x14`；`jpeg`/`.jpg`/`.png` → `add-int/lit8 -0x5`，`if-eqz` 早退 0。`maybeAddUrlCandidate`：`scoreAnimationUrl(v0) + v6`，`if-lt v1, 0xa: return`。`collectImageRequestUrls`：getter 用 `0x6e`；list 用 `0x78`（`collectUrlsFromList` 第 0 个 `0x28`）；array 用 `0x78`（第 0 个 `0x1e`）；字段 `0x5a`。
+
+---
+
+## 12. 实现记录（2026-12-17）
+
+按 §8.2 的三条可照抄项在 ohmyAES 的 AES hook 里落地（不抄 §8.3 的部分）：
+
+- `CaptureTiming.java`：新增 OPPO 数值原样的 `URL_SCORE_*` 常量（10/50/35/20/5/90/120/110/40/30/10）与纯 Java 的 `scoreAnimationUrl(String)`、`normalizeAnimationUrlCandidate(String)`、`MAX_URL_CANDIDATES=8`、`MAX_URL_STRING_LENGTH=2048`；不依赖 Android，可直接单测。
+- `Bridge.java`：`AnimatedProbeHint.candidateUrls` 改成 `ArrayList<AnimatedUrlCandidate>`（`mUrl/mPath/mScore`）。`expandAnimatedProbeHint` 走对象图时从 String、Uri、java.net.URL、getter 返回值、ImageRequest 的普通字段/List/Object[] 字段收 URL；`getSourceUri/getSourceFile/getUri` 给 110 分，`ImageRequest` 的 list/array 给 120 分（首项 +40/+30），普通字段 90 分。`addAnimationUrlCandidate` 做归一化、去重并保留更高分。预算仍只有 Douyin/lite（`com.ss.android.ugc.aweme(.lite)`）提到 600 节点/深度 8。
+- `resolveAnimatedHintOnBg`：URL 候选排在所有本地候选（bytes→paths→uris→hashes→geometry）之后，按 `mScore` 降序，最多 3 次、5 秒窗口；`resolveAnimatedUrl` 在 staging worker 里 `HttpURLConnection`（connect 1200ms/read 2000ms，整包 32MiB 上限，`getContentLengthLong` 预检），读完必须 `isAnimatedHead(data)` 才返回 `ResolvedAnimation`。URL 分数从不单独当结果。
+- 测试：`tests/java/dev/dragshare/catcher/CaptureTimingTest.java` 新增 `testAnimationUrlScoring()`（分值、大小写/关键词、normalize、常量值）；`python -m unittest tests.test_capture_timing -v` 通过；`python tools/build.py aes` 通过；全量 `python -m unittest discover -s tests -p 'test_*.py' -v` 通过（10 tests OK）。
+- 未落地项（按 §8.3 的取舍）：不复制 OPPO 的 Compose 语义树/`ComposeVisibleImageExtractHelper`（那是另一套 ViewExtract 大工程，Bridge 无 AndroidComposeView 访问路径）；不引入 LivePhoto 容器解析（本包无相关新代码）；不把 URL 分数当动图判决。

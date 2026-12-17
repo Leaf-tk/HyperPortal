@@ -218,6 +218,62 @@ public final class CaptureTiming {
         return imageView && !hasHint && !hasSourcePath && !animatedDescriptor;
     }
 
+    // ---- OPPO 17.5.8 ComposeVisibleImageExtractHelper.scoreAnimationUrl mirror ----
+    // These numbers are a URL STRING heuristic only: they rank candidate URLs, they do
+    // not prove an animated image. Callers must still download and verify the bytes.
+    public static final int URL_SCORE_BASE = 10;
+    public static final int URL_SCORE_GIF_EXTENSION = 50;
+    public static final int URL_SCORE_WEBP_HEIF_EXTENSION = 35;
+    public static final int URL_SCORE_ANIM_KEYWORD = 20;
+    public static final int URL_SCORE_STATIC_IMAGE_PENALTY = 5;
+    public static final int URL_SCORE_ANIMATION_URL_FIELD = 90;
+    public static final int URL_SCORE_IMAGE_REQUEST_COLLECTION = 120;
+    public static final int URL_SCORE_SOURCE_URI_METHOD = 110;
+    public static final int URL_SCORE_FIRST_INDEX_BONUS = 40;
+    public static final int URL_SCORE_FIRST_VARIANT_EXTRA = 30;
+    public static final int URL_SCORE_MIN_ACCEPT = 10;
+    public static final int MAX_URL_CANDIDATES = 8;
+    public static final int MAX_URL_STRING_LENGTH = 2048;
+
+    /** Mirrors ComposeVisibleImageExtractHelper.scoreAnimationUrl exactly. */
+    public static int scoreAnimationUrl(String url) {
+        if (url == null || url.isEmpty()) return 0;
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        int score = URL_SCORE_BASE;
+        if (lower.contains(".gif")) score += URL_SCORE_GIF_EXTENSION;
+        if (lower.contains(".webp") || lower.contains(".heif") || lower.contains(".heic")) {
+            score += URL_SCORE_WEBP_HEIF_EXTENSION;
+        }
+        if (lower.contains("live") || lower.contains("anim") || lower.contains("gif")
+                || lower.contains("video") || lower.contains("motion")) {
+            score += URL_SCORE_ANIM_KEYWORD;
+        }
+        if (lower.contains("jpeg") || lower.contains(".jpg") || lower.contains(".png")) {
+            score -= URL_SCORE_STATIC_IMAGE_PENALTY;
+        }
+        return score;
+    }
+
+    /**
+     * Mirrors ComposeVisibleImageExtractHelper.normalizeHttpUrl. Returns the string to
+     * use as a candidate, or null when the value is not URL-shaped. Protocol-relative
+     * values gain a https: prefix; http/https require a dotted host after the colon.
+     */
+    public static String normalizeAnimationUrlCandidate(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.length() < 8 || value.length() > MAX_URL_STRING_LENGTH) return null;
+        if (value.contains(" ") && !value.startsWith("http")) return null;
+        if (value.startsWith("//")) {
+            return value.length() > 4 ? "https:" + value : null;
+        }
+        int sep = value.indexOf("://");
+        if (sep < 0) return null;
+        String rest = value.substring(sep + 3);
+        if (rest.isEmpty() || rest.startsWith("/") || rest.indexOf('.') < 0) return null;
+        return value;
+    }
+
     /** Extract an exact content hash from a getter value or a source's leaf filename. */
     public static String imageSourceHash(String source) {
         if (source == null || source.length() > 512) return null;

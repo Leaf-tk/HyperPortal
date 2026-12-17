@@ -77,6 +77,7 @@ public class PortalFileProvider extends ContentProvider {
             bundle.putString("trigger_position", cfg.getTriggerPosition());
             bundle.putInt(HyperPortalPreferences.KEY_ISLAND_HOVER_DURATION, cfg.getIslandHoverDuration());
             bundle.putStringArrayList("gesture_blacklist", new ArrayList<>(cfg.getBlacklist()));
+            bundle.putBoolean(HyperPortalPreferences.KEY_TARGET_FREEFORM, cfg.getTargetFreeform());
             bundle.putInt("target_limit", cfg.getTargetLimit());
             bundle.putStringArrayList("target_pinned", new ArrayList<>(cfg.getPinnedTargetKeys()));
             bundle.putStringArrayList("target_order", new ArrayList<>(cfg.getPinnedTargetOrder()));

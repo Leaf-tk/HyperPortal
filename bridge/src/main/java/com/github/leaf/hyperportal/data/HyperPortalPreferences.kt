@@ -79,6 +79,9 @@ object HyperPortalPreferences {
     const val KEY_PRELOAD_TEXT_SEGMENTER = "preload_text_segmenter"
     const val DEFAULT_PRELOAD_TEXT_SEGMENTER = true
 
+    const val KEY_TARGET_FREEFORM = "target_freeform"
+    const val DEFAULT_TARGET_FREEFORM = false
+
     const val KEY_TARGET_LIMIT = "target_limit"
     const val DEFAULT_TARGET_LIMIT = 15
     const val MIN_TARGET_LIMIT = 3
@@ -156,6 +159,7 @@ object HyperPortalPreferences {
         val transferDockIsland: Boolean,
         val blacklist: Set<String>,
         val preloadTextSegmenter: Boolean,
+        val targetFreeform: Boolean,
         val targetLimit: Int,
         val pinnedTargetKeys: Set<String>,
         val pinnedTargetOrder: List<String>,
@@ -219,6 +223,7 @@ object HyperPortalPreferences {
                 KEY_PRELOAD_TEXT_SEGMENTER,
                 DEFAULT_PRELOAD_TEXT_SEGMENTER,
             ),
+            targetFreeform = prefs.getBoolean(KEY_TARGET_FREEFORM, DEFAULT_TARGET_FREEFORM),
             targetLimit = prefs.getInt(KEY_TARGET_LIMIT, DEFAULT_TARGET_LIMIT)
                 .coerceIn(MIN_TARGET_LIMIT, MAX_TARGET_LIMIT),
             pinnedTargetKeys = pinned,
@@ -338,6 +343,11 @@ object HyperPortalPreferences {
 
     fun setPreloadTextSegmenter(context: Context, enabled: Boolean) {
         getPrefs(context).edit { putBoolean(KEY_PRELOAD_TEXT_SEGMENTER, enabled) }
+        notifyChanged(context)
+    }
+
+    fun setTargetFreeform(context: Context, enabled: Boolean) {
+        getPrefs(context).edit { putBoolean(KEY_TARGET_FREEFORM, enabled) }
         notifyChanged(context)
     }
 
@@ -491,6 +501,7 @@ object HyperPortalPreferences {
             intent.putExtra(KEY_TRIGGER_POSITION, cfg.triggerPosition)
             intent.putExtra(KEY_ISLAND_HOVER_DURATION, cfg.islandHoverDuration)
             intent.putExtra(KEY_TRANSFER_DOCK_ISLAND, cfg.transferDockIsland)
+            intent.putExtra(KEY_TARGET_FREEFORM, cfg.targetFreeform)
             intent.putExtra(KEY_TARGET_LIMIT, cfg.targetLimit)
             intent.putExtra(KEY_DEDUPLICATE_APP_TARGETS, cfg.deduplicateAppTargets)
             intent.putExtra(KEY_ENABLE_QR_SCAN, cfg.enableQrScan)

@@ -15,6 +15,7 @@ def hit_testing_methods():
         "isPassthroughSubtree", "resolveTouchChainFast", "findDeepTouchView",
         "findDeepChildInGroup", "rectContainsPoint", "isTextLikeView",
         "hasWeChatImageMessageParent", "isInvalidViewId", "isAcceptableImageView", "isImageLikeView",
+        "findTopImageAtPoint",
     }
     methods = []
     for match in re.finditer(r"    private static \w+(?:\[\])? (\w+)\(", source):

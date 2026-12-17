@@ -43,6 +43,50 @@ public final class TouchTargetTest {
         expectSame(customImage, findDeepTouchView(customImage, 100, 100),
                 "custom ImageView with its own drawing remains a content host");
 
+        ViewGroup qqChat = new ViewGroup();
+        ImageView wallpaper = new ImageView();
+        wallpaper.drawable = new Drawable();
+        wallpaper.width = 400;
+        wallpaper.height = 800;
+        qqChat.add(wallpaper);
+        ImageView unrelatedImage = new ImageView();
+        unrelatedImage.drawable = new Drawable();
+        unrelatedImage.left = 300;
+        unrelatedImage.top = 650;
+        unrelatedImage.width = 80;
+        unrelatedImage.height = 80;
+        qqChat.add(unrelatedImage);
+        ViewGroup messageRow = new ViewGroup();
+        messageRow.left = 80;
+        messageRow.top = 120;
+        messageRow.width = 150;
+        messageRow.height = 120;
+        qqChat.add(messageRow);
+        ImageView touchedSticker = new ImageView();
+        touchedSticker.drawable = new Drawable();
+        touchedSticker.left = 90;
+        touchedSticker.top = 130;
+        touchedSticker.width = 80;
+        touchedSticker.height = 70;
+        messageRow.add(touchedSticker);
+        expectSame(touchedSticker, findTopImageAtPoint(qqChat, 110, 150, 0),
+                "QQ point lookup selects touched sticker, not wallpaper or unrelated image");
+
+        ViewGroup gap = new ViewGroup();
+        ImageView leftImage = new ImageView();
+        leftImage.drawable = new Drawable();
+        leftImage.width = 70;
+        leftImage.height = 70;
+        gap.add(leftImage);
+        ImageView rightImage = new ImageView();
+        rightImage.drawable = new Drawable();
+        rightImage.left = 250;
+        rightImage.width = 70;
+        rightImage.height = 70;
+        gap.add(rightImage);
+        expectSame(null, findTopImageAtPoint(gap, 160, 160, 0),
+                "QQ point lookup never falls back to an image outside the touch point");
+
         ViewGroup message = new ChattingImgMvvmView();
         message.add(imageBubble);
         thumbnail.context = new Context("com.tencent.mm");
@@ -107,7 +151,7 @@ public final class TouchTargetTest {
     private static boolean isAndroidViewsHandler(View view) { return view instanceof AndroidViewsHandler; }
     private static boolean isWebViewLike(View view) { return view instanceof WebView; }
     private static View nextTouchTargetChild(ViewGroup group) { return group.touchChild; }
-    private static int[] screenLoc(View view) { return new int[] {0, 0}; }
+    private static int[] screenLoc(View view) { return new int[] {view.left, view.top}; }
     private static boolean isLargeImageOnScreen(View view) { return false; }
 
     private interface ViewParent { ViewParent getParent(); }
@@ -115,6 +159,7 @@ public final class TouchTargetTest {
         static final int VISIBLE = 0;
         static final int NO_ID = -1;
         boolean clickable, longClickable, draws;
+        int left, top, width = 400, height = 800;
         Drawable background, foreground;
         ViewParent parent;
         Context context = new Context("test.app");
@@ -124,8 +169,8 @@ public final class TouchTargetTest {
         Resources getResources() { return new Resources(); }
         int getVisibility() { return VISIBLE; }
         boolean isShown() { return true; }
-        int getWidth() { return 400; }
-        int getHeight() { return 800; }
+        int getWidth() { return width; }
+        int getHeight() { return height; }
         float getAlpha() { return 1f; }
         boolean getGlobalVisibleRect(Rect rect) { return true; }
         Drawable getBackground() { return background; }

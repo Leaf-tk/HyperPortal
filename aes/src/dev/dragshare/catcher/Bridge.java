@@ -4793,6 +4793,9 @@ public final class Bridge {
         boolean wantBitmap = (flags & 2) != 0;
         float rawX = getTouchRawX();
         float rawY = getTouchRawY();
+        Context sourceContext = view.getContext();
+        boolean qqImagePointOnly = sourceContext != null
+                && "com.tencent.mobileqq".equals(sourceContext.getPackageName());
 
         // 0. Telegram ChatMessageCell / BackupImageView direct extraction
         Bundle tg = extractTelegramContent(view, rawX, rawY, wantText, wantBitmap);
@@ -4910,7 +4913,9 @@ public final class Bridge {
                 }
             }
             if (wantBitmap && !isFullScreenContainer(candidate)) {
-                Bundle grpImg = extractViewGroupImage((ViewGroup) candidate);
+                Bundle grpImg = qqImagePointOnly
+                        ? extractViewGroupImageAtPoint((ViewGroup) candidate, rawX, rawY)
+                        : extractViewGroupImage((ViewGroup) candidate);
                 if (grpImg != null && isBundleMeaningful(grpImg)) {
                     return grpImg;
                 }
@@ -4931,12 +4936,20 @@ public final class Bridge {
                 }
             }
             if (wantBitmap && isAcceptableImageView(candidate)) {
-                Bitmap bitmap = extractImageBitmap(candidate);
-                if (bitmap != null) {
-                    Bundle b = new Bundle();
-                    b.putParcelable("viewBitmap", bitmap);
-                    b.putInt("catchType", 2);
-                    return b;
+                if (qqImagePointOnly && candidate instanceof ViewGroup) {
+                    Bundle pointImage = extractViewGroupImageAtPoint(
+                            (ViewGroup) candidate, rawX, rawY);
+                    if (pointImage != null && isBundleMeaningful(pointImage)) {
+                        return pointImage;
+                    }
+                } else {
+                    Bitmap bitmap = extractImageBitmap(candidate);
+                    if (bitmap != null) {
+                        Bundle b = new Bundle();
+                        b.putParcelable("viewBitmap", bitmap);
+                        b.putInt("catchType", 2);
+                        return b;
+                    }
                 }
             }
             // Check siblings of candidate inside candidate's parent
@@ -4947,8 +4960,11 @@ public final class Bridge {
                     if (sibling == candidate || sibling.getVisibility() != View.VISIBLE) continue;
                     int[] loc = new int[2];
                     sibling.getLocationOnScreen(loc);
-                    if (rawX >= loc[0] - 30 && rawX <= loc[0] + sibling.getWidth() + 30
-                            && rawY >= loc[1] - 30 && rawY <= loc[1] + sibling.getHeight() + 30) {
+                    int siblingSlop = qqImagePointOnly ? 0 : 30;
+                    if (rawX >= loc[0] - siblingSlop
+                            && rawX <= loc[0] + sibling.getWidth() + siblingSlop
+                            && rawY >= loc[1] - siblingSlop
+                            && rawY <= loc[1] + sibling.getHeight() + siblingSlop) {
                         if (wantText) {
                             Bundle custom = extractCustomText(sibling);
                             if (custom != null && isBundleMeaningful(custom)) {
@@ -4962,12 +4978,20 @@ public final class Bridge {
                             }
                         }
                         if (wantBitmap && isAcceptableImageView(sibling)) {
-                            Bitmap bitmap = extractImageBitmap(sibling);
-                            if (bitmap != null) {
-                                Bundle b = new Bundle();
-                                b.putParcelable("viewBitmap", bitmap);
-                                b.putInt("catchType", 2);
-                                return b;
+                            if (qqImagePointOnly && sibling instanceof ViewGroup) {
+                                Bundle pointImage = extractViewGroupImageAtPoint(
+                                        (ViewGroup) sibling, rawX, rawY);
+                                if (pointImage != null && isBundleMeaningful(pointImage)) {
+                                    return pointImage;
+                                }
+                            } else {
+                                Bitmap bitmap = extractImageBitmap(sibling);
+                                if (bitmap != null) {
+                                    Bundle b = new Bundle();
+                                    b.putParcelable("viewBitmap", bitmap);
+                                    b.putInt("catchType", 2);
+                                    return b;
+                                }
                             }
                         }
                     }
@@ -5166,6 +5190,44 @@ public final class Bridge {
     private static Bundle extractViewGroupImage(ViewGroup group) {
         if (group == null) return null;
         return findFirstImageRecursively(group, 0);
+    }
+
+    /**
+     * QQ chat rows can contain wallpaper and message-image descendants. Pick only
+     * the topmost acceptable image actually under the finger, not the first image
+     * encountered in the row.
+     */
+    private static Bundle extractViewGroupImageAtPoint(ViewGroup group, float rawX, float rawY) {
+        View image = findTopImageAtPoint(group, rawX, rawY, 0);
+        if (image == null) return null;
+        Bitmap bitmap = extractImageBitmap(image);
+        if (bitmap == null) return null;
+        Bundle result = new Bundle();
+        result.putParcelable("viewBitmap", bitmap);
+        result.putInt("catchType", 2);
+        attachAnimatedSource(image, result);
+        PortalLog.i(TAG, "QQ point image selected view=" + image.getClass().getName()
+                + " size=" + image.getWidth() + "x" + image.getHeight());
+        return result;
+    }
+
+    /** Walk only rendered child bounds containing the touch point, front to back. */
+    private static View findTopImageAtPoint(View root, float rawX, float rawY, int depth) {
+        if (root == null || depth > 8 || root.getVisibility() != View.VISIBLE
+                || !isRenderedOnScreen(root) || !rectContainsPoint(root, rawX, rawY, 0)) return null;
+        if (root instanceof ViewGroup && !isComposeView(root) && !isWebViewLike(root)) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                View child = group.getChildAt(i);
+                if (child == null || child.getVisibility() != View.VISIBLE
+                        || isPassthroughOverlay(child) || !isRenderedOnScreen(child)
+                        || !rectContainsPoint(child, rawX, rawY, 0)) continue;
+                View hit = findTopImageAtPoint(child, rawX, rawY, depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return root instanceof ViewGroup ? null
+                : (isAcceptableImageView(root) ? root : null);
     }
 
     private static Bundle findFirstImageRecursively(ViewGroup group, int depth) {
@@ -9314,7 +9376,7 @@ public final class Bridge {
 
     private static void attachAnimatedSource(View view, Bundle result) {
         try {
-            if (view == null || result == null) {
+            if (view == null || result == null || result.getInt("animatedHintId", 0) > 0) {
                 return;
             }
             if (!needsAnimatedProbe(view, result)) {

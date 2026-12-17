@@ -516,3 +516,10 @@ Host 验证：对 pull 出来的 13 帧跑 `AnimatedGifWriter` 输出 104,907 B 
 **补丁**：`Bridge.ByteArrayMediaDataSource`（内存 `android.media.MediaDataSource`）+ 一次 `getFramesAtIndex(0,count,params)`
 （不再逐帧 getFrameAtIndex、不再写临时文件/读 Context Uri；width/height 从第一张 Bitmap 取）；`heifSequenceToGif` 只留
 一次 bulk decode。已重新 build + install AES 待复测。
+
+### 12.4 第四次真机（23:53）——GIF 能动了但画质差：固定 6×6×6 调色板；借鉴 HyperHalo 的 adaptive median-cut
+
+`drag_20976875_1.gif`（105,822B）ffprobe 为 GIF 240×240 13帧，动画正常。画质差的根因是 `AnimatedGifWriter` 初版用了
+固定 6×6×6（216 色）cube palette（PSNR 26.18 dB）。按 GPL-3.0 的 SednaMi/HyperHalo `Gif89Encoder.kt` 的
+RGB555 histogram → weighted median-cut 255色自适应调色板重写后，逐帧 PSNR 35.28 dB（+9.1dB），13帧文件约 248KB。
+详见 `docs/HyperHalo_动图提取方案研究与借鉴.md`。

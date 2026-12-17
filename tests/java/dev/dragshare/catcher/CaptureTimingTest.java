@@ -11,6 +11,7 @@ public final class CaptureTimingTest {
         testImageMagicSniffing();
         testAnimatedSourceLookup();
         testAnimationUrlScoring();
+        testAnimatedHeifSequenceHead();
         testStickerMetadata();
         testEncodedImageSelection();
         System.out.println("CaptureTimingTest PASSED");
@@ -290,6 +291,18 @@ public final class CaptureTimingTest {
         assertTrue(CaptureTiming.URL_SCORE_GIF_EXTENSION == 50, "OPPO scoring constant");
         assertTrue(CaptureTiming.URL_SCORE_SOURCE_URI_METHOD == 110, "OPPO source bonus constant");
         assertTrue(CaptureTiming.MAX_URL_CANDIDATES == 8, "OPPO candidate cap");
+    }
+
+    private static void testAnimatedHeifSequenceHead() {
+        byte[] douyin = new byte[]{0, 0, 0, 0x18, 'f', 't', 'y', 'p',
+                'm', 's', 'f', '1', 0, 0, 0, 0, 'm', 's', 'f', '1', 'h', 'e', 'v', 'c'};
+        assertTrue(CaptureTiming.isAnimatedHeifSequenceHead(douyin),
+                "Douyin sticker_heif ftyp msf1 is an image sequence");
+        byte[] still = new byte[]{0, 0, 0, 0x18, 'f', 't', 'y', 'p',
+                'm', 'i', 'f', '1', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c'};
+        assertTrue(!CaptureTiming.isAnimatedHeifSequenceHead(still), "still HEIC is not a sequence");
+        assertTrue(!CaptureTiming.isAnimatedHeifSequenceHead(null), "null header");
+        assertTrue(!CaptureTiming.isAnimatedHeifSequenceHead(new byte[]{1, 2, 3}), "short header");
     }
 
     private static void testEncodedImageSelection() {

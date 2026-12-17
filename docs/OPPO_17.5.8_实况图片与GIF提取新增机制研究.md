@@ -461,3 +461,21 @@ SELECT method_class, method_name, value FROM method_strings
 - `resolveAnimatedHintOnBg`：URL 候选排在所有本地候选（bytes→paths→uris→hashes→geometry）之后，按 `mScore` 降序，最多 3 次、5 秒窗口；`resolveAnimatedUrl` 在 staging worker 里 `HttpURLConnection`（connect 1200ms/read 2000ms，整包 32MiB 上限，`getContentLengthLong` 预检），读完必须 `isAnimatedHead(data)` 才返回 `ResolvedAnimation`。URL 分数从不单独当结果。
 - 测试：`tests/java/dev/dragshare/catcher/CaptureTimingTest.java` 新增 `testAnimationUrlScoring()`（分值、大小写/关键词、normalize、常量值）；`python -m unittest tests.test_capture_timing -v` 通过；`python tools/build.py aes` 通过；全量 `python -m unittest discover -s tests -p 'test_*.py' -v` 通过（10 tests OK）。
 - 未落地项（按 §8.3 的取舍）：不复制 OPPO 的 Compose 语义树/`ComposeVisibleImageExtractHelper`（那是另一套 ViewExtract 大工程，Bridge 无 AndroidComposeView 访问路径）；不引入 LivePhoto 容器解析（本包无相关新代码）；不把 URL 分数当动图判决。
+
+### 12.1 首次真机测试（23:34）——实际拿到的是 HEIF 图片序列，不是 GIF
+
+安装后在抖音 `FlowPageActivity` 的 `RemoteImageView` 上长按拖拽，日志拿到 4 个候选：
+
+- 3 个 `score=155`：`...tplv-p14lwwcsbr-sticker-v2:q86.heif?...sc=sticker_heif...`，`via=getter.getSourceUri`
+- 1 个 `score=115`：同 URL 的 `...q86.jpeg...`（HEIF 的静态预览）
+
+下载第一个验证：HTTP 200，`Content-Length:119181`，`Content-Type:image/heif`，头 24B 为
+`00000018 66747970 6d736631 00000000 6d736631 68657663` = `ftyp` major brand `msf1`, compatible `msf1/hevc`。
+`ffprobe`：HEVC 300x300，10 fps，44 帧，4.4s（HEIF image sequence / 动图，安卓 `AnimatedImageDrawable` 类）。
+**抖音这次“GIF”真实编码是 HEIF 图片序列，不是 GIF89a。**
+
+第一次实现只扩了 `isAnimatedHead` 的 GIF/WebP 判断，所以 3 个 .heif 下载完 `isAnimatedHead(data)==false` → 3 次尝试全灭 →
+落回 `dragBitmap.compress(PNG)`，日志 `async stage finished ... mime=image/png`；相册拿到的自然是静态 PNG 且文件名叫 `.gif`。
+**补丁**：`CaptureTiming.isAnimatedHeifSequenceHead(byte[])`（检查 `ftyp` 的 major/compatible brand 为 `msf1` 或 `avis`），
+`Bridge.isAnimatedHead` / `isAnimatedDescriptor` 增加该分支，`sniffAnimatedBytesMime` 返回 `image/heif`；
+另在 `PortalSystemUiModule.saveImageToGallery` 中按 `resolveStagingMime` 的 refinedExt 纠正 displayName 后缀（`.gif`→`.heif`）。

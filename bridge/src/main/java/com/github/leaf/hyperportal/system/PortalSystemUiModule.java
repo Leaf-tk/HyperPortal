@@ -2067,12 +2067,9 @@ public final class PortalSystemUiModule {
                         }
                         if (!TextUtils.isEmpty(refinedExt)) {
                             extension = refinedExt;
-                            if (displayName.startsWith("HyperPortal_") && !displayName.endsWith("." + extension)) {
+                            if (!displayName.endsWith("." + extension)) {
                                 int dot = displayName.lastIndexOf('.');
                                 displayName = (dot > 0 ? displayName.substring(0, dot) : displayName) + "." + extension;
-                                values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
-                            } else if (displayName.lastIndexOf('.') <= 0) {
-                                displayName = displayName + "." + extension;
                                 values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
                             }
                             values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);

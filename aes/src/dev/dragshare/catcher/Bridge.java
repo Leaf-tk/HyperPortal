@@ -8562,11 +8562,14 @@ public final class Bridge {
         if (isMangledGif(head, head.length)) {
             return true;
         }
-        return head.length >= 21
+        if (head.length >= 21
                 && head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46
                 && head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50
                 && head[12] == 0x56 && head[13] == 0x50 && head[14] == 0x38 && head[15] == 0x58
-                && (head[20] & 0x02) != 0;           // VP8X flags: ANIMATION
+                && (head[20] & 0x02) != 0) {          // VP8X flags: ANIMATION
+            return true;
+        }
+        return CaptureTiming.isAnimatedHeifSequenceHead(head);   // Douyin sticker_heif (ftyp msf1)
     }
 
     // ---- Finding the animated original behind a view ------------------------------
@@ -8585,11 +8588,14 @@ public final class Bridge {
         if (isMangledGif(head, head.length)) {
             return true;                                   // QQ sticker GIF
         }
-        return head.length >= 21
+        if (head.length >= 21
                 && head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46
                 && head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50
                 && head[12] == 0x56 && head[13] == 0x50 && head[14] == 0x38 && head[15] == 0x58
-                && (head[20] & 0x02) != 0;                 // animated WebP
+                && (head[20] & 0x02) != 0) {               // animated WebP
+            return true;
+        }
+        return CaptureTiming.isAnimatedHeifSequenceHead(head);   // animated HEIF image sequence
     }
 
     private static byte[] readHeadFile(java.io.File file) {
@@ -9204,6 +9210,9 @@ public final class Bridge {
     }
 
     private static String sniffAnimatedBytesMime(byte[] head) {
+        if (CaptureTiming.isAnimatedHeifSequenceHead(head)) {
+            return "image/heif";
+        }
         if (head != null && head.length >= 12 && head[0] == 0x52 && head[1] == 0x49
                 && head[2] == 0x46 && head[3] == 0x46) {
             return "image/webp";

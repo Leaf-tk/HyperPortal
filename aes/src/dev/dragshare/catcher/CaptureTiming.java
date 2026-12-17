@@ -274,6 +274,30 @@ public final class CaptureTiming {
         return value;
     }
 
+    /**
+     * HEIF image sequence ("animated HEIF"): the ftyp major brand is msf1 (or avis
+     * for AVIF sequences), or msf1 appears in its compatible-brand list. Douyin's
+     * sticker_heif URLs serve exactly this (ftyp msf1, hevc, ~44 frames).
+     */
+    public static boolean isAnimatedHeifSequenceHead(byte[] data) {
+        if (data == null || data.length < 16) return false;
+        if (data[4] != 'f' || data[5] != 't' || data[6] != 'y' || data[7] != 'p') return false;
+        int boxSize = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16)
+                | ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
+        int limit = Math.min(data.length, boxSize > 0 ? boxSize : data.length);
+        if (brandAt(data, 8, "msf1") || brandAt(data, 8, "avis")) return true;
+        for (int off = 16; off + 4 <= limit; off += 4) {
+            if (brandAt(data, off, "msf1") || brandAt(data, off, "avis")) return true;
+        }
+        return false;
+    }
+
+    private static boolean brandAt(byte[] data, int off, String brand) {
+        if (off < 0 || off + 4 > data.length) return false;
+        return data[off] == brand.charAt(0) && data[off + 1] == brand.charAt(1)
+                && data[off + 2] == brand.charAt(2) && data[off + 3] == brand.charAt(3);
+    }
+
     /** Extract an exact content hash from a getter value or a source's leaf filename. */
     public static String imageSourceHash(String source) {
         if (source == null || source.length() > 512) return null;

@@ -8665,7 +8665,9 @@ public final class Bridge {
         }
         ParcelFileDescriptor pfd = result.getParcelable("filePfd");
         return CaptureTiming.shouldProbeEncodedSource(
-                shouldProbeAnimated(view), result.getInt("animatedHintId", 0) > 0,
+                shouldProbeAnimated(view),
+                result.getInt("animatedHintId", 0) > 0
+                        || result.getBoolean("animatedProbeAttempted", false),
                 !TextUtils.isEmpty(result.getString("animatedSourcePath")),
                 pfd != null && isAnimatedDescriptor(pfd));
     }
@@ -8783,6 +8785,23 @@ public final class Bridge {
         return plan;
     }
 
+    /**
+     * Main-thread snapshot for animated-source lookup. Capturing it is O(1): the
+     * object-graph walk (expandAnimatedProbeHint) only runs later on the staging
+     * worker, once the user really starts a drag.
+     */
+    private static final class AnimatedProbeSeed {
+        final View root;
+        final String packageName;
+        final int[] drawableGeometry;
+
+        AnimatedProbeSeed(View root, String packageName, int[] drawableGeometry) {
+            this.root = root;
+            this.packageName = packageName;
+            this.drawableGeometry = drawableGeometry;
+        }
+    }
+
     private static final class AnimatedProbeHint {
         final String packageName;
         boolean includeStillImages() { return "com.tencent.mobileqq".equals(packageName); }
@@ -8820,15 +8839,15 @@ public final class Bridge {
     }
 
     private static final AtomicInteger sAnimatedHintSeq = new AtomicInteger();
-    private static final java.util.LinkedHashMap<Integer, AnimatedProbeHint> sPendingAnimatedHints =
-            new java.util.LinkedHashMap<Integer, AnimatedProbeHint>(8, 0.75f, false) {
+    private static final java.util.LinkedHashMap<Integer, AnimatedProbeSeed> sPendingAnimatedSeeds =
+            new java.util.LinkedHashMap<Integer, AnimatedProbeSeed>(8, 0.75f, false) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<Integer, AnimatedProbeHint> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<Integer, AnimatedProbeSeed> eldest) {
                     return size() > 8;
                 }
             };
 
-    private static AnimatedProbeHint collectAnimatedProbeHint(View root) {
+    private static AnimatedProbeSeed captureAnimatedProbeSeed(View root) {
         if (root == null) return null;
         String pkg = sMyPackageName;
         if (pkg == null) {
@@ -8839,6 +8858,14 @@ public final class Bridge {
         if ("com.tencent.mobileqq".equals(pkg) && root instanceof ImageView) {
             geometry = drawableGeometry(((ImageView) root).getDrawable());
         }
+        return new AnimatedProbeSeed(root, pkg, geometry);
+    }
+
+    private static AnimatedProbeHint expandAnimatedProbeHint(AnimatedProbeSeed seed) {
+        if (seed == null || seed.root == null) return null;
+        View root = seed.root;
+        String pkg = seed.packageName;
+        int[] geometry = seed.drawableGeometry;
         AnimatedProbeHint hint = new AnimatedProbeHint(pkg, geometry);
         java.util.IdentityHashMap<Object, Boolean> seen = new java.util.IdentityHashMap<>();
         java.util.ArrayDeque<Object> queue = new java.util.ArrayDeque<>();
@@ -8882,7 +8909,10 @@ public final class Bridge {
             tagView = group;
         }
         int budget = 240;
-        while (!queue.isEmpty() && budget > 0) {
+        int ops = 0;
+        long deadline = SystemClock.uptimeMillis() + 8L;
+        while (!queue.isEmpty() && budget > 0 && ops < 512) {
+            if ((ops++ & 31) == 0 && SystemClock.uptimeMillis() > deadline) break;
             Object node = queue.poll();
             Integer depthBox = depths.poll();
             int depth = depthBox == null ? 0 : depthBox;
@@ -9021,10 +9051,10 @@ public final class Bridge {
         return hint.isEmpty() ? null : hint;
     }
 
-    private static AnimatedProbeHint takeAnimatedHint(int hintId) {
+    private static AnimatedProbeSeed takeAnimatedSeed(int hintId) {
         if (hintId <= 0) return null;
-        synchronized (sPendingAnimatedHints) {
-            return sPendingAnimatedHints.get(hintId);
+        synchronized (sPendingAnimatedSeeds) {
+            return sPendingAnimatedSeeds.remove(hintId);
         }
     }
 
@@ -9442,26 +9472,25 @@ public final class Bridge {
 
     private static void attachAnimatedSource(View view, Bundle result) {
         try {
-            if (view == null || result == null || result.getInt("animatedHintId", 0) > 0) {
+            if (view == null || result == null || result.getInt("animatedHintId", 0) > 0
+                    || result.getBoolean("animatedProbeAttempted", false)) {
                 return;
             }
             if (!needsAnimatedProbe(view, result)) {
                 return;
             }
-            AnimatedProbeHint hint = collectAnimatedProbeHint(view);
-            if (hint == null) {
+            AnimatedProbeSeed seed = captureAnimatedProbeSeed(view);
+            if (seed == null) {
                 return;
             }
+            result.putBoolean("animatedProbeAttempted", true);
             int hintId = sAnimatedHintSeq.incrementAndGet();
-            synchronized (sPendingAnimatedHints) {
-                sPendingAnimatedHints.put(hintId, hint);
+            synchronized (sPendingAnimatedSeeds) {
+                sPendingAnimatedSeeds.put(hintId, seed);
             }
             result.putInt("animatedHintId", hintId);
-            PortalLog.i(TAG, "attachAnimatedSource queued hintId=" + hintId
-                    + " paths=" + hint.candidatePaths.size()
-                    + " uris=" + hint.candidateUris.size()
-                    + " bytes=" + hint.candidateBytes.size()
-                    + " hashes=" + hint.hashes.size());
+            PortalLog.i(TAG, "attachAnimatedSource queued seed hintId=" + hintId
+                    + " view=" + view.getClass().getName());
         } catch (Throwable throwable) {
             PortalLog.w(TAG, "attachAnimatedSource failed", throwable);
         }
@@ -9585,12 +9614,12 @@ public final class Bridge {
         if (appContext == null) {
             appContext = context;
         }
-        AnimatedProbeHint animHint = takeAnimatedHint(animatedHintId);
+        final AnimatedProbeSeed animSeed = takeAnimatedSeed(animatedHintId);
+        // A live seed is a cheap optimistic hint; the staging worker still verifies
+        // the actual MIME via finalMime after it expands the seed.
         boolean likelyAnimated = animatedOriginal
                 || !TextUtils.isEmpty(animatedPath)
-                || (animHint != null && !animHint.includeStillImages() && (!animHint.candidateBytes.isEmpty()
-                        || !animHint.candidatePaths.isEmpty()
-                        || !animHint.hashes.isEmpty() || !animHint.candidateUris.isEmpty()));
+                || animSeed != null;
         String defaultExt = ".bin";
         String tentativeMime = sourceMime;
         if (likelyAnimated) {
@@ -9640,6 +9669,17 @@ public final class Bridge {
             payload.putString("stagedImageUri", cleanUri.toString());
         }
         sStagingExecutor.execute(() -> {
+            AnimatedProbeHint animHint = null;
+            if (animSeed != null) {
+                try {
+                    Trace.beginSection("HyperPortal.animatedProbe");
+                    animHint = expandAnimatedProbeHint(animSeed);
+                } catch (Throwable throwable) {
+                    PortalLog.w(TAG, "expandAnimatedProbeHint failed", throwable);
+                } finally {
+                    Trace.endSection();
+                }
+            }
             boolean ok = false;
             String finalMime = initialMime;
             OutputStream output = null;
@@ -12593,11 +12633,6 @@ public final class Bridge {
         return null;
     }
 }
-
-
-
-
-
 
 
 

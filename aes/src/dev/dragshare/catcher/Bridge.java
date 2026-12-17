@@ -8713,6 +8713,16 @@ public final class Bridge {
                 return viewName.contains("Emoji") || viewName.contains("Sticker")
                         || viewName.contains("Emoticon");
             }
+            if ("com.ss.android.ugc.aweme".equals(pkg) || "com.ss.android.ugc.aweme.lite".equals(pkg)) {
+                if (view instanceof ImageView || isImageLikeView(view)) {
+                    if (view instanceof ImageView) {
+                        Drawable d = ((ImageView) view).getDrawable();
+                        PortalLog.i(TAG, "aweme probe candidate view=" + view.getClass().getName()
+                                + " drawable=" + (d == null ? "null" : d.getClass().getName()));
+                    }
+                    return true;
+                }
+            }
             return false;
         } catch (Throwable ignored) {
             return false;
@@ -12635,7 +12645,6 @@ public final class Bridge {
         return null;
     }
 }
-
 
 
 

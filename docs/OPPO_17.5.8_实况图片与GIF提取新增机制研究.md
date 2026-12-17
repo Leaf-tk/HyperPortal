@@ -479,3 +479,24 @@ SELECT method_class, method_name, value FROM method_strings
 **补丁**：`CaptureTiming.isAnimatedHeifSequenceHead(byte[])`（检查 `ftyp` 的 major/compatible brand 为 `msf1` 或 `avis`），
 `Bridge.isAnimatedHead` / `isAnimatedDescriptor` 增加该分支，`sniffAnimatedBytesMime` 返回 `image/heif`；
 另在 `PortalSystemUiModule.saveImageToGallery` 中按 `resolveStagingMime` 的 refinedExt 纠正 displayName 后缀（`.gif`→`.heif`）。
+
+### 12.2 第二次真机（23:39）——HEIF 文件能被 Android ImageDecoder 认，但小米相册不播
+
+把最新保存的 `/sdcard/Pictures/HyperPortal/drag_20119705_1.heif`（42,173 B）adb pull 到本机复核：
+
+- 头 24B 同前：`00000018 66747970 6d736631 00000000 6d736631 68657663`（`ftyp msf1hevc`）
+- `ffprobe`：hevc 240×240，`r_frame_rate=25/2`，`nb_frames=13`，`duration=1.04s`，`handler_name=HEIF/ImageSequence/PictureHandler`；
+  不是损坏文件，是完整的 HEIF image sequence（13 帧）
+- 在设备上用 `android.graphics.ImageDecoder`：`info animated=true`，`decodeDrawable` 返回
+  `android.graphics.drawable.AnimatedImageDrawable`；`BitmapFactory` 只能拿 240×240 首帧
+- 小米相册（5.4.3.12-1116-cn）日志：`hyper_image_rs ... ImageOptions { ..., enable_gif: true }`，随后
+  `SkHeifDecoder onGetPixels` 单帧解码，`SpecialTypeManager normalSpecialTypes {1026, 0}` 未把 HEIF 序列表成动图。
+  **结论：Android 框架能认 animated=true，但小米相册的图片查看器只按静态 HEIF 预览，不会自动播 HEIF 图片序列。**
+
+**落地**：不能只把原 HEIF 字节交给“保存”。新增 `AnimatedGifWriter.java`（纯 Java，无 Android 依赖）把 HEIF
+序列的 13 帧转成标准 GIF89a（6×6×6 调色板、透明索引 255、disposal=2、每帧 80ms、NETSCAPE 无限循环）；
+`Bridge.heifSequenceToGif(ctx, bytes)` 在 staging worker 用 `MediaMetadataRetriever`（`METADATA_KEY_VIDEO_FRAME_COUNT=13`，
+`getFrameAtIndex(i, BitmapParams ARGB_8888)`）解码出帧，`convertHeifSequenceToGif` 只在 `res.mime=="image/heif"` 时返回
+`ResolvedAnimation(null, gif,"image/gif")`（因此最终 staged MIME/文件名都是 image/gif，走普通 GIF 保存路径）。
+Host 验证：对 pull 出来的 13 帧跑 `AnimatedGifWriter` 输出 104,907 B GIF89a，Pillow 读 `n_frames=13`、每帧 80ms、
+`loop=0` 全部可 seek；`tests/test_gif_writer.py` 新增通过。

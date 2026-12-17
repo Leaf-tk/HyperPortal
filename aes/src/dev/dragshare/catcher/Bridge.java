@@ -9386,6 +9386,97 @@ public final class Bridge {
     }
 
     /**
+     * Xiaomi Gallery does not animate HEIF image-sequence files (SkHeifDecoder only draws
+     * the first frame), even though Android ImageDecoder reports animated=true. Convert
+     * the 13-44 decoded frames to a normal GIF89a so the 保存 target shows motion.
+     */
+    private static ResolvedAnimation convertHeifSequenceToGif(Context ctx, ResolvedAnimation res) {
+        if (res == null || res.mime == null || !"image/heif".equalsIgnoreCase(res.mime)) return res;
+        try {
+            byte[] data = res.bytes;
+            if (data == null && res.file != null) {
+                try (InputStream in = new FileInputStream(res.file);
+                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    data = out.toByteArray();
+                }
+            }
+            byte[] gif = heifSequenceToGif(ctx, data);
+            if (gif != null) {
+                PortalLog.i(TAG, "heif->gif frames converted bytes=" + gif.length);
+                return new ResolvedAnimation(null, gif, "image/gif");
+            }
+        } catch (Throwable throwable) {
+            PortalLog.w(TAG, "convertHeifSequenceToGif failed", throwable);
+        }
+        return res;
+    }
+
+    private static byte[] heifSequenceToGif(Context ctx, byte[] heif) {
+        if (ctx == null || heif == null || heif.length < 64) return null;
+        java.io.File tmp = null;
+        android.media.MediaMetadataRetriever mmr = null;
+        try {
+            tmp = java.io.File.createTempFile("hp_heif_", ".heif", ctx.getCacheDir());
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                fos.write(heif);
+            }
+            mmr = new android.media.MediaMetadataRetriever();
+            mmr.setDataSource(ctx, Uri.fromFile(tmp));
+            int count = 0;
+            String countText = mmr.extractMetadata(
+                    android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
+            try { count = Integer.parseInt(countText); } catch (Throwable ignored) {}
+            if (count <= 1 || count > 120) return null;
+            int width = 0, height = 0;
+            try {
+                width = Integer.parseInt(mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                height = Integer.parseInt(mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            } catch (Throwable ignored) {}
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+            if ((long) width * height * count > 64L * 1024 * 1024) return null;
+            int[][] frames = new int[count][];
+            android.media.MediaMetadataRetriever.BitmapParams params =
+                    new android.media.MediaMetadataRetriever.BitmapParams();
+            params.setPreferredConfig(Bitmap.Config.ARGB_8888);
+            int got = 0;
+            for (int i = 0; i < count; i++) {
+                Bitmap b = null;
+                try { b = mmr.getFrameAtIndex(i, params); } catch (Throwable ignored) {}
+                if (b == null) break;
+                if (b.getWidth() != width || b.getHeight() != height) { b.recycle(); break; }
+                int[] px = new int[width * height];
+                b.getPixels(px, 0, width, 0, 0, width, height);
+                b.recycle();
+                frames[got++] = px;
+            }
+            if (got <= 1) return null;
+            int delayCs = 8;
+            try {
+                int durMs = Integer.parseInt(mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+                if (durMs > 0) delayCs = Math.max(2, Math.round(durMs / (float) got / 10f));
+            } catch (Throwable ignored) {}
+            if (got != count) {
+                int[][] trimmed = new int[got][];
+                System.arraycopy(frames, 0, trimmed, 0, got);
+                frames = trimmed;
+            }
+            return AnimatedGifWriter.encode(frames, width, height, delayCs);
+        } catch (Throwable throwable) {
+            PortalLog.w(TAG, "heifSequenceToGif failed", throwable);
+            return null;
+        } finally {
+            if (mmr != null) { try { mmr.release(); } catch (Throwable ignored) {} }
+            if (tmp != null) { try { tmp.delete(); } catch (Throwable ignored) {} }
+        }
+    }
+
+    /**
      * Called from preExtract() when the normal extractor produced only a bitmap.
      * Records the real animated file so forwardToPortal() can stage the original
      * bytes instead of a PNG of the first frame.
@@ -9906,6 +9997,7 @@ public final class Bridge {
                         // or URI can succeed and bypass the animation lookup entirely.
                         if (!ok && animHint != null && !animatedOriginal) {
                             ResolvedAnimation res = resolveAnimatedHintOnBg(workerCtx, animHint);
+                            if (res != null) res = convertHeifSequenceToGif(workerCtx, res);
                             if (res != null && workerPfd != null && animHint.includeStillImages()
                                     && !"image/gif".equals(res.mime) && !"image/webp".equals(res.mime)) {
                                 BitmapFactory.Options existing = new BitmapFactory.Options();

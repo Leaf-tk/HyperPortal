@@ -9414,65 +9414,76 @@ public final class Bridge {
         return res;
     }
 
+    /** In-memory MediaDataSource: avoids the 3s/call binder trip of setDataSource(ctx,Uri). */
+    private static final class ByteArrayMediaDataSource extends android.media.MediaDataSource {
+        final byte[] data;
+        ByteArrayMediaDataSource(byte[] data) { this.data = data; }
+        @Override public int readAt(long position, byte[] buffer, int offset, int size) {
+            if (position < 0 || position >= data.length) return -1;
+            int n = (int) Math.min(size, data.length - position);
+            System.arraycopy(data, (int) position, buffer, offset, n);
+            return n;
+        }
+        @Override public long getSize() { return data.length; }
+        @Override public void close() { }
+    }
+
+    /**
+     * Decode HEIF sequence frames with ONE bulk getFramesAtIndex call (63ms for 13
+     * 240x240 frames in the on-device probe). Do NOT loop getFrameAtIndex: that is
+     * ~3.2s per call here (MediaMetadataRetriever binder), and setDataSource(ctx,uri)
+     * costs seconds per metadata call as well; MediaDataSource avoids both.
+     */
     private static byte[] heifSequenceToGif(Context ctx, byte[] heif) {
-        if (ctx == null || heif == null || heif.length < 64) return null;
-        java.io.File tmp = null;
+        if (heif == null || heif.length < 64) return null;
         android.media.MediaMetadataRetriever mmr = null;
+        List<Bitmap> list = null;
         try {
-            tmp = java.io.File.createTempFile("hp_heif_", ".heif", ctx.getCacheDir());
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
-                fos.write(heif);
-            }
             mmr = new android.media.MediaMetadataRetriever();
-            mmr.setDataSource(ctx, Uri.fromFile(tmp));
+            mmr.setDataSource(new ByteArrayMediaDataSource(heif));
             int count = 0;
-            String countText = mmr.extractMetadata(
-                    android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
-            try { count = Integer.parseInt(countText); } catch (Throwable ignored) {}
+            try { count = Integer.parseInt(mmr.extractMetadata(
+                    android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)); }
+            catch (Throwable ignored) {}
             if (count <= 1 || count > 120) return null;
-            int width = 0, height = 0;
-            try {
-                width = Integer.parseInt(mmr.extractMetadata(
-                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
-                height = Integer.parseInt(mmr.extractMetadata(
-                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-            } catch (Throwable ignored) {}
-            if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
-            if ((long) width * height * count > 64L * 1024 * 1024) return null;
-            int[][] frames = new int[count][];
             android.media.MediaMetadataRetriever.BitmapParams params =
                     new android.media.MediaMetadataRetriever.BitmapParams();
             params.setPreferredConfig(Bitmap.Config.ARGB_8888);
-            int got = 0;
-            for (int i = 0; i < count; i++) {
-                Bitmap b = null;
-                try { b = mmr.getFrameAtIndex(i, params); } catch (Throwable ignored) {}
-                if (b == null) break;
-                if (b.getWidth() != width || b.getHeight() != height) { b.recycle(); break; }
+            long t0 = SystemClock.uptimeMillis();
+            try { list = mmr.getFramesAtIndex(0, count, params); } catch (Throwable ignored) {}
+            if (list == null || list.size() <= 1) return null;
+            int got = list.size();
+            Bitmap first = list.get(0);
+            int width = first.getWidth(), height = first.getHeight();
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+            if ((long) width * height * got > 64L * 1024 * 1024) return null;
+            int[][] frames = new int[got][];
+            for (int i = 0; i < got; i++) {
+                Bitmap b = list.get(i);
+                if (b == null || b.getWidth() != width || b.getHeight() != height) return null;
                 int[] px = new int[width * height];
                 b.getPixels(px, 0, width, 0, 0, width, height);
-                b.recycle();
-                frames[got++] = px;
+                frames[i] = px;
             }
-            if (got <= 1) return null;
             int delayCs = 8;
             try {
                 int durMs = Integer.parseInt(mmr.extractMetadata(
                         android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
                 if (durMs > 0) delayCs = Math.max(2, Math.round(durMs / (float) got / 10f));
             } catch (Throwable ignored) {}
-            if (got != count) {
-                int[][] trimmed = new int[got][];
-                System.arraycopy(frames, 0, trimmed, 0, got);
-                frames = trimmed;
-            }
-            return AnimatedGifWriter.encode(frames, width, height, delayCs);
+            byte[] gif = AnimatedGifWriter.encode(frames, width, height, delayCs);
+            PortalLog.i(TAG, "heifSequenceToGif frames=" + got + " " + width + "x" + height
+                    + " delayCs=" + delayCs + " ms=" + (SystemClock.uptimeMillis() - t0)
+                    + " bytes=" + (gif == null ? 0 : gif.length));
+            return gif;
         } catch (Throwable throwable) {
             PortalLog.w(TAG, "heifSequenceToGif failed", throwable);
             return null;
         } finally {
+            if (list != null) {
+                for (Bitmap b : list) { try { if (b != null && !b.isRecycled()) b.recycle(); } catch (Throwable ignored) {} }
+            }
             if (mmr != null) { try { mmr.release(); } catch (Throwable ignored) {} }
-            if (tmp != null) { try { tmp.delete(); } catch (Throwable ignored) {} }
         }
     }
 

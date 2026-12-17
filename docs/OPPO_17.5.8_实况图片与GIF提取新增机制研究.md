@@ -500,3 +500,19 @@ SELECT method_class, method_name, value FROM method_strings
 `ResolvedAnimation(null, gif,"image/gif")`（因此最终 staged MIME/文件名都是 image/gif，走普通 GIF 保存路径）。
 Host 验证：对 pull 出来的 13 帧跑 `AnimatedGifWriter` 输出 104,907 B GIF89a，Pillow 读 `n_frames=13`、每帧 80ms、
 `loop=0` 全部可 seek；`tests/test_gif_writer.py` 新增通过。
+
+### 12.3 第三次真机（23:49）——转 GIF 没跑完，还是 PNG；根因是 MediaMetadataRetriever 每次 binder 3 秒
+
+23:49 保存出来的 `drag_20747187_1.gif` 拉下来 `ffprobe` 是 **codec png 325×325、91934 B**，并不是 GIF。
+日志显示 `animated-url try score=155 ...` 之后才是 `MediaMetadataRetriever: MAX_METADATA_RESOURCE`，随后
+`PerfMonitor binderTransact: time=3424ms interface=android.media.IMediaMetadataRetriever code=9` 连发多次
+（3424/3377/…ms）。上一版 `heifSequenceToGif` 先 4 次 `extractMetadata` 再 13 次 `getFrameAtIndex`，每次 binder
+往返 3.2-3.4s，总 40s+，staging 没结束就落回 `dragBitmap` PNG —— “转 GIF 也动不了”不是转码格式无效，是转码没跑完。
+
+设备上直接量到（app_process + `MediaDataSource` 内存源）：`setDataSource(MediaDataSource)` 2ms，
+`extractMetadata(VIDEO_FRAME_COUNT)` 0ms，**`getFramesAtIndex(0,13,BitmapParams ARGB_8888)` 一次 63ms 返回 13 张 240×240**；
+而 `getFrameAtIndex(1)` 单次 3205ms。`setDataSource(ctx,Uri.fromFile(tmp))` 的 metadata 也每次 3s+。
+
+**补丁**：`Bridge.ByteArrayMediaDataSource`（内存 `android.media.MediaDataSource`）+ 一次 `getFramesAtIndex(0,count,params)`
+（不再逐帧 getFrameAtIndex、不再写临时文件/读 Context Uri；width/height 从第一张 Bitmap 取）；`heifSequenceToGif` 只留
+一次 bulk decode。已重新 build + install AES 待复测。

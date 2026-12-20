@@ -19,6 +19,7 @@ public final class ShareTargetEntry {
     public static final int KIND_SYSTEM_SHARE = 5;
     public static final int KIND_QR = 6;
     public static final int KIND_TRANSFER_DOCK = 7;
+    public static final int KIND_SMART = 8;
 
     public static final String ACTION_SEND = "send";
     public static final String ACTION_VIEW = "view";

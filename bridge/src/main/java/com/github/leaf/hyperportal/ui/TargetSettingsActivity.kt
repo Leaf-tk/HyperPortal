@@ -312,6 +312,14 @@ private fun TargetSettingsScreen(onClose: () -> Unit) {
                         config = config,
                         onChanged = { refreshConfigAndPinned() },
                     )
+                    BuiltInPinRow(
+                        target = builtInMap["builtin:smart"],
+                        title = "智能识别",
+                        summary = "拖拽文本命中规则或链接时动态显示，自动切换图标与文案",
+                        key = "builtin:smart",
+                        config = config,
+                        onChanged = { refreshConfigAndPinned() },
+                    )
                 }
             }
 
@@ -522,25 +530,35 @@ private fun BuiltInPinRow(
     onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
-    val isEnabled = if (key == "builtin:qr") {
-        config.enableQrScan && !config.hiddenTargetKeys.contains(key)
-    } else {
-        config.pinnedTargetKeys.contains(key) && !config.hiddenTargetKeys.contains(key)
+    val isEnabled = when (key) {
+        "builtin:qr" -> config.enableQrScan && !config.hiddenTargetKeys.contains(key)
+        "builtin:smart" -> config.enableSmartRecognize && !config.hiddenTargetKeys.contains(key)
+        else -> config.pinnedTargetKeys.contains(key) && !config.hiddenTargetKeys.contains(key)
     }
     SwitchPreference(
         title = title,
         summary = summary,
         checked = isEnabled,
         onCheckedChange = { checked ->
-            if (key == "builtin:qr") {
-                HyperPortalPreferences.setEnableQrScan(context, checked)
-                HyperPortalPreferences.setTargetVisible(context, key, checked)
-                if (checked) {
-                    HyperPortalPreferences.setTargetPinned(context, key, true)
+            when (key) {
+                "builtin:qr" -> {
+                    HyperPortalPreferences.setEnableQrScan(context, checked)
+                    HyperPortalPreferences.setTargetVisible(context, key, checked)
+                    if (checked) {
+                        HyperPortalPreferences.setTargetPinned(context, key, true)
+                    }
                 }
-            } else {
-                HyperPortalPreferences.setTargetPinned(context, key, checked)
-                HyperPortalPreferences.setTargetVisible(context, key, checked)
+                "builtin:smart" -> {
+                    HyperPortalPreferences.setEnableSmartRecognize(context, checked)
+                    HyperPortalPreferences.setTargetVisible(context, key, checked)
+                    if (checked) {
+                        HyperPortalPreferences.setTargetPinned(context, key, true)
+                    }
+                }
+                else -> {
+                    HyperPortalPreferences.setTargetPinned(context, key, checked)
+                    HyperPortalPreferences.setTargetVisible(context, key, checked)
+                }
             }
             onChanged()
         },

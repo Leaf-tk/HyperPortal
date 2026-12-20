@@ -94,6 +94,8 @@ object HyperPortalPreferences {
     const val DEFAULT_DEDUPLICATE_APP_TARGETS = true
     const val KEY_ENABLE_QR_SCAN = "enable_qr_scan"
     const val DEFAULT_ENABLE_QR_SCAN = true
+    const val KEY_ENABLE_SMART_RECOGNIZE = "enable_smart_recognize"
+    const val DEFAULT_ENABLE_SMART_RECOGNIZE = true
     const val KEY_TARGET_USAGE_PREFIX = "target_usage_"
 
     private const val KEY_PREFS_VERSION = "prefs_schema_version"
@@ -166,6 +168,7 @@ object HyperPortalPreferences {
         val hiddenTargetKeys: Set<String>,
         val deduplicateAppTargets: Boolean,
         val enableQrScan: Boolean,
+        val enableSmartRecognize: Boolean,
         val targetUsage: Map<String, Int>,
     )
 
@@ -187,6 +190,7 @@ object HyperPortalPreferences {
             orderText.split('\u0001').filter { it.isNotBlank() }
         }
         val enableQrScan = prefs.getBoolean(KEY_ENABLE_QR_SCAN, DEFAULT_ENABLE_QR_SCAN)
+        val enableSmartRecognize = prefs.getBoolean(KEY_ENABLE_SMART_RECOGNIZE, DEFAULT_ENABLE_SMART_RECOGNIZE)
         val usage = buildMap {
             for ((key, value) in prefs.all) {
                 if (key.startsWith(KEY_TARGET_USAGE_PREFIX) && value is Int) {
@@ -234,12 +238,18 @@ object HyperPortalPreferences {
                 DEFAULT_DEDUPLICATE_APP_TARGETS,
             ),
             enableQrScan = enableQrScan,
+            enableSmartRecognize = enableSmartRecognize,
             targetUsage = usage,
         )
     }
 
     fun setEnableQrScan(context: Context, enabled: Boolean) {
         getPrefs(context).edit { putBoolean(KEY_ENABLE_QR_SCAN, enabled) }
+        notifyChanged(context)
+    }
+
+    fun setEnableSmartRecognize(context: Context, enabled: Boolean) {
+        getPrefs(context).edit { putBoolean(KEY_ENABLE_SMART_RECOGNIZE, enabled) }
         notifyChanged(context)
     }
 
@@ -505,6 +515,7 @@ object HyperPortalPreferences {
             intent.putExtra(KEY_TARGET_LIMIT, cfg.targetLimit)
             intent.putExtra(KEY_DEDUPLICATE_APP_TARGETS, cfg.deduplicateAppTargets)
             intent.putExtra(KEY_ENABLE_QR_SCAN, cfg.enableQrScan)
+            intent.putExtra(KEY_ENABLE_SMART_RECOGNIZE, cfg.enableSmartRecognize)
             intent.putStringArrayListExtra("gesture_blacklist", ArrayList(cfg.blacklist))
             intent.putStringArrayListExtra("target_pinned", ArrayList(cfg.pinnedTargetKeys))
             intent.putStringArrayListExtra("target_order", ArrayList(cfg.pinnedTargetOrder))

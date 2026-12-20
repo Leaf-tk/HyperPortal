@@ -312,6 +312,9 @@ public final class TargetRepository {
         result.add(new ShareTargetEntry("builtin:qr", "识别二维码",
                 "系统内置", "builtin", "", BuiltInIconDrawable.create(BuiltInIconDrawable.TYPE_QR), null,
                 ShareTargetEntry.KIND_QR, "image", 98, false, true));
+        result.add(new ShareTargetEntry("builtin:smart", "智能识别",
+                "系统内置", "builtin", "", BuiltInIconDrawable.create(BuiltInIconDrawable.TYPE_SMART), null,
+                ShareTargetEntry.KIND_SMART, "text", 125, true, false));
         return result;
     }
 

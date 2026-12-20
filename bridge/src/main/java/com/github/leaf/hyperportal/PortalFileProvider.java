@@ -84,6 +84,7 @@ public class PortalFileProvider extends ContentProvider {
             bundle.putStringArrayList("target_hidden", new ArrayList<>(cfg.getHiddenTargetKeys()));
             bundle.putBoolean("deduplicate_app_targets", cfg.getDeduplicateAppTargets());
             bundle.putBoolean("enable_qr_scan", cfg.getEnableQrScan());
+            bundle.putBoolean("enable_smart_recognize", cfg.getEnableSmartRecognize());
             StringBuilder usage = new StringBuilder();
             for (java.util.Map.Entry<String, Integer> entry : cfg.getTargetUsage().entrySet()) {
                 if (usage.length() > 0) usage.append('\n');

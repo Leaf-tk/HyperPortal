@@ -61,6 +61,9 @@ import android.widget.Toast;
 import com.github.leaf.hyperportal.PortalShareContract;
 import com.github.leaf.hyperportal.bigbang.BigBangContract;
 import com.github.leaf.hyperportal.ocr.AicrOcrClient;
+import com.github.leaf.hyperportal.smart.AndroidSmartPackageProbe;
+import com.github.leaf.hyperportal.smart.SmartActionMatcher;
+import com.github.leaf.hyperportal.smart.SmartRuleStore;
 import com.github.leaf.hyperportal.target.ShareTargetEntry;
 import com.github.leaf.hyperportal.target.TargetConfig;
 import com.github.leaf.hyperportal.target.TargetRanker;
@@ -316,7 +319,9 @@ public final class PortalSystemUiModule {
         }
         try {
             if (xposed.getModuleApplicationInfo() != null) {
-                TargetRuleStore.setModuleApkPath(xposed.getModuleApplicationInfo().sourceDir);
+                String apkPath = xposed.getModuleApplicationInfo().sourceDir;
+                TargetRuleStore.setModuleApkPath(apkPath);
+                SmartRuleStore.setModuleApkPath(apkPath);
             }
         } catch (Throwable ignored) {
         }
@@ -883,6 +888,8 @@ public final class PortalSystemUiModule {
             bundle.putBoolean("deduplicate_app_targets",
                     prefs.getBoolean("deduplicate_app_targets", true));
             bundle.putBoolean("enable_qr_scan", prefs.getBoolean("enable_qr_scan", true));
+            bundle.putBoolean("enable_smart_recognize",
+                    prefs.getBoolean("enable_smart_recognize", true));
             bundle.putString("target_usage", prefs.getString("target_usage", ""));
         } catch (Throwable ignored) {
         }
@@ -1284,6 +1291,10 @@ public final class PortalSystemUiModule {
                     editor.putBoolean("enable_qr_scan",
                             bundle.getBoolean("enable_qr_scan", true));
                 }
+                if (bundle.containsKey("enable_smart_recognize")) {
+                    editor.putBoolean("enable_smart_recognize",
+                            bundle.getBoolean("enable_smart_recognize", true));
+                }
                 if (bundle.containsKey("target_usage")) {
                     // Usage counters are owned by SystemUI now: only seed them
                     // from the app when this cache has never seen usage data.
@@ -1441,15 +1452,123 @@ public final class PortalSystemUiModule {
             candidates.addAll(mCachedShareTargets);
             List<ShareTargetEntry> ordered = TargetRanker.rank(
                     mContext, candidates, contentKinds, config);
-            List<AppTarget> targets = new ArrayList<>(ordered.size());
+            List<AppTarget> targets = new ArrayList<>(ordered.size() + 1);
             for (ShareTargetEntry entry : ordered) {
                 targets.add(new AppTarget(entry, createTargetAction(entry)));
             }
+            if (!isImage && !TextUtils.isEmpty(text)
+                    && config.enableSmartRecognize
+                    && !config.hiddenKeys.contains("builtin:smart")) {
+                AppTarget smart = buildSmartTarget(text, config);
+                if (smart != null) {
+                    int insertIndex = 0;
+                    if (config.pinnedOrder.contains("builtin:smart")) {
+                        insertIndex = Math.min(targets.size(),
+                                Math.max(0, config.pinnedOrder.indexOf("builtin:smart")));
+                    }
+                    targets.add(insertIndex, smart);
+                }
+            }
             PortalLog.i(TAG, "targets rebuilt kinds=" + contentKinds
                     + " candidates=" + candidates.size()
-                    + " shown=" + ordered.size()
+                    + " shown=" + targets.size()
                     + " limit=" + config.limit);
             return targets;
+        }
+
+        private AppTarget buildSmartTarget(String text, TargetConfig config) {
+            try {
+                AndroidSmartPackageProbe probe = new AndroidSmartPackageProbe(mContext);
+                SmartActionMatcher.MatchResult match = SmartActionMatcher.match(
+                        text, SmartRuleStore.get(mContext), probe);
+                if (match == null) {
+                    return null;
+                }
+                Drawable icon = probe.loadAppIcon(match.packageName);
+                if (icon == null) {
+                    icon = BuiltInIconDrawable.create(BuiltInIconDrawable.TYPE_SMART);
+                }
+                PortalLog.i(TAG, "smart match scenario=" + match.scenario
+                        + " rule=" + match.ruleName
+                        + " pkg=" + match.packageName
+                        + " label=" + match.label
+                        + " hasCopy=" + (match.copyText != null));
+                return new AppTarget("builtin:smart", match.label, icon, createSmartAction(match));
+            } catch (Throwable t) {
+                PortalLog.w(TAG, "smart match failed", t);
+                return null;
+            }
+        }
+
+        private DropAction createSmartAction(final SmartActionMatcher.MatchResult match) {
+            return (ctx, payload) -> {
+                boolean copiedCode = false;
+                if (!TextUtils.isEmpty(match.copyText)) {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) ctx.getSystemService(
+                                Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("HyperPortal", match.copyText));
+                            copiedCode = true;
+                        }
+                    } catch (Throwable t) {
+                        PortalLog.w(TAG, "smart copy extraction code failed", t);
+                    }
+                }
+                final boolean requestFreeform = PortalTargetLauncher.shouldUseFreeform(
+                        payload.targetFreeform);
+                final Bundle targetOptions = requestFreeform
+                        ? PortalTargetLauncher.createOptions(ctx, match.packageName) : null;
+                try {
+                    Intent intent = buildSmartIntent(match);
+                    if (intent == null) {
+                        toast("无法打开 " + match.label);
+                        return;
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    if (!TextUtils.isEmpty(match.packageName)
+                            && !SmartActionMatcher.TYPE_INTENT.equals(match.type)) {
+                        intent.setPackage(match.packageName);
+                        if (!TextUtils.isEmpty(match.activityName)) {
+                            intent.setClassName(match.packageName, match.activityName);
+                        }
+                        if (intent.resolveActivity(ctx.getPackageManager()) == null) {
+                            // Scheme may be handled by another exported component/package.
+                            intent.setComponent(null);
+                            intent.setPackage(null);
+                        }
+                    }
+                    startTargetActivity(ctx, intent, targetOptions, requestFreeform);
+                    toast(copiedCode ? "已" + match.label + "（已复制提取码）" : "已" + match.label);
+                } catch (Throwable t) {
+                    PortalLog.w(TAG, "smart dispatch failed rule=" + match.ruleName
+                            + " uri=" + match.targetUri, t);
+                    toast(copiedCode ? "提取码已复制，打开失败" : "无法" + match.label);
+                }
+            };
+        }
+
+        private Intent buildSmartIntent(SmartActionMatcher.MatchResult match) throws Exception {
+            if (TextUtils.isEmpty(match.targetUri)) {
+                return null;
+            }
+            if (SmartActionMatcher.TYPE_INTENT.equals(match.type)) {
+                Intent parsed = Intent.parseUri(match.targetUri, Intent.URI_INTENT_SCHEME);
+                parsed.setSelector(null);
+                return parsed;
+            }
+            if (SmartActionMatcher.TYPE_DIAL.equals(match.type)) {
+                return new Intent(Intent.ACTION_DIAL, Uri.parse(match.targetUri));
+            }
+            if (SmartActionMatcher.TYPE_MAIL.equals(match.type)) {
+                return new Intent(Intent.ACTION_SENDTO, Uri.parse(match.targetUri));
+            }
+            String target = match.targetUri;
+            if (!target.contains("://") && !target.startsWith("geo:")
+                    && !target.startsWith("mailto:") && !target.startsWith("tel:")) {
+                target = "https://" + target;
+            }
+            return new Intent(Intent.ACTION_VIEW, Uri.parse(target));
         }
 
         private DropAction createTargetAction(final ShareTargetEntry entry) {

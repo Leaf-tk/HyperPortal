@@ -29,6 +29,7 @@ public final class BuiltInIconDrawable extends Drawable {
     public static final int TYPE_SHARE = 5;
     public static final int TYPE_QR = 6;
     public static final int TYPE_TRANSFER_DOCK = 7;
+    public static final int TYPE_SMART = 8;
 
     private final int mType;
     private final Paint mBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -71,6 +72,8 @@ public final class BuiltInIconDrawable extends Drawable {
                 return new BuiltInIconDrawable(TYPE_QR);
             case "builtin:transfer_dock":
                 return new BuiltInIconDrawable(TYPE_TRANSFER_DOCK);
+            case "builtin:smart":
+                return new BuiltInIconDrawable(TYPE_SMART);
             default:
                 return null;
         }
@@ -95,6 +98,10 @@ public final class BuiltInIconDrawable extends Drawable {
         if (mType == TYPE_TRANSFER_DOCK) {
             mBgPaint.setShader(new LinearGradient(left, top, left, top + size,
                     Color.parseColor("#69B2FF"), Color.parseColor("#3696FE"),
+                    Shader.TileMode.CLAMP));
+        } else if (mType == TYPE_SMART) {
+            mBgPaint.setShader(new LinearGradient(left, top, left + size, top + size,
+                    Color.parseColor("#6E7BFF"), Color.parseColor("#8A5CFF"),
                     Shader.TileMode.CLAMP));
         } else {
             mBgPaint.setShader(null);
@@ -124,6 +131,9 @@ public final class BuiltInIconDrawable extends Drawable {
                 break;
             case TYPE_QR:
                 drawQr(canvas, left, top, size);
+                break;
+            case TYPE_SMART:
+                drawSmart(canvas, left, top, size);
                 break;
             default:
                 drawCopy(canvas, left, top, size);
@@ -287,6 +297,25 @@ public final class BuiltInIconDrawable extends Drawable {
         canvas.drawLine(cx - size * 0.09f, aY2, cx + size * 0.11f, aY2, mStrokePaint);
         canvas.drawLine(cx - size * 0.03f, aY2 - size * 0.035f, cx - size * 0.09f, aY2, mStrokePaint);
         canvas.drawLine(cx - size * 0.03f, aY2 + size * 0.035f, cx - size * 0.09f, aY2, mStrokePaint);
+    }
+
+    private void drawSmart(Canvas canvas, float left, float top, float size) {
+        // Primary four-point sparkle
+        drawSparkle(canvas, left + size * 0.46f, top + size * 0.52f, size * 0.21f);
+        // Secondary small sparkle (top-right)
+        drawSparkle(canvas, left + size * 0.71f, top + size * 0.30f, size * 0.095f);
+    }
+
+    private void drawSparkle(Canvas canvas, float cx, float cy, float radius) {
+        float inner = radius * 0.30f;
+        Path path = new Path();
+        path.moveTo(cx, cy - radius);
+        path.quadTo(cx + inner * 0.4f, cy - inner * 0.4f, cx + radius, cy);
+        path.quadTo(cx + inner * 0.4f, cy + inner * 0.4f, cx, cy + radius);
+        path.quadTo(cx - inner * 0.4f, cy + inner * 0.4f, cx - radius, cy);
+        path.quadTo(cx - inner * 0.4f, cy - inner * 0.4f, cx, cy - radius);
+        path.close();
+        canvas.drawPath(path, mFillPaint);
     }
 
     @Override

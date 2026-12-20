@@ -25,6 +25,7 @@ public final class TargetConfig {
     public final Set<String> hiddenKeys;
     public final boolean deduplicateAppTargets;
     public final boolean enableQrScan;
+    public final boolean enableSmartRecognize;
     public final Map<String, Integer> usage;
 
     public TargetConfig(int limit, Set<String> pinnedKeys, List<String> pinnedOrder,
@@ -46,12 +47,20 @@ public final class TargetConfig {
     public TargetConfig(int limit, Set<String> pinnedKeys, List<String> pinnedOrder,
                         Set<String> hiddenKeys, boolean deduplicateAppTargets,
                         boolean enableQrScan, Map<String, Integer> usage) {
+        this(limit, pinnedKeys, pinnedOrder, hiddenKeys, deduplicateAppTargets, enableQrScan, true, usage);
+    }
+
+    public TargetConfig(int limit, Set<String> pinnedKeys, List<String> pinnedOrder,
+                        Set<String> hiddenKeys, boolean deduplicateAppTargets,
+                        boolean enableQrScan, boolean enableSmartRecognize,
+                        Map<String, Integer> usage) {
         this.limit = limit <= 0 ? 15 : limit;
         this.pinnedKeys = pinnedKeys == null ? new LinkedHashSet<>() : pinnedKeys;
         this.pinnedOrder = pinnedOrder == null ? new ArrayList<>() : pinnedOrder;
         this.hiddenKeys = hiddenKeys == null ? new LinkedHashSet<>() : hiddenKeys;
         this.deduplicateAppTargets = deduplicateAppTargets;
         this.enableQrScan = enableQrScan;
+        this.enableSmartRecognize = enableSmartRecognize;
         this.usage = usage == null ? new HashMap<>() : usage;
     }
 
@@ -104,6 +113,7 @@ public final class TargetConfig {
         Set<String> hiddenKeys = hidden == null ? new LinkedHashSet<>() : new LinkedHashSet<>(hidden);
         boolean deduplicate = bundle.getBoolean("deduplicate_app_targets", true);
         boolean enableQrScan = bundle.getBoolean("enable_qr_scan", true);
+        boolean enableSmartRecognize = bundle.getBoolean("enable_smart_recognize", true);
         Map<String, Integer> usage = new HashMap<>();
         String usageText = bundle.getString("target_usage", "");
         if (!TextUtils.isEmpty(usageText)) {
@@ -121,6 +131,7 @@ public final class TargetConfig {
                 }
             }
         }
-        return new TargetConfig(limit, new LinkedHashSet<>(pinned), order, hiddenKeys, deduplicate, enableQrScan, usage);
+        return new TargetConfig(limit, new LinkedHashSet<>(pinned), order, hiddenKeys, deduplicate,
+                enableQrScan, enableSmartRecognize, usage);
     }
 }

@@ -81,6 +81,7 @@ public class ColorOSDockBar extends FrameLayout {
 
     private final float mDensity;
     private int mOrientation = ORIENTATION_HORIZONTAL;
+    private boolean mDockOnLeft = false;
     private boolean mIslandCompact;
     private boolean mIslandDropAnimating;
     private int mEdgeGestureInset;
@@ -236,6 +237,11 @@ public class ColorOSDockBar extends FrameLayout {
 
     public int getOrientation() {
         return mOrientation;
+    }
+
+    /** Sets the physical side used to mirror vertical dock touch geometry. */
+    public void setDockOnLeft(boolean dockOnLeft) {
+        mDockOnLeft = dockOnLeft;
     }
 
     /** Fits the 104dp native focus host; ordinary bottom/right geometry is untouched. */
@@ -676,8 +682,12 @@ public class ColorOSDockBar extends FrameLayout {
                 stopAutoScroll();
             }
 
-            // Boundary check: if finger moves too far left of dock (into screen interior)
-            if (rowTouchX < -dp(80) || rowTouchX > dp(120)) {
+            // Mirror the interior-facing boundary when the dock is on the left edge.
+            int rowWidth = mRow.getWidth() > 0 ? mRow.getWidth() : dp(88);
+            boolean outsideDockReach = mDockOnLeft
+                    ? rowTouchX < rowWidth - dp(120) || rowTouchX > rowWidth + dp(80)
+                    : rowTouchX < -dp(80) || rowTouchX > dp(120);
+            if (outsideDockReach) {
                 resetMagnification(true);
                 return;
             }
@@ -823,18 +833,18 @@ public class ColorOSDockBar extends FrameLayout {
                 View child = mRow.getChildAt(i);
                 ImageView icon = child.findViewById(ID_ICON);
                 if (icon != null) {
-                    // Anchor right center: expands leftward into screen
-                    icon.setPivotX(icon.getWidth());
+                    // Expand toward the screen center from either physical edge.
+                    icon.setPivotX(mDockOnLeft ? 0f : icon.getWidth());
                     icon.setPivotY(icon.getHeight() / 2.0f);
                     icon.setScaleX(scale);
                     icon.setScaleY(scale);
                 }
 
-                // Leftward lift translation (bulges toward screen center)
+                // Bulge toward the screen center from the selected edge.
                 float progress = Math.max(0.0f, Math.min(1.0f, (scale - 1.0f) / 0.23f));
                 float interpolated = sPathInterpolator.getInterpolation(progress);
                 float liftDp = 11.987f * interpolated * mExpansionProgress;
-                child.setTranslationX(-liftDp * mDensity);
+                child.setTranslationX((mDockOnLeft ? liftDp : -liftDp) * mDensity);
                 child.setTranslationY(0f);
             }
         }
@@ -1052,11 +1062,14 @@ public class ColorOSDockBar extends FrameLayout {
             for (int i = 0; i < mRow.getChildCount(); i++) {
                 View child = mRow.getChildAt(i);
                 float childLeft = child.getLeft() + child.getTranslationX();
-                float childRight = child.getRight();
+                float childRight = child.getRight() + child.getTranslationX();
                 float childTop = child.getTop();
                 float childBottom = child.getBottom();
+                float hitInnerMargin = dp(mDockOnLeft ? 35 : 25);
+                float hitOuterMargin = dp(mDockOnLeft ? 25 : 35);
                 if (rowTouchY >= childTop && rowTouchY <= childBottom
-                        && rowTouchX >= childLeft - dp(25) && rowTouchX <= childRight + dp(35)) {
+                        && rowTouchX >= childLeft - hitInnerMargin
+                        && rowTouchX <= childRight + hitOuterMargin) {
                     Object tag = child.getTag();
                     if (tag instanceof DockItem) {
                         return (DockItem) tag;

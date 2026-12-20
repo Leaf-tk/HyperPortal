@@ -983,6 +983,9 @@ public final class PortalSystemUiModule {
         private long mLastHapticTime = 0L;
         private float mTriggerThreshold = 0.76f;
         private String mTriggerPosition = "bottom";
+        private String mActiveTriggerPosition;
+        private String mRenderedTriggerPosition;
+        private int mDockAnimationGeneration;
         private boolean mLandscapeAllowed = false;
 
         // Current dragged content payload
@@ -1337,6 +1340,7 @@ public final class PortalSystemUiModule {
             }
             String pos = result.getString("trigger_position");
             if (pos != null && !mPositionConfigReceived) {
+                if (!mTriggerPosition.equals(pos)) mActiveTriggerPosition = null;
                 mTriggerPosition = pos;
             }
             mLandscapeAllowed = result.getBoolean("landscape_trigger", false);
@@ -2557,9 +2561,13 @@ public final class PortalSystemUiModule {
             });
 
             // Layout Params for System Window
-            boolean isRight = "right".equals(mTriggerPosition);
-            int targetHeight = isRight ? WindowManager.LayoutParams.MATCH_PARENT : dp(380);
-            int targetGravity = isRight ? Gravity.FILL : Gravity.BOTTOM;
+            String effectivePosition = "both".equals(mTriggerPosition)
+                    ? mActiveTriggerPosition : mTriggerPosition;
+            boolean isRight = "right".equals(effectivePosition);
+            boolean isLeft = "left".equals(effectivePosition);
+            boolean isSide = isRight || isLeft;
+            int targetHeight = isSide ? WindowManager.LayoutParams.MATCH_PARENT : dp(380);
+            int targetGravity = isSide ? Gravity.FILL : Gravity.BOTTOM;
             mParams = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     targetHeight,
@@ -2577,13 +2585,13 @@ public final class PortalSystemUiModule {
             mParams.gravity = targetGravity;
             mParams.x = 0;
             mParams.y = 0;
-            updateDockConfiguration(isRight);
+            updateDockConfiguration(isSide, isLeft);
         }
 
-        private void updateWindowParams(boolean isRight) {
+        private void updateWindowParams(boolean isSide) {
             if (mParams == null) return;
-            int targetHeight = isRight ? WindowManager.LayoutParams.MATCH_PARENT : dp(380);
-            int targetGravity = isRight ? Gravity.FILL : Gravity.BOTTOM;
+            int targetHeight = isSide ? WindowManager.LayoutParams.MATCH_PARENT : dp(380);
+            int targetGravity = isSide ? Gravity.FILL : Gravity.BOTTOM;
             if (mParams.height != targetHeight || mParams.gravity != targetGravity) {
                 mParams.height = targetHeight;
                 mParams.gravity = targetGravity;
@@ -2601,20 +2609,21 @@ public final class PortalSystemUiModule {
             }
         }
 
-        private void updateDockConfiguration(boolean isRight) {
+        private void updateDockConfiguration(boolean isSide, boolean isLeft) {
             if (mDockBar == null) return;
-            int targetOrientation = isRight ? ColorOSDockBar.ORIENTATION_VERTICAL : ColorOSDockBar.ORIENTATION_HORIZONTAL;
+            int targetOrientation = isSide ? ColorOSDockBar.ORIENTATION_VERTICAL : ColorOSDockBar.ORIENTATION_HORIZONTAL;
             if (mDockBar.getOrientation() != targetOrientation) {
                 mDockBar.setOrientation(targetOrientation);
             }
+            mDockBar.setDockOnLeft(isSide && isLeft);
             FrameLayout.LayoutParams dockParams;
             ViewGroup.LayoutParams lp = mDockBar.getLayoutParams();
             if (lp instanceof FrameLayout.LayoutParams) {
                 dockParams = (FrameLayout.LayoutParams) lp;
             } else {
                 dockParams = new FrameLayout.LayoutParams(
-                        isRight ? dp(88) : FrameLayout.LayoutParams.MATCH_PARENT,
-                        isRight ? FrameLayout.LayoutParams.MATCH_PARENT : dp(153));
+                        isSide ? dp(88) : FrameLayout.LayoutParams.MATCH_PARENT,
+                        isSide ? FrameLayout.LayoutParams.MATCH_PARENT : dp(153));
             }
             int oldWidth = dockParams.width;
             int oldHeight = dockParams.height;
@@ -2623,14 +2632,14 @@ public final class PortalSystemUiModule {
             int oldTopMargin = dockParams.topMargin;
             int oldRightMargin = dockParams.rightMargin;
             int oldBottomMargin = dockParams.bottomMargin;
-            if (isRight) {
+            if (isSide) {
                 dockParams.width = dp(88);
                 dockParams.height = FrameLayout.LayoutParams.MATCH_PARENT;
-                dockParams.gravity = Gravity.END | Gravity.TOP;
-                dockParams.rightMargin = dp(2);
+                dockParams.gravity = (isLeft ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP;
+                dockParams.rightMargin = isLeft ? 0 : dp(2);
                 dockParams.topMargin = 0;
                 dockParams.bottomMargin = 0;
-                dockParams.leftMargin = 0;
+                dockParams.leftMargin = isLeft ? dp(2) : 0;
             } else {
                 int navBarHeight = dp(24);
                 try {
@@ -2910,6 +2919,7 @@ public final class PortalSystemUiModule {
             String pos = intent.getStringExtra("trigger_position");
             if (pos != null) {
                 mPositionConfigReceived = true;
+                if (!mTriggerPosition.equals(pos)) mActiveTriggerPosition = null;
                 mTriggerPosition = pos;
             }
             mEdgeScrollMargin = intent.getIntExtra("edge_scroll_margin", mEdgeScrollMargin);
@@ -3078,15 +3088,22 @@ public final class PortalSystemUiModule {
                 }
             } else if (ACTION_DRAG_STATE.equals(action) || "com.github.leaf.hyperportal.DRAG_STATE_CHANGED".equals(action)) {
                 int state = intent.getIntExtra("state", 0);
+                // App-local observers still use legacy right/bottom hot zones.
+                // In dual mode only WMS owns positive phase/edge decisions; an
+                // app hint must not collapse a bar WMS has already expanded.
+                if (!PortalDragStatePolicy.accepts(mTriggerPosition, state,
+                        intent.hasExtra("active_edge"))) return;
                 float x = intent.getFloatExtra("x", -1f);
                 float y = intent.getFloatExtra("y", 0f);
-                // Deliberately ignores the per-event "position" extra: three
-                // processes send this broadcast and only one of them can read
-                // the real settings (the other two fall back to "bottom" when
-                // the HyperPortal provider is frozen). Overwriting our own
-                // config here made the right shelf flip to a bottom row
-                // mid-drag. Trigger edge comes from applyConfig /
-                // applyConfigBroadcast only.
+                // Keep the configured mode from applyConfig; only WMS sends the
+                // per-drag active_edge used by the explicit dual-edge mode.
+                if (state == 0) {
+                    mActiveTriggerPosition = null;
+                } else if ("both".equals(mTriggerPosition) && intent.hasExtra("active_edge")) {
+                    String activeEdge = intent.getStringExtra("active_edge");
+                    mActiveTriggerPosition = "left".equals(activeEdge) || "right".equals(activeEdge)
+                            ? activeEdge : null;
+                }
                 if (state > 0 && !isMasterEnabled()) {
                     handleDragStateChanged(0, -1f, 0f);
                     return;
@@ -3154,8 +3171,10 @@ public final class PortalSystemUiModule {
             }
             int previousState = mCurrentState;
             mCurrentState = state;
+            if (previousState != state) mDockAnimationGeneration++;
 
             if (state == 0) {
+                mRenderedTriggerPosition = null;
                 // Drag ended / cancelled
                 if (mTransferDockIsland != null) mTransferDockIsland.finishIncomingSoon();
                 mQrSessionId++;
@@ -3184,6 +3203,21 @@ public final class PortalSystemUiModule {
                 return;
             }
 
+            if (state > 0 && "both".equals(mTriggerPosition) && mActiveTriggerPosition == null) {
+                if (mRenderedTriggerPosition != null) mDockAnimationGeneration++;
+                mRenderedTriggerPosition = null;
+                if (mGlowView != null) {
+                    mGlowView.resetState();
+                    mGlowView.setVisibility(View.GONE);
+                }
+                if (mDockBar != null) {
+                    mDockBar.animate().cancel();
+                    mDockBar.resetMagnification(false);
+                    mDockBar.setVisibility(View.GONE);
+                }
+                hideOverlay();
+                return;
+            }
             if (!ensureViews()) {
                 return;
             }
@@ -3214,25 +3248,41 @@ public final class PortalSystemUiModule {
                 updateDockTargets();
             }
 
-            boolean isRight = "right".equals(mTriggerPosition);
-            updateWindowParams(isRight);
-            if (previousState != state || mDockBar.getOrientation() != (isRight
-                    ? ColorOSDockBar.ORIENTATION_VERTICAL : ColorOSDockBar.ORIENTATION_HORIZONTAL)) {
-                updateDockConfiguration(isRight);
+            String effectivePosition = "both".equals(mTriggerPosition)
+                    ? mActiveTriggerPosition : mTriggerPosition;
+            boolean sideChanged = !effectivePosition.equals(mRenderedTriggerPosition);
+            mRenderedTriggerPosition = effectivePosition;
+            if (sideChanged) {
+                // A new physical edge owns a fresh dock session, even in the same phase.
+                mDockAnimationGeneration++;
+                mDockBar.animate().cancel();
+                mDockBar.resetMagnification(false);
+                mDockBar.setVisibility(View.GONE);
+                mDockBar.setTranslationX(0f);
+                mDockBar.setTranslationY(0f);
+                mDockBar.setAlpha(1f);
             }
+            final int dockAnimationGeneration = mDockAnimationGeneration;
+            boolean isRight = "right".equals(effectivePosition);
+            boolean isLeft = "left".equals(effectivePosition);
+            boolean isSide = isRight || isLeft;
+            updateWindowParams(isSide);
+            // The active side can change while the drag state stays the same.
+            // updateDockConfiguration only relayouts when the geometry changed.
+            updateDockConfiguration(isSide, isLeft);
 
             if (state == 1) {
                 // Phase 1: Glow view active, shelf collapsed
                 showOverlay();
                 setTouchable(false);
-                float coord = isRight ? x : y;
-                int screenDim = isRight ? mContext.getResources().getDisplayMetrics().widthPixels
-                                        : mContext.getResources().getDisplayMetrics().heightPixels;
+                int screenDim = isSide ? mContext.getResources().getDisplayMetrics().widthPixels
+                                       : mContext.getResources().getDisplayMetrics().heightPixels;
+                float coord = isRight ? x : (isLeft ? screenDim - x : y);
                 float enterFactor = mTriggerThreshold > 0f ? mTriggerThreshold : 0.76f;
                 float glowSpan = Math.max(0.2f, enterFactor - 0.15f);
                 float progress = Math.max(0f, Math.min(1.0f, (coord - screenDim * 0.15f) / (screenDim * glowSpan)));
                 if (mDragGlowEnabled && mGlowView != null) {
-                    mGlowView.setPhase1Progress(progress, isRight, y);
+                    mGlowView.setPhase1Progress(progress, isRight, isLeft, y);
                     mGlowView.setVisibility(View.VISIBLE);
                 }
                 // State 1 also carries continuous position updates from AES
@@ -3242,32 +3292,25 @@ public final class PortalSystemUiModule {
                         && mDockBar.getVisibility() == View.VISIBLE) {
                     mDockBar.animate().cancel();
                     mDockBar.onDragExited();
-                    if (isRight) {
-                        mDockBar.animate()
-                                .translationX(dp(60))
-                                .alpha(0f)
-                                .setDuration(160)
-                                .withEndAction(() -> {
-                                    if (mCurrentState == 1) mDockBar.setVisibility(View.GONE);
-                                })
-                                .start();
-                    } else {
-                        mDockBar.animate()
-                                .translationY(dp(60))
-                                .alpha(0f)
-                                .setDuration(160)
-                                .withEndAction(() -> {
-                                    if (mCurrentState == 1) mDockBar.setVisibility(View.GONE);
-                                })
-                                .start();
-                    }
+                    mDockBar.animate()
+                            .translationX(isRight ? dp(60) : (isLeft ? -dp(60) : 0f))
+                            .translationY(isSide ? 0f : dp(60))
+                            .alpha(0f)
+                            .setDuration(160)
+                            .withEndAction(() -> {
+                                if (mCurrentState == 1
+                                        && mDockAnimationGeneration == dockAnimationGeneration) {
+                                    mDockBar.setVisibility(View.GONE);
+                                }
+                            })
+                            .start();
                 }
             } else if (state == 2) {
                 // Phase 2: Crossed threshold -> Expand shelf & enable touch
                 showOverlay();
                 setTouchable(true);
                 if (mDragGlowEnabled && mGlowView != null) {
-                    mGlowView.setPhase2(isRight, y);
+                    mGlowView.setPhase2(isRight, isLeft, y);
                     mGlowView.setVisibility(View.VISIBLE);
                 }
                 if (mDockBar != null && (previousState != 2
@@ -3278,8 +3321,8 @@ public final class PortalSystemUiModule {
                     if (mDockBar.getVisibility() != View.VISIBLE) {
                         mDockBar.resetScroll();
                         mDockBar.setVisibility(View.VISIBLE);
-                        if (isRight) {
-                            mDockBar.setTranslationX(dp(60));
+                        if (isRight || isLeft) {
+                            mDockBar.setTranslationX(isRight ? dp(60) : -dp(60));
                             mDockBar.setTranslationY(0f);
                         } else {
                             mDockBar.setTranslationX(0f);
@@ -3300,7 +3343,7 @@ public final class PortalSystemUiModule {
                             }
                         }
                     }
-                    if (isRight) {
+                    if (isSide) {
                         mDockBar.animate()
                                 .translationX(0f)
                                 .alpha(1.0f)
@@ -3526,6 +3569,7 @@ public final class PortalSystemUiModule {
         private float mTargetAlpha = 0.0f;
         private float mCurrentAlpha = 0.0f;
         private boolean mIsRight = false;
+        private boolean mIsLeft = false;
 
         // Dynamic right-edge glow tracking finger Y position (decompiled from Honor AnyDoor CO.webp)
         private float mTargetTouchY = -1f;
@@ -3731,17 +3775,18 @@ public final class PortalSystemUiModule {
         }
 
         public void setPhase1Progress(float progress) {
-            setPhase1Progress(progress, false, -1f);
+            setPhase1Progress(progress, false, false, -1f);
         }
 
         public void setPhase1Progress(float progress, boolean isRight) {
-            setPhase1Progress(progress, isRight, -1f);
+            setPhase1Progress(progress, isRight, false, -1f);
         }
 
-        public void setPhase1Progress(float progress, boolean isRight, float touchY) {
+        public void setPhase1Progress(float progress, boolean isRight, boolean isLeft, float touchY) {
             mIsRight = isRight;
+            mIsLeft = isLeft;
             float p = Math.max(0f, Math.min(1.0f, progress));
-            if (isRight) {
+            if (isRight || isLeft) {
                 mOpenAnim = false;
                 int h = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
                 if (touchY > 0f) {
@@ -3770,16 +3815,17 @@ public final class PortalSystemUiModule {
         }
 
         public void setPhase2() {
-            setPhase2(false, -1f);
+            setPhase2(false, false, -1f);
         }
 
         public void setPhase2(boolean isRight) {
-            setPhase2(isRight, -1f);
+            setPhase2(isRight, false, -1f);
         }
 
-        public void setPhase2(boolean isRight, float touchY) {
+        public void setPhase2(boolean isRight, boolean isLeft, float touchY) {
             mIsRight = isRight;
-            if (isRight) {
+            mIsLeft = isLeft;
+            if (isRight || isLeft) {
                 mOpenAnim = false;
                 if (touchY > 0f) {
                     mTargetTouchY = touchY;
@@ -3826,6 +3872,8 @@ public final class PortalSystemUiModule {
             mCurrentScaleX = 0f;
             mTargetTouchY = -1f;
             mCurrentTouchY = -1f;
+            mIsRight = false;
+            mIsLeft = false;
         }
 
         @Override
@@ -3835,7 +3883,7 @@ public final class PortalSystemUiModule {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            if (mIsRight) {
+            if (mIsRight || mIsLeft) {
                 if (mCurrentTouchY < 0f) {
                     mCurrentTouchY = mTargetTouchY > 0f ? mTargetTouchY : h * 0.5f;
                 }
@@ -3858,16 +3906,23 @@ public final class PortalSystemUiModule {
                     float glowHeight = Math.max(h, dp(800)) * 1.35f;
                     float top = mCurrentTouchY - (glowHeight * 0.5f);
                     float bottom = mCurrentTouchY + (glowHeight * 0.5f);
-                    float right = w;
-                    float left = w - glowWidth;
+                    float left = mIsRight ? w - glowWidth : 0f;
+                    float right = mIsRight ? w : glowWidth;
 
                     mHonorPaint.setAlpha(alpha);
                     Rect srcRect = new Rect(0, 0, mHonorGlowBmp.getWidth(), mHonorGlowBmp.getHeight());
                     RectF dstRect = new RectF(left, top, right, bottom);
-                    canvas.drawBitmap(mHonorGlowBmp, srcRect, dstRect, mHonorPaint);
+                    if (mIsLeft) {
+                        canvas.save();
+                        canvas.scale(-1f, 1f, glowWidth * 0.5f, 0f);
+                        canvas.drawBitmap(mHonorGlowBmp, srcRect, dstRect, mHonorPaint);
+                        canvas.restore();
+                    } else {
+                        canvas.drawBitmap(mHonorGlowBmp, srcRect, dstRect, mHonorPaint);
+                    }
                 } else {
                     // High-fidelity procedural Honor AnyDoor color ramp fallback
-                    float cx = w;
+                    float cx = mIsRight ? w : 0f;
                     float cy = mCurrentTouchY;
                     float rx = dp(115) * mCurrentScaleX;
                     float ry = Math.max(h, dp(800)) * 0.55f;

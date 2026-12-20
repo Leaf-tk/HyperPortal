@@ -64,6 +64,7 @@ object HyperPortalPreferences {
     const val KEY_TRIGGER_POSITION = "trigger_position"
     const val POSITION_BOTTOM = "bottom"
     const val POSITION_RIGHT = "right"
+    const val POSITION_BOTH = "both"
     const val POSITION_TOP = "top"
     const val DEFAULT_TRIGGER_POSITION = POSITION_BOTTOM
     const val KEY_TRANSFER_DOCK_ISLAND = "transfer_dock_island"
@@ -311,7 +312,7 @@ object HyperPortalPreferences {
 
     fun setTriggerPosition(context: Context, position: String) {
         val validPosition = when (position) {
-            POSITION_RIGHT, POSITION_TOP -> position
+            POSITION_RIGHT, POSITION_BOTH, POSITION_TOP -> position
             else -> POSITION_BOTTOM
         }
         getPrefs(context).edit { putString(KEY_TRIGGER_POSITION, validPosition) }

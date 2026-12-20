@@ -1738,6 +1738,7 @@ public final class PortalSystemModule {
     }
 
     /**
+     * OPPO Content Portal "window-level share fallback" port.
      *
      * Reference: docs/OPPO_拖拽未适配窗口_应用分享回退机制.md
      *   OplusGlobalDragAndDropCallback.preReportDropResult() fires when the drop

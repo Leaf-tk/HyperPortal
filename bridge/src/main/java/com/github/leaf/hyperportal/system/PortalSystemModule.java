@@ -124,6 +124,7 @@ public final class PortalSystemModule {
         sXposed = xposed;
         sSystemClassLoader = resolveSystemClassLoader();
         log(PortalLog.INFO, TAG, "onSystemServerStarting cl=" + sSystemClassLoader);
+        HyperOs4TextDrop.install(xposed, sSystemClassLoader);
         installHooks(sSystemClassLoader);
         preloadWallpaperBitmap();
     }
@@ -1724,7 +1725,9 @@ public final class PortalSystemModule {
     }
 
     /**
-     * OPPO Content Portal "window-level share fallback" port.
+     * Unhandled HyperPortal drops: guarded text insertion on HyperOS 4, otherwise
+     * the OPPO Content Portal "window-level share fallback" port below. Plain text
+     * on HyperOS 4 never opens ACTION_SEND when insertion is unavailable.
      *
      * Reference: docs/OPPO_拖拽未适配窗口_应用分享回退机制.md
      *   OplusGlobalDragAndDropCallback.preReportDropResult() fires when the drop
@@ -1742,9 +1745,9 @@ public final class PortalSystemModule {
     private static Object onReportDropResult(XposedInterface.Chain chain) throws Throwable {
         boolean handedOff = false;
         try {
-            handedOff = tryDropToShareFallback(chain);
+            handedOff = tryUnhandledDropFallback(chain);
         } catch (Throwable throwable) {
-            log(PortalLog.WARN, TAG, "dropToShare fallback failed: " + throwable);
+            log(PortalLog.WARN, TAG, "unhandled drop fallback failed: " + throwable);
         }
         if (handedOff) {
             Object[] newArgs = chain.getArgs().toArray();
@@ -1754,7 +1757,7 @@ public final class PortalSystemModule {
         return chain.proceed();
     }
 
-    private static boolean tryDropToShareFallback(XposedInterface.Chain chain) throws Exception {
+    private static boolean tryUnhandledDropFallback(XposedInterface.Chain chain) throws Exception {
         List<Object> args = chain.getArgs();
         if (args == null || args.size() < 2) {
             return false;
@@ -1832,6 +1835,15 @@ public final class PortalSystemModule {
         if (context == null) {
             log(PortalLog.WARN, TAG, "dropToShare skip: no system context");
             return false;
+        }
+
+        if (HyperOs4TextDrop.isHyperOs4() && HyperOs4TextDrop.isPlainText(clip)) {
+            // Return directly even on failure: never turn a cancelled text paste
+            // into the chat app's share/recipient-picker entry. Native drops
+            // consumed by the app have already returned above. URI/image drops
+            // keep the established sharing, grant and cloned-user routing below.
+            return HyperOs4TextDrop.tryAppend(clip, context, wms, controller,
+                    dragState, targetWin, targetPkg);
         }
 
         Intent send = buildDropShareIntent(clip, targetPkg, context);

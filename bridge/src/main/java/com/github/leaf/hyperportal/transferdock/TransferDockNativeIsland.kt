@@ -128,7 +128,7 @@ internal class TransferDockNativeIsland(private val context: Context, private va
         private const val PICTURE = "hyperportal_dock"
         private const val WINDOW_VIEW = "miui.systemui.dynamicisland.window.DynamicIslandWindowView"
         private const val CONTENT_PACKAGE = "miui.systemui.dynamicisland.window.content"
-        private val installed = WeakHashMap<Class<*>, Unit>()
+        private val installed = WeakHashMap<Class<*>, SummaryObserver>()
         private var summary: WeakReference<View>? = null
         private var hitRect: Rect? = null
         private var isCurrentSummary: ((View) -> Boolean)? = null
@@ -136,16 +136,12 @@ internal class TransferDockNativeIsland(private val context: Context, private va
         private var panelIsCurrent: ((View) -> Boolean)? = null
         private var dragHookReady = false
         @Volatile private var retiring = false
-        private val observers = mutableListOf<SummaryObserver>()
 
         @JvmStatic
         fun dispose() {
             retiring = true
             val previous = synchronized(installed) {
-                observers.toList().also {
-                    observers.clear()
-                    installed.clear()
-                }
+                installed.values.toList().also { installed.clear() }
             }
             previous.forEach { it.close() }
             summary = null
@@ -170,10 +166,12 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                 xposed.hook(dispatch).setId("hyperportal-dock-native-drag").intercept { chain ->
                     val window = chain.thisObject as? View
                     if (window?.javaClass?.name != WINDOW_VIEW) return@intercept chain.proceed()
-                    // A hot reload can happen after PluginFactory created its context.
-                    // Recover the real plug-in loader from its live window as well.
-                    if (panelIsCurrent == null) bind(xposed, window.javaClass.classLoader, dock)
                     val event = chain.args[0] as? DragEvent ?: return@intercept chain.proceed()
+                    // A hot reload can happen after PluginFactory created its context.
+                    // Bind from the live window and observe its current summary on the first drag.
+                    if (event.action == DragEvent.ACTION_DRAG_STARTED || panelIsCurrent == null) {
+                        bind(xposed, window.javaClass.classLoader, dock, window)
+                    }
                     val controller = dock.get() ?: return@intercept chain.proceed()
                     if (event.action == DragEvent.ACTION_DRAG_STARTED) {
                         val nativeResult = chain.proceed()
@@ -219,7 +217,10 @@ internal class TransferDockNativeIsland(private val context: Context, private va
             return true
         }
 
-        private fun bind(xposed: XposedInterface, loader: ClassLoader, dock: Supplier<TransferDockIslandController?>) {
+        private fun bind(
+            xposed: XposedInterface, loader: ClassLoader, dock: Supplier<TransferDockIslandController?>,
+            currentWindow: View? = null,
+        ) {
             if (retiring) return
             try {
                 val real = Class.forName("$CONTENT_PACKAGE.DynamicIslandContentView", false, loader)
@@ -243,11 +244,15 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                     runCatching { it.returnType.getMethod("getWindowAnimRunning") }.getOrNull()
                 }
                 val dispatchTouch = window.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
-                val observer = SummaryObserver(currentData, extras, state, click, big, small, fakeBig, dock)
+                val observer = SummaryObserver(currentData, extras, state, click, big, small, fakeBig, expanded, dock)
 
                 synchronized(installed) {
-                    if (retiring || installed.containsKey(real)) return
-                    observers.add(observer)
+                    if (retiring) return
+                    val existingObserver = installed[real]
+                    if (existingObserver != null) {
+                        currentWindow?.let(existingObserver::attachCurrent)
+                        return
+                    }
                     for (method in real.declaredMethods.filter {
                         (it.name == "updateBigIslandView" || it.name == "updateSmallIslandView") && it.parameterCount == 3
                     }) {
@@ -298,7 +303,8 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                         }
                         if (handled == true) null else chain.proceed()
                     }
-                    installed[real] = Unit
+                    installed[real] = observer
+                    currentWindow?.let(observer::attachCurrent)
                     Log.i(TAG, "Native island bound uid=${android.os.Process.myUid()} interactive=${panelIsCurrent != null}")
                 }
             } catch (_: ClassNotFoundException) {
@@ -386,7 +392,8 @@ internal class TransferDockNativeIsland(private val context: Context, private va
         private class SummaryObserver(
             private val currentData: Method, private val extras: Method, private val state: Method,
             private val click: Method, private val big: Method, private val small: Method,
-            private val fakeBig: Method, private val dock: Supplier<TransferDockIslandController?>,
+            private val fakeBig: Method, private val expanded: Method,
+            private val dock: Supplier<TransferDockIslandController?>,
         ) {
             private val tracked = WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>()
 
@@ -395,6 +402,14 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                     if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnPreDrawListener(listener)
                 }
                 tracked.clear()
+            }
+
+            fun attachCurrent(window: View) {
+                guard {
+                    if (window.javaClass.name != WINDOW_VIEW) return@guard
+                    val owner = expanded.invoke(window) as? View ?: return@guard
+                    if (isDock(currentData.invoke(owner), extras) && isSummary(state.invoke(owner))) attach(owner)
+                }
             }
 
             fun attach(content: View) {

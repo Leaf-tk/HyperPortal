@@ -1,13 +1,13 @@
 Manifest-Version: 1.0
 
 Name: AndroidManifest.xml
-SHA-256-Digest: G17akQ/tmcp3pZwqiUfWV4TGV6A7RbaNOfIytEq498k=
+SHA-256-Digest: MFgG/wwca86Jdsg/37pqb5hTQJ1DPamyEBUnSs7UycI=
 
 Name: META-INF/com/android/build/gradle/app-metadata.properties
 SHA-256-Digest: fc8TDUh0Jw5FDexQZJMEwPVvjIZuK9ACUwqmZBPYjC0=
 
 Name: META-INF/version-control-info.textproto
-SHA-256-Digest: Z0kvygPvxnkgI8PcmZQXTTGD7M3WMjgGW2/Bou+ew9U=
+SHA-256-Digest: Ry9fsiLVgWvi1cT4hrRCckfTtM7pjTZq7N2Z9n0cy4k=
 
 Name: assets/config/config_imagepickmode.json
 SHA-256-Digest: PzGsAogf2hb9IfKZ7KSrCw6kTglHBCQfWF4//R1lk44=
@@ -22,7 +22,7 @@ Name: assets/config/fav.cfg
 SHA-256-Digest: BV7q5yOB63Wx7jRwwc8slIttxy/hIRxOoobwR+U6OCw=
 
 Name: classes.dex
-SHA-256-Digest: FznBDJaqVimcjWFeEKGsvAVs5QBjQponqXjftUqVsk4=
+SHA-256-Digest: vhuWSiYeyD0/RrFw5KbsbC4h3km5//5mxh2IziCzuss=
 
 Name: kotlin/annotation/annotation.kotlin_builtins
 SHA-256-Digest: 98k+cGfKErqbPZTG5UDkwjy2/djJr/cEtVPKumUPw1c=

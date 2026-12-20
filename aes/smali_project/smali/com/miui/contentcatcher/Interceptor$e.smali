@@ -46,7 +46,7 @@
     const/4 v1, 0x0
 
     :try_start_0
-    iget-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->i:Z
+    iget-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->j:Z
 
     if-nez v2, :cond_0
 

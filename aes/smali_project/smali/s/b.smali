@@ -161,7 +161,7 @@
 
     const-string p0, "mWebView Settings is null"
 
-    invoke-static {v0, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
@@ -191,7 +191,7 @@
 
     const-string v0, "NativeWebViewWrapper: mWebView is null"
 
-    invoke-static {p0, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 p0, 0x0
 

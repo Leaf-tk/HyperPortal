@@ -67,7 +67,7 @@ HyperPortal/
 │   │   └── dev/dragshare/catcher/
 │   │       └── Bridge.java            # 内容深度穿透提取、触控分发、热区重排动画
 │   ├── smali_project/                 # 宿主 Smali 项目（由 apktool 组装 classes.dex）
-│   ├── base/                          # 官方基础包 (Application Extension Service_5.1.7.apk)
+│   ├── base/                          # 官方基础包 (ContentCatcherOS4.apk)
 │   └── patches/                       # 自动化 Smali 补丁注入脚本
 │
 ├── bridge/                            # 【组件 2】HyperPortal 伴侣应用 & LSPosed 系统模块

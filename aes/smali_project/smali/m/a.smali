@@ -179,7 +179,7 @@
 
     const/4 v1, 0x0
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->s:Lmiui/contentcatcher/sdk/Content;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->u:Lmiui/contentcatcher/sdk/Content;
 
     monitor-exit v0
 

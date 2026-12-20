@@ -171,7 +171,7 @@
 
     const-string v0, "dumpXML timeout, stop traversing"
 
-    invoke-static {v1, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_2
 
@@ -223,7 +223,7 @@
 
     move-result-object v0
 
-    invoke-static {v1, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_1
 
@@ -250,7 +250,7 @@
 
     move-result-object v0
 
-    invoke-static {v1, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     :goto_1
     add-int/lit8 v10, v10, 0x1

@@ -83,7 +83,7 @@
 
     move-result-object p1
 
-    invoke-static {v2, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p1, Lmiui/contentcatcher/sdk/Content;
 
@@ -141,7 +141,7 @@
 
     move-result-object v0
 
-    invoke-static {v2, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v0, Ljava/util/HashMap;
 
@@ -215,7 +215,7 @@
 
     move-result-object p0
 
-    invoke-static {v2, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p0, Lmiui/contentcatcher/sdk/Content;
 
@@ -279,7 +279,7 @@
 
     move-result-object p1
 
-    invoke-static {v2, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p1, Lmiui/contentcatcher/sdk/Content;
 
@@ -337,7 +337,7 @@
 
     move-result-object p1
 
-    invoke-static {v2, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->m()V
     :try_end_4
@@ -385,7 +385,7 @@
 
     move-result-object p1
 
-    invoke-static {v2, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 

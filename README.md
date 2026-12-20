@@ -67,7 +67,7 @@ HyperPortal/
 │   │   └── dev/dragshare/catcher/
 │   │       └── Bridge.java            # Content extraction, touch hooks, gesture bridge
 │   ├── smali_project/                 # Host Smali project for building classes.dex
-│   ├── base/                          # Official base APK (Application Extension Service_5.1.7.apk)
+│   ├── base/                          # Official base APK (ContentCatcherOS4.apk)
 │   └── patches/                       # Automated Smali injector script
 │
 ├── bridge/                            # [Component 2] HyperPortal App & LSPosed System Modules

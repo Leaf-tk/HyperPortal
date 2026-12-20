@@ -168,7 +168,7 @@
 
     move-result-object v3
 
-    invoke-static {v4, v3}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v4, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v3, v2, Lz/j$c;->d:Landroid/os/Bundle;
 

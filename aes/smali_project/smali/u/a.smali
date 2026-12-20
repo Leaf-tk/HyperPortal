@@ -298,9 +298,9 @@
 
     move-result-object p0
 
-    invoke-static {v0, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object p0, v1, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object p0, v1, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/16 p1, 0x65
 
@@ -329,9 +329,9 @@
 
     move-result-object p0
 
-    invoke-static {v0, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object p0, v1, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object p0, v1, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/16 p1, 0x69
 
@@ -603,9 +603,9 @@
 
     move-object/from16 v2, v17
 
-    invoke-static {v12, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v12, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/16 v2, 0x68
 
@@ -735,9 +735,9 @@
 
     invoke-virtual {v6}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    invoke-static {v12, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v12, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/16 v2, 0x68
 
@@ -939,9 +939,9 @@
     :cond_12
     invoke-virtual {v6}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    invoke-static {v12, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v12, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v1, v6, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/16 v2, 0x68
 

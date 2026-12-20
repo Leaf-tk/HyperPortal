@@ -434,7 +434,7 @@
 
     const-string p0, "No method: getOriginalUrl"
 
-    invoke-static {v1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-object v3
 
@@ -582,7 +582,7 @@
     :cond_0
     const-string p0, "No method: getUrl"
 
-    invoke-static {v1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
     :try_end_0
     .catch Ljava/lang/NoSuchMethodException; {:try_start_0 .. :try_end_0} :catch_2
     .catch Ljava/lang/IllegalAccessException; {:try_start_0 .. :try_end_0} :catch_1
@@ -670,7 +670,7 @@
 
     const-string p0, "No method: getSettings"
 
-    invoke-static {v1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
@@ -706,7 +706,7 @@
 
     const-string p0, "getSettings return null"
 
-    invoke-static {v1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
@@ -729,7 +729,7 @@
 
     const-string p0, "No method: setJavaScriptEnabled"
 
-    invoke-static {v1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
@@ -828,7 +828,7 @@
 
     const-string v0, "WebView is null"
 
-    invoke-static {p0, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 p0, 0x0
 

@@ -69,11 +69,11 @@
 
     move-result-object v1
 
-    invoke-static {v3, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v1, "print result"
 
-    invoke-static {v3, v1}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v1}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v1, p0, Lz/j$c;->a:Ljava/lang/String;
 
@@ -93,7 +93,7 @@
 
     const-string p1, "callback onResult"
 
-    invoke-static {v3, p1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_1
 
@@ -103,7 +103,7 @@
     goto :goto_0
 
     :cond_0
-    invoke-static {v1}, Lp/b;->k(Ljava/lang/String;)V
+    invoke-static {v1}, Lp/b;->l(Ljava/lang/String;)V
 
     iget-object p1, p0, Lz/j$c;->a:Ljava/lang/String;
 
@@ -134,7 +134,7 @@
 
     move-result-object p1
 
-    invoke-static {p1}, Lp/b;->k(Ljava/lang/String;)V
+    invoke-static {p1}, Lp/b;->l(Ljava/lang/String;)V
 
     iget-object p1, p0, Lz/j$c;->a:Ljava/lang/String;
 

@@ -59,7 +59,7 @@
 
     const-string p0, "ViewContentFetcher"
 
-    invoke-static {p0, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p0, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 .end method
@@ -769,7 +769,7 @@
 
     const-string v1, "ViewContentFetcher"
 
-    invoke-static {v1, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_18
     return-object v2
@@ -1119,52 +1119,130 @@
 .end method
 
 .method private isPureBackgroundColor(Landroid/graphics/Bitmap;)Z
-    .locals 5
+    .locals 12
 
-    const/4 p0, 0x1
+    invoke-virtual {p1}, Landroid/graphics/Bitmap;->getWidth()I
 
-    const/4 v0, 0x0
+    move-result v0
 
-    move v1, v0
+    add-int/lit8 v0, v0, -0xf
 
-    :goto_0
-    const/16 v2, 0xf
+    div-int/lit8 v0, v0, 0x2
 
-    if-ge v1, v2, :cond_3
+    const/4 v1, 0x0
 
-    move v3, v0
-
-    :goto_1
-    if-ge v3, v2, :cond_1
-
-    invoke-virtual {p1, v1, v3}, Landroid/graphics/Bitmap;->getPixel(II)I
+    invoke-static {v1, v0}, Ljava/lang/Math;->max(II)I
 
     move-result v4
 
-    if-eqz v4, :cond_0
+    invoke-virtual {p1}, Landroid/graphics/Bitmap;->getHeight()I
 
-    move p0, v0
+    move-result v0
 
-    goto :goto_2
+    add-int/lit8 v0, v0, -0xf
+
+    div-int/lit8 v0, v0, 0x2
+
+    invoke-static {v1, v0}, Ljava/lang/Math;->max(II)I
+
+    move-result v5
+
+    const/16 v10, 0xf
+
+    const/16 v11, 0xf
+
+    const/4 v8, 0x0
+
+    const/4 v9, 0x0
+
+    move-object v6, p0
+
+    move-object v7, p1
+
+    invoke-direct/range {v6 .. v11}, Lcom/miui/catcherpatch/ViewContentFetcher;->isPureColorInRange(Landroid/graphics/Bitmap;IIII)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_0
+
+    add-int/lit8 v6, v4, 0xf
+
+    add-int/lit8 v7, v5, 0xf
+
+    move-object v2, p0
+
+    move-object v3, p1
+
+    invoke-direct/range {v2 .. v7}, Lcom/miui/catcherpatch/ViewContentFetcher;->isPureColorInRange(Landroid/graphics/Bitmap;IIII)Z
+
+    move-result p0
+
+    if-eqz p0, :cond_0
+
+    const/4 v1, 0x1
 
     :cond_0
-    add-int/lit8 v3, v3, 0x1
+    return v1
+.end method
+
+.method private isPureColorInRange(Landroid/graphics/Bitmap;IIII)Z
+    .locals 2
+
+    const/4 p0, 0x0
+
+    invoke-static {p0, p2}, Ljava/lang/Math;->max(II)I
+
+    move-result p2
+
+    invoke-static {p0, p3}, Ljava/lang/Math;->max(II)I
+
+    move-result p3
+
+    invoke-virtual {p1}, Landroid/graphics/Bitmap;->getWidth()I
+
+    move-result v0
+
+    invoke-static {v0, p4}, Ljava/lang/Math;->min(II)I
+
+    move-result p4
+
+    invoke-virtual {p1}, Landroid/graphics/Bitmap;->getHeight()I
+
+    move-result v0
+
+    invoke-static {v0, p5}, Ljava/lang/Math;->min(II)I
+
+    move-result p5
+
+    :goto_0
+    if-ge p2, p4, :cond_2
+
+    move v0, p3
+
+    :goto_1
+    if-ge v0, p5, :cond_1
+
+    invoke-virtual {p1, p2, v0}, Landroid/graphics/Bitmap;->getPixel(II)I
+
+    move-result v1
+
+    if-eqz v1, :cond_0
+
+    return p0
+
+    :cond_0
+    add-int/lit8 v0, v0, 0x1
 
     goto :goto_1
 
     :cond_1
-    :goto_2
-    if-nez p0, :cond_2
-
-    goto :goto_3
-
-    :cond_2
-    add-int/lit8 v1, v1, 0x1
+    add-int/lit8 p2, p2, 0x1
 
     goto :goto_0
 
-    :cond_3
-    :goto_3
+    :cond_2
+    const/4 p0, 0x1
+
     return p0
 .end method
 
@@ -1228,118 +1306,170 @@
 .end method
 
 .method public fetchViewContentImpl(Landroid/view/View;IZ)Landroid/os/Bundle;
-    .locals 6
+    .locals 9
 
     .line 2
     const-string v0, "ViewContentFetcher : "
 
     const-string v1, "5 fetchNativeViewContent: "
 
-    const/4 v2, 0x0
+    const-string v2, "4 fetchViewBitmap view: "
+
+    const-string v3, "3 fetchImageViewContent view: "
+
+    const-string v4, "2 fetchDefaultContent:"
+
+    const-string v5, "1 fetchTargetViewContent:"
+
+    const/4 v6, 0x0
 
     if-nez p1, :cond_0
 
-    return-object v2
+    return-object v6
 
     .line 3
     :cond_0
     :try_start_0
-    iget-object v3, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mViewClassReflectionMap:Ljava/util/Map;
+    iget-object v7, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mViewClassReflectionMap:Ljava/util/Map;
 
-    if-eqz v3, :cond_1
+    if-eqz v7, :cond_1
 
     .line 4
     invoke-virtual {p1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    move-result-object v4
+    move-result-object v8
 
-    invoke-virtual {v4}, Ljava/lang/Class;->getName()Ljava/lang/String;
+    invoke-virtual {v8}, Ljava/lang/Class;->getName()Ljava/lang/String;
 
-    move-result-object v4
+    move-result-object v8
 
-    invoke-interface {v3, v4}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
+    invoke-interface {v7, v8}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
 
-    move-result v3
+    move-result v7
 
-    if-eqz v3, :cond_1
+    if-eqz v7, :cond_1
 
     .line 5
-    iget-object v3, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mViewClassReflectionMap:Ljava/util/Map;
+    iget-object v7, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mViewClassReflectionMap:Ljava/util/Map;
 
     invoke-virtual {p1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    move-result-object v4
+    move-result-object v8
 
-    invoke-virtual {v4}, Ljava/lang/Class;->getName()Ljava/lang/String;
+    invoke-virtual {v8}, Ljava/lang/Class;->getName()Ljava/lang/String;
 
-    move-result-object v4
+    move-result-object v8
 
-    invoke-interface {v3, v4}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-interface {v7, v8}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
 
-    move-result-object v3
+    move-result-object v7
 
-    check-cast v3, Ljava/lang/String;
+    check-cast v7, Ljava/lang/String;
 
     goto :goto_0
 
     :catch_0
     move-exception p0
 
-    goto/16 :goto_3
+    goto/16 :goto_4
 
     :cond_1
-    move-object v3, v2
+    move-object v7, v6
 
     :goto_0
-    if-eqz v3, :cond_2
+    if-eqz v7, :cond_2
 
     .line 6
-    invoke-direct {p0, p1, v3, p2, p3}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchTargetViewContent(Landroid/view/View;Ljava/lang/String;IZ)Landroid/os/Bundle;
+    new-instance v4, Ljava/lang/StringBuilder;
 
-    move-result-object v2
+    invoke-direct {v4, v5}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    goto :goto_1
+    invoke-virtual {v4, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-static {v4}, Lp/b;->f(Ljava/lang/String;)V
 
     .line 7
-    :cond_2
-    iget-object v3, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mPackageName:Ljava/lang/String;
+    invoke-direct {p0, p1, v7, p2, p3}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchTargetViewContent(Landroid/view/View;Ljava/lang/String;IZ)Landroid/os/Bundle;
 
-    invoke-direct {p0, v3, p1, p2}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchDefaultContent(Ljava/lang/String;Landroid/view/View;I)Landroid/os/Bundle;
-
-    move-result-object v2
+    move-result-object v4
 
     :goto_1
-    if-nez v2, :cond_8
-
-    and-int/lit8 v3, p2, 0x2
-
-    const/4 v4, 0x1
-
-    if-eqz v3, :cond_3
-
-    .line 8
-    invoke-static {p1}, Lcom/miui/catcherpatch/ViewContentFetcher;->isAcceptSizeView(Landroid/view/View;)Z
-
-    move-result v3
-
-    if-eqz v3, :cond_3
-
-    move v3, v4
+    move-object v6, v4
 
     goto :goto_2
 
-    :cond_3
-    const/4 v3, 0x0
+    .line 8
+    :cond_2
+    new-instance v5, Ljava/lang/StringBuilder;
+
+    invoke-direct {v5, v4}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v5, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v5}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-static {v4}, Lp/b;->f(Ljava/lang/String;)V
 
     .line 9
+    iget-object v4, p0, Lcom/miui/catcherpatch/ViewContentFetcher;->mPackageName:Ljava/lang/String;
+
+    invoke-direct {p0, v4, p1, p2}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchDefaultContent(Ljava/lang/String;Landroid/view/View;I)Landroid/os/Bundle;
+
+    move-result-object v4
+
+    goto :goto_1
+
     :goto_2
-    instance-of v5, p1, Landroid/widget/ImageView;
+    if-nez v6, :cond_8
 
-    if-eqz v5, :cond_4
+    and-int/lit8 v4, p2, 0x2
 
-    if-eqz v3, :cond_4
+    const/4 v5, 0x1
+
+    if-eqz v4, :cond_3
 
     .line 10
+    invoke-static {p1}, Lcom/miui/catcherpatch/ViewContentFetcher;->isAcceptSizeView(Landroid/view/View;)Z
+
+    move-result v4
+
+    if-eqz v4, :cond_3
+
+    move v4, v5
+
+    goto :goto_3
+
+    :cond_3
+    const/4 v4, 0x0
+
+    .line 11
+    :goto_3
+    instance-of v7, p1, Landroid/widget/ImageView;
+
+    if-eqz v7, :cond_4
+
+    if-eqz v4, :cond_4
+
+    .line 12
+    new-instance p2, Ljava/lang/StringBuilder;
+
+    invoke-direct {p2, v3}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {p2, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {p2}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object p2
+
+    invoke-static {p2}, Lp/b;->f(Ljava/lang/String;)V
+
+    .line 13
     check-cast p1, Landroid/widget/ImageView;
 
     invoke-direct {p0, p1}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchImageViewContent(Landroid/widget/ImageView;)Landroid/os/Bundle;
@@ -1349,42 +1479,42 @@
     return-object p0
 
     :cond_4
-    if-eqz v3, :cond_6
+    if-eqz v4, :cond_6
 
-    .line 11
+    .line 14
     sget-object v3, Lv/c;->a:Ljava/util/HashSet;
 
-    .line 12
+    .line 15
     new-instance v3, Ljava/util/HashSet;
 
     invoke-direct {v3}, Ljava/util/HashSet;-><init>()V
 
-    .line 13
-    const-string v5, "com.ss.android.lark.imagewidget.largeimage.LargeImageView"
+    .line 16
+    const-string v4, "com.ss.android.lark.imagewidget.largeimage.LargeImageView"
 
-    invoke-virtual {v3, v5}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+    invoke-virtual {v3, v4}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
 
-    .line 14
-    const-string v5, "com.miui.newhome.view.GestureImage"
+    .line 17
+    const-string v4, "com.miui.newhome.view.GestureImage"
 
-    invoke-virtual {v3, v5}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+    invoke-virtual {v3, v4}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
 
-    .line 15
+    .line 18
     invoke-virtual {p1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    move-result-object v5
+    move-result-object v4
 
-    invoke-virtual {v5}, Ljava/lang/Class;->getName()Ljava/lang/String;
+    invoke-virtual {v4}, Ljava/lang/Class;->getName()Ljava/lang/String;
 
-    move-result-object v5
+    move-result-object v4
 
-    invoke-virtual {v3, v5}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
+    invoke-virtual {v3, v4}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
 
     move-result v3
 
     if-nez v3, :cond_5
 
-    .line 16
+    .line 19
     invoke-virtual {p1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
     move-result-object v3
@@ -1393,16 +1523,29 @@
 
     move-result-object v3
 
-    const-string v5, "ImageView"
+    const-string v4, "ImageView"
 
-    invoke-virtual {v3, v5}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    invoke-virtual {v3, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
 
     move-result v3
 
     if-eqz v3, :cond_6
 
-    .line 17
+    .line 20
     :cond_5
+    new-instance p2, Ljava/lang/StringBuilder;
+
+    invoke-direct {p2, v2}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {p2, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {p2}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object p2
+
+    invoke-static {p2}, Lp/b;->f(Ljava/lang/String;)V
+
+    .line 21
     invoke-direct {p0, p1}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchViewBitmap(Landroid/view/View;)Landroid/os/Bundle;
 
     move-result-object p0
@@ -1410,11 +1553,11 @@
     return-object p0
 
     :cond_6
-    and-int/2addr p2, v4
+    and-int/2addr p2, v5
 
     if-eqz p2, :cond_8
 
-    .line 18
+    .line 22
     new-instance p2, Ljava/lang/StringBuilder;
 
     invoke-direct {p2, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
@@ -1425,12 +1568,12 @@
 
     move-result-object p2
 
-    .line 19
+    .line 23
     sget-boolean v1, Lp/b;->a:Z
 
     if-eqz v1, :cond_7
 
-    .line 20
+    .line 24
     new-instance v1, Ljava/lang/StringBuilder;
 
     invoke-direct {v1, v0}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
@@ -1445,7 +1588,7 @@
 
     invoke-static {v0, p2}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;)I
 
-    .line 21
+    .line 25
     :cond_7
     invoke-direct {p0, p1, p3}, Lcom/miui/catcherpatch/ViewContentFetcher;->fetchNativeViewContent(Landroid/view/View;Z)Landroid/os/Bundle;
 
@@ -1455,17 +1598,17 @@
 
     return-object p0
 
-    .line 22
-    :goto_3
+    .line 26
+    :goto_4
     const-string p1, "fetchTargetViewContent-Exception: "
 
     const-string p2, "ViewContentFetcher"
 
-    .line 23
+    .line 27
     invoke-static {p1, p0, p2}, Lk/a;->b(Ljava/lang/String;Ljava/lang/Exception;Ljava/lang/String;)V
 
     :cond_8
-    return-object v2
+    return-object v6
 .end method
 
 .method public final fetchWebViewBitmap(Landroid/view/View;I)Landroid/os/Bundle;

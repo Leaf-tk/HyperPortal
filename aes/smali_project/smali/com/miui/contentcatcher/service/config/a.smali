@@ -1910,7 +1910,7 @@
 
     move-result-object v2
 
-    invoke-static {v1, v2}, Lp/b;->i(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
 
     :goto_2
     iput-object v0, p0, Lcom/miui/contentcatcher/service/config/a;->f:Lcom/miui/contentcatcher/service/config/ViewConfig;
@@ -2750,7 +2750,7 @@
 
     move-result-object v0
 
-    invoke-static {v6, v0}, Lp/b;->i(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v6, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_14
 
@@ -2909,7 +2909,7 @@
 
     move-result-object v0
 
-    invoke-static {v6, v0}, Lp/b;->i(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v6, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
 
     throw v1
 
@@ -3162,7 +3162,7 @@
 
     move-result-object v0
 
-    invoke-static {v7, v0}, Lp/b;->i(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v7, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v0, v9, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
 

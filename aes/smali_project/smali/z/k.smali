@@ -21,7 +21,7 @@
 
     const-string v1, "UIAgentUtils"
 
-    invoke-static {v1, v0}, Lp/b;->l(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
 
     if-nez p3, :cond_0
 
@@ -100,7 +100,7 @@
 
     const-string v1, "UIAgentUtils"
 
-    invoke-static {v1, v0}, Lp/b;->l(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
 
     if-nez p3, :cond_0
 
@@ -185,7 +185,7 @@
 
     const-string v2, "UIAgentUtils"
 
-    invoke-static {v2, v1}, Lp/b;->l(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
 
     if-nez p4, :cond_0
 
@@ -520,7 +520,7 @@
 
     const-string p0, "content is null"
 
-    invoke-static {v2, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     return-object v1
 
@@ -556,9 +556,9 @@
 
     move-result-object v3
 
-    invoke-static {v2, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
-    invoke-static {v2, p0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p0}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p0, Landroid/os/MemoryFile;
 

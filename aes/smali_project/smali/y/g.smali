@@ -176,7 +176,7 @@
 
     const-string p0, "fetch=>AllStart"
 
-    invoke-static {v1, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v2}, Ljava/util/concurrent/CopyOnWriteArrayList;->clear()V
 
@@ -206,7 +206,7 @@
 
     move-result-object v5
 
-    invoke-static {v1, v5}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v5}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p1, p0}, Ly/g;->b(Ljava/util/ArrayList;)Ljava/util/List;
 
@@ -226,7 +226,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iput v3, v8, Ly/g$e;->b:I
 
@@ -278,7 +278,7 @@
 
     move-result-object v9
 
-    invoke-static {v1, v9}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v9}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p1, p0}, Ly/g;->b(Ljava/util/ArrayList;)Ljava/util/List;
 
@@ -343,7 +343,7 @@
 
     move-result-object v10
 
-    invoke-static {v1, v10}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v10}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p1, p0}, Ly/g;->b(Ljava/util/ArrayList;)Ljava/util/List;
 
@@ -431,7 +431,7 @@
 
     move-result-object v3
 
-    invoke-static {v5, v3}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v5, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v1}, Lcom/miui/contentcatcher/common/NodeInfo;->getUuid()Ljava/lang/String;
 
@@ -573,7 +573,7 @@
 
     move-result-object v9
 
-    invoke-static {v5, v9}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v5, v9}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v6}, Lcom/miui/contentcatcher/common/NodeInfo;->getUuid()Ljava/lang/String;
 
@@ -606,7 +606,7 @@
 
     move-result-object p0
 
-    invoke-static {v5, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v5, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     return-object v1
 
@@ -854,7 +854,7 @@
 
     const-string v1, "SettingTrigger"
 
-    invoke-static {v1, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-static {}, Ljava/lang/System;->currentTimeMillis()J
 
@@ -872,7 +872,7 @@
 
     const-string p0, "traceTime, interval so short, return"
 
-    invoke-static {v1, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
@@ -917,7 +917,7 @@
 
     move-result-object p1
 
-    invoke-static {v1, p1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p1, Ly/g$c;
 

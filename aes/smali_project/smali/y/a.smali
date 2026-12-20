@@ -220,7 +220,7 @@
 
     move-result-object v7
 
-    invoke-static {v2, v7}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v7}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     move-object/from16 v9, p0
 
@@ -305,7 +305,7 @@
 
     const-string v14, "catchStep illegal"
 
-    invoke-static {v2, v14}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v14}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     :goto_3
     const/4 v0, 0x1
@@ -704,7 +704,7 @@
 
     move-result-object v7
 
-    invoke-static {v0, v7}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v7}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v7, Ljava/lang/StringBuilder;
 
@@ -722,7 +722,7 @@
 
     move-result-object v1
 
-    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     if-eqz v6, :cond_7
 
@@ -802,7 +802,7 @@
 
     move-result-object v9
 
-    invoke-static {v0, v9}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v9}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
     :try_end_0
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_1
     .catch Ljava/lang/Error; {:try_start_0 .. :try_end_0} :catch_0
@@ -1097,7 +1097,7 @@
 
     const-string p2, "write json to file"
 
-    invoke-static {v0, p2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-static {p1, p4}, Lv/b;->c(Landroid/content/Context;Lorg/json/JSONArray;)V
 
@@ -1200,7 +1200,7 @@
 
     const-string v3, "AiCrProviderManager"
 
-    invoke-static {v3, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v2, Landroid/os/Bundle;
 
@@ -1284,7 +1284,7 @@
 
     const-string p1, "traceTime end catch: send catcher data"
 
-    invoke-static {v3, p1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p0}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
 

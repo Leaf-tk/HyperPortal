@@ -376,7 +376,7 @@
 
     if-eqz v1, :cond_0
 
-    iget-object v1, v1, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v1, v1, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-static {v1}, Lv/c;->a(Ljava/util/LinkedList;)Ljava/util/HashSet;
 

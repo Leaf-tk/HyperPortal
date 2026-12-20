@@ -61,7 +61,7 @@
     monitor-enter v0
 
     :try_start_0
-    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     new-instance v3, Ljava/lang/ref/WeakReference;
 
@@ -124,7 +124,7 @@
     monitor-enter v0
 
     :try_start_2
-    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-virtual {v2}, Ljava/util/AbstractCollection;->iterator()Ljava/util/Iterator;
 
@@ -151,7 +151,7 @@
 
     if-ne v4, v1, :cond_1
 
-    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-virtual {v1, v3}, Ljava/util/LinkedList;->remove(Ljava/lang/Object;)Z
     :try_end_2
@@ -220,7 +220,7 @@
 
     iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor$b;->c:Lcom/miui/contentcatcher/Interceptor;
 
-    iget-object v2, v2, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v2, v2, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-virtual {v2}, Ljava/util/LinkedList;->size()I
 
@@ -240,7 +240,7 @@
 
     move-result-object v1
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     sget-boolean v0, Lp/b;->a:Z
 

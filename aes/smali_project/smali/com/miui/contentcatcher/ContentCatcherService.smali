@@ -266,7 +266,7 @@
 
     move-result-object v13
 
-    invoke-static {v12, v13}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v12, v13}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v13, v5, Lcom/miui/contentcatcher/service/config/a;->a:Landroid/content/Context;
 
@@ -617,7 +617,7 @@
 
     move-result-object v0
 
-    invoke-static {v12, v0}, Lp/b;->i(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v12, v0}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_12
     invoke-static/range {p1 .. p1}, Lcom/miui/contentcatcher/service/config/a;->e(Landroid/content/Context;)Lcom/miui/contentcatcher/service/config/a;
@@ -1145,7 +1145,7 @@
 
     move-result-object p1
 
-    invoke-static {p1}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {p1}, Lp/b;->i(Ljava/lang/String;)V
 
     if-nez p3, :cond_0
 
@@ -1208,7 +1208,7 @@
 
     move-result-object p1
 
-    invoke-static {p3, p1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p3, p1}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_1
     :goto_0
@@ -1240,7 +1240,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     iget-object p0, p0, Lcom/miui/contentcatcher/ContentCatcherService;->b:Landroid/content/Context;
 
@@ -1364,7 +1364,7 @@
 
     move-result-object p0
 
-    invoke-static {p0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {p0}, Lp/b;->i(Ljava/lang/String;)V
 
     return-object v5
 .end method
@@ -1384,7 +1384,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     invoke-static {}, Landroid/os/Message;->obtain()Landroid/os/Message;
 
@@ -1424,7 +1424,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     iget-object p0, p0, Lcom/miui/contentcatcher/ContentCatcherService;->a:Lw/a;
 
@@ -1459,7 +1459,7 @@
 
     move-result-object p2
 
-    invoke-static {p1, p2}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p1, p2}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     monitor-exit p0
 
@@ -1514,7 +1514,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     iget-object v0, p0, Lcom/miui/contentcatcher/ContentCatcherService;->a:Lw/a;
 
@@ -1543,7 +1543,7 @@
 
     move-result-object v1
 
-    invoke-static {v2, v1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v1}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_0
 
@@ -1631,7 +1631,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     iget-object p0, p0, Lcom/miui/contentcatcher/ContentCatcherService;->a:Lw/a;
 
@@ -1666,7 +1666,7 @@
 
     move-result-object p1
 
-    invoke-static {v1, p1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p1}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     monitor-exit p0
 
@@ -1715,7 +1715,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     iget-object v0, p0, Lcom/miui/contentcatcher/ContentCatcherService;->a:Lw/a;
 
@@ -1746,7 +1746,7 @@
 
     move-result-object v1
 
-    invoke-static {v2, v1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v1}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_0
 
@@ -1907,7 +1907,7 @@
 
     move-result-object v0
 
-    invoke-static {v0}, Lp/b;->h(Ljava/lang/String;)V
+    invoke-static {v0}, Lp/b;->i(Ljava/lang/String;)V
 
     if-eqz v1, :cond_4
 

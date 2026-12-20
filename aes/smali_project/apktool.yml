@@ -1,19 +1,25 @@
-version: 3.0.2
-apkFileName: Application Extension Service_5.1.7.apk
+version: 2.10.0
+apkFileName: ContentCatcherOS4.apk
+isFrameworkApk: false
 usesFramework:
   ids:
   - 1
+  tag: null
 sdkInfo:
   minSdkVersion: 29
   targetSdkVersion: 35
+packageInfo:
+  forcedPackageId: 127
+  renameManifestPackage: null
 versionInfo:
-  versionCode: 520260911
-  versionName: 5.1.7
-resourcesInfo:
-  packageId: 127
+  versionCode: 520261022
+  versionName: 5.1.9
+resourcesAreCompressed: false
+sharedLibrary: false
+sparseResources: false
 doNotCompress:
-- arsc
-- dex
-- webp
-- META-INF/com/android/build/gradle/app-metadata.properties
+- classes.dex
+- resources.arsc
 - META-INF/version-control-info.textproto
+- META-INF/com/android/build/gradle/app-metadata.properties
+- webp

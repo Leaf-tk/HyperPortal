@@ -174,7 +174,7 @@
 
     move-result-object v2
 
-    invoke-static {v3, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-static {v1, v5, v7, v4}, Lz/j;->k(Landroid/view/View;Lz/l;Lz/j$a;I)Z
 

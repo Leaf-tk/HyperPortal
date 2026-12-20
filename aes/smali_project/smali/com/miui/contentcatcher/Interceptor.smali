@@ -21,6 +21,10 @@
 
 
 # instance fields
+.field public final A:Landroid/os/Handler;
+
+.field public volatile B:Landroid/os/Handler;
+
 .field public final a:Landroid/app/Activity;
 
 .field public final b:Ljava/lang/String;
@@ -35,21 +39,25 @@
 
 .field public g:Z
 
-.field public final h:Ljava/lang/String;
+.field public h:Z
 
-.field public i:Z
+.field public final i:Ljava/lang/String;
 
 .field public j:Z
 
-.field public volatile k:Z
+.field public k:Z
 
-.field public l:Z
+.field public volatile l:Z
 
-.field public m:Z
+.field public volatile m:Z
 
 .field public n:Z
 
-.field public final o:Ljava/util/LinkedList;
+.field public o:Z
+
+.field public p:Z
+
+.field public final q:Ljava/util/LinkedList;
     .annotation system Ldalvik/annotation/Signature;
         value = {
             "Ljava/util/LinkedList<",
@@ -60,27 +68,23 @@
     .end annotation
 .end field
 
-.field public p:Landroid/view/View;
+.field public r:Landroid/view/View;
 
-.field public q:I
+.field public s:I
 
-.field public final r:Lmiui/contentcatcher/IViewContentFetcher;
+.field public final t:Lmiui/contentcatcher/IViewContentFetcher;
 
-.field public s:Lmiui/contentcatcher/sdk/Content;
+.field public u:Lmiui/contentcatcher/sdk/Content;
 
-.field public final t:Landroid/app/AppOpsManager;
+.field public final v:Landroid/app/AppOpsManager;
 
-.field public u:Ly/g;
+.field public w:Ly/g;
 
-.field public v:Lz/j;
+.field public x:Lz/j;
 
-.field public final w:Lcom/miui/contentcatcher/Interceptor$a;
+.field public final y:Lcom/miui/contentcatcher/Interceptor$a;
 
-.field public final x:Landroid/os/Handler;
-
-.field public final y:Landroid/os/Handler;
-
-.field public volatile z:Landroid/os/Handler;
+.field public final z:Landroid/os/Handler;
 
 
 # direct methods
@@ -90,8 +94,6 @@
     invoke-direct {p0}, Ljava/lang/Object;-><init>()V
 
     const/4 v0, 0x0
-
-    iput-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->i:Z
 
     iput-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
 
@@ -103,31 +105,35 @@
 
     iput-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->n:Z
 
+    iput-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->o:Z
+
+    iput-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->p:Z
+
     new-instance v1, Ljava/util/LinkedList;
 
     invoke-direct {v1}, Ljava/util/LinkedList;-><init>()V
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     const/4 v1, 0x0
 
-    iput v0, p0, Lcom/miui/contentcatcher/Interceptor;->q:I
+    iput v0, p0, Lcom/miui/contentcatcher/Interceptor;->s:I
 
     new-instance v2, Ly/g;
 
     invoke-direct {v2}, Ly/g;-><init>()V
 
-    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     new-instance v2, Lcom/miui/contentcatcher/Interceptor$a;
 
     invoke-direct {v2, p0}, Lcom/miui/contentcatcher/Interceptor$a;-><init>(Lcom/miui/contentcatcher/Interceptor;)V
 
-    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->w:Lcom/miui/contentcatcher/Interceptor$a;
+    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->y:Lcom/miui/contentcatcher/Interceptor$a;
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     new-instance v2, Ljava/lang/StringBuilder;
 
@@ -143,9 +149,10 @@
 
     const-string v3, "Interceptor_Catcher"
 
-    invoke-static {v3, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     iput-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+
 
     invoke-static {p1}, Ldev/dragshare/catcher/Bridge;->warmUp(Landroid/content/Context;)V
 
@@ -157,7 +164,7 @@
 
     move-result-object v2
 
-    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->h:Ljava/lang/String;
+    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->i:Ljava/lang/String;
 
     invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->i()Ljava/lang/String;
 
@@ -291,13 +298,13 @@
 
     new-instance v0, Landroid/os/Handler;
 
-    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->w:Lcom/miui/contentcatcher/Interceptor$a;
+    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->y:Lcom/miui/contentcatcher/Interceptor$a;
 
     invoke-direct {v0, p1, v2}, Landroid/os/Handler;-><init>(Landroid/os/Looper;Landroid/os/Handler$Callback;)V
 
-    iput-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->x:Landroid/os/Handler;
+    iput-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
 
-    iput-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iput-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const-string p1, "ViewContentFactory"
 
@@ -480,7 +487,7 @@
     invoke-static {p1, v4, v0}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
     :goto_a
-    iput-object v6, p0, Lcom/miui/contentcatcher/Interceptor;->r:Lmiui/contentcatcher/IViewContentFetcher;
+    iput-object v6, p0, Lcom/miui/contentcatcher/Interceptor;->t:Lmiui/contentcatcher/IViewContentFetcher;
 
     if-nez v6, :cond_6
 
@@ -505,10 +512,10 @@
 
     check-cast p1, Landroid/app/AppOpsManager;
 
-    iput-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->t:Landroid/app/AppOpsManager;
+    iput-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->v:Landroid/app/AppOpsManager;
 
     :cond_7
-    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     if-eqz p1, :cond_8
 
@@ -567,7 +574,7 @@
     return-void
 
     :cond_0
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->r:Lmiui/contentcatcher/IViewContentFetcher;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->t:Lmiui/contentcatcher/IViewContentFetcher;
 
     if-eqz p0, :cond_1
 
@@ -683,7 +690,7 @@
     invoke-virtual {v0, v1}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
 
     :cond_1
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     if-eqz v0, :cond_4
 
@@ -736,21 +743,21 @@
     sput-object v0, Lz/j;->d:Lz/j$b;
 
     :cond_3
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     :cond_4
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     if-eqz v0, :cond_5
 
     invoke-virtual {v0, v1}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
 
     :cond_5
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     if-eqz v0, :cond_6
 
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     invoke-virtual {v0, v1}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
 
@@ -762,7 +769,7 @@
     iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->f:Lq/a;
 
     :cond_7
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     if-eqz v0, :cond_8
 
@@ -772,7 +779,7 @@
 
     invoke-virtual {v2, v0}, Landroid/os/Handler;->removeCallbacks(Ljava/lang/Runnable;)V
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     :cond_8
     return-void
@@ -785,20 +792,20 @@
 
     const-string v1, "prepare fetchWebViewText"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     if-nez v1, :cond_0
 
     const-string p0, "prepare fetchWebViewText mTouchWebView = null"
 
-    invoke-static {v0, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
     :cond_0
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     if-eqz v0, :cond_1
 
@@ -833,14 +840,14 @@
 .end method
 
 .method public final d(Landroid/view/View;Landroid/graphics/PointF;Landroid/graphics/PointF;Ljava/util/ArrayList;Ljava/util/HashMap;)V
-    .locals 14
+    .locals 18
     .annotation build Landroid/annotation/TargetApi;
         value = 0xd
     .end annotation
 
-    move-object v7, p0
+    move-object/from16 v7, p0
 
-    move-object v8, p1
+    move-object/from16 v8, p1
 
     move-object/from16 v9, p2
 
@@ -854,7 +861,7 @@
 
     float-to-int v1, v1
 
-    invoke-static {p1, v0, v1}, Lv/c;->e(Landroid/view/View;II)Z
+    invoke-static {v8, v0, v1}, Lv/c;->e(Landroid/view/View;II)Z
 
     move-result v0
 
@@ -867,9 +874,21 @@
 
     move-result v0
 
-    const-string v11, "Interceptor_Catcher"
+    iget-object v11, v7, Lcom/miui/contentcatcher/Interceptor;->t:Lmiui/contentcatcher/IViewContentFetcher;
 
-    if-eqz v0, :cond_4
+    const-string v12, "touch_points"
+
+    const-string v13, "view_rect"
+
+    const-string v14, "isPureColor"
+
+    const-class v15, Landroid/view/View;
+
+    const-string v6, "fetchViewContent"
+
+    const-string v5, "Interceptor_Catcher"
+
+    if-eqz v0, :cond_a
 
     move-object v0, v8
 
@@ -879,19 +898,19 @@
 
     move-result v1
 
-    iget-object v2, v7, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v2, v7, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-static {v2}, Lv/c;->a(Ljava/util/LinkedList;)Ljava/util/HashSet;
 
     move-result-object v2
 
-    invoke-virtual {v2, p1}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
+    invoke-virtual {v2, v8}, Ljava/util/HashSet;->contains(Ljava/lang/Object;)Z
 
     move-result v2
 
     if-eqz v2, :cond_1
 
-    invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->q()V
+    invoke-virtual/range {p0 .. p0}, Lcom/miui/contentcatcher/Interceptor;->r()V
 
     new-instance v0, Ljava/lang/StringBuilder;
 
@@ -899,37 +918,37 @@
 
     invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, v8}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
 
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object v0
 
-    invoke-static {v11, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v5, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
     :cond_1
-    if-lez v1, :cond_7
+    if-lez v1, :cond_d
 
     invoke-virtual/range {p4 .. p4}, Ljava/util/ArrayList;->isEmpty()Z
 
     move-result v2
 
-    if-eqz v2, :cond_7
+    if-eqz v2, :cond_d
 
     iget-boolean v2, v7, Lcom/miui/contentcatcher/Interceptor;->g:Z
 
-    if-nez v2, :cond_7
+    if-nez v2, :cond_d
 
-    const/4 v12, 0x1
+    const/4 v4, 0x1
 
-    sub-int/2addr v1, v12
+    sub-int/2addr v1, v4
 
-    move v13, v1
+    move v3, v1
 
     :goto_0
-    if-ltz v13, :cond_2
+    if-ltz v3, :cond_2
 
     invoke-virtual/range {p4 .. p4}, Ljava/util/ArrayList;->isEmpty()Z
 
@@ -937,42 +956,233 @@
 
     if-eqz v1, :cond_2
 
-    iget-object v1, v7, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object v1, v7, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     if-nez v1, :cond_2
 
-    invoke-virtual {v0, v13}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
+    invoke-virtual {v0, v3}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
 
     move-result-object v2
 
-    move-object v1, p0
+    move-object/from16 v1, p0
+
+    move/from16 v16, v3
 
     move-object/from16 v3, p2
 
+    move v9, v4
+
     move-object/from16 v4, p3
 
+    move-object v9, v5
+
     move-object/from16 v5, p4
+
+    move-object/from16 v17, v0
+
+    move-object v0, v6
 
     move-object/from16 v6, p5
 
     invoke-virtual/range {v1 .. v6}, Lcom/miui/contentcatcher/Interceptor;->d(Landroid/view/View;Landroid/graphics/PointF;Landroid/graphics/PointF;Ljava/util/ArrayList;Ljava/util/HashMap;)V
 
-    add-int/lit8 v13, v13, -0x1
+    add-int/lit8 v3, v16, -0x1
+
+    move-object v6, v0
+
+    move-object v5, v9
+
+    move-object/from16 v0, v17
+
+    const/4 v4, 0x1
+
+    move-object/from16 v9, p2
 
     goto :goto_0
 
     :cond_2
+    move-object v9, v5
+
+    move-object v0, v6
+
+    invoke-virtual/range {p4 .. p4}, Ljava/util/ArrayList;->isEmpty()Z
+
+    move-result v1
+
+    if-eqz v1, :cond_8
+
+    iget-object v1, v7, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
+
+    if-nez v1, :cond_8
+
+    if-nez v11, :cond_3
+
+    goto/16 :goto_1
+
+    :cond_3
+    iget v1, v7, Lcom/miui/contentcatcher/Interceptor;->s:I
+
+    and-int/lit8 v1, v1, 0x2
+
+    if-nez v1, :cond_4
+
+    goto/16 :goto_1
+
+    :cond_4
+    instance-of v1, v8, Landroid/view/ViewGroup;
+
+    if-nez v1, :cond_5
+
+    goto/16 :goto_1
+
+    :cond_5
+    invoke-virtual/range {p1 .. p1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    move-result-object v1
+
+    invoke-virtual {v1}, Ljava/lang/Class;->getName()Ljava/lang/String;
+
+    move-result-object v1
+
+    const-string v2, "android."
+
+    invoke-virtual {v1, v2}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+
+    move-result v2
+
+    if-nez v2, :cond_8
+
+    const-string v2, "androidx."
+
+    invoke-virtual {v1, v2}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-nez v1, :cond_8
+
+    :try_start_0
+    invoke-virtual {v11}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    move-result-object v1
+
+    sget-object v2, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
+
+    sget-object v3, Ljava/lang/Boolean;->TYPE:Ljava/lang/Class;
+
+    filled-new-array {v15, v2, v3}, [Ljava/lang/Class;
+
+    move-result-object v2
+
+    invoke-virtual {v1, v0, v2}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+
+    move-result-object v0
+
+    iget v1, v7, Lcom/miui/contentcatcher/Interceptor;->s:I
+
+    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    sget-object v2, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;
+
+    filled-new-array {v8, v1, v2}, [Ljava/lang/Object;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v11, v1}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Landroid/os/Bundle;
+    :try_end_0
+    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+
+    if-nez v0, :cond_6
+
+    goto :goto_1
+
+    :cond_6
+    invoke-virtual {v0, v14}, Landroid/os/Bundle;->getBoolean(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_7
+
+    new-instance v0, Ljava/lang/StringBuilder;
+
+    const-string v1, "tryFetchSelfDrawView, pure color, skip and continue search, view="
+
+    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v0, v8}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-static {v9, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+
+    const/4 v1, 0x1
+
+    iput-boolean v1, v7, Lcom/miui/contentcatcher/Interceptor;->h:Z
+
+    goto :goto_1
+
+    :cond_7
+    invoke-static/range {p1 .. p1}, Lv/c;->c(Landroid/view/View;)Landroid/graphics/Rect;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v13, v1}, Landroid/os/Bundle;->putParcelable(Ljava/lang/String;Landroid/os/Parcelable;)V
+
+    filled-new-array/range {p2 .. p3}, [Landroid/graphics/PointF;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v12, v1}, Landroid/os/Bundle;->putParcelableArray(Ljava/lang/String;[Landroid/os/Parcelable;)V
+
+    new-instance v1, Lcom/miui/contentcatcher/Interceptor$d;
+
+    invoke-direct {v1, v8, v0}, Lcom/miui/contentcatcher/Interceptor$d;-><init>(Landroid/view/View;Landroid/os/Bundle;)V
+
+    invoke-virtual {v10, v1}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+
+    new-instance v0, Ljava/lang/StringBuilder;
+
+    const-string v1, "findTouchView, self-draw target view="
+
+    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v0, v8}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-static {v9, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+
+    return-void
+
+    :catch_0
+    move-exception v0
+
+    const-string v1, "tryFetchSelfDrawView-Exception: "
+
+    invoke-static {v1, v0, v9}, Lk/a;->b(Ljava/lang/String;Ljava/lang/Exception;Ljava/lang/String;)V
+
+    :cond_8
+    :goto_1
     invoke-virtual/range {p4 .. p4}, Ljava/util/ArrayList;->isEmpty()Z
 
     move-result v0
 
-    if-eqz v0, :cond_7
+    if-eqz v0, :cond_d
 
-    invoke-virtual {p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+    invoke-virtual/range {p1 .. p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
 
     move-result-object v0
 
-    if-eqz v0, :cond_7
+    if-eqz v0, :cond_d
 
     new-instance v0, Ljava/lang/StringBuilder;
 
@@ -980,13 +1190,13 @@
 
     invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, v8}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
 
     const-string v1, ",  view.getBackground()="
 
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    invoke-virtual {p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+    invoke-virtual/range {p1 .. p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
 
     move-result-object v1
 
@@ -996,17 +1206,17 @@
 
     move-result-object v0
 
-    invoke-static {v11, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v0}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
-    invoke-virtual {p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+    invoke-virtual/range {p1 .. p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
 
     move-result-object v0
 
     instance-of v0, v0, Landroid/graphics/drawable/ColorDrawable;
 
-    if-eqz v0, :cond_3
+    if-eqz v0, :cond_9
 
-    invoke-virtual {p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
+    invoke-virtual/range {p1 .. p1}, Landroid/view/View;->getBackground()Landroid/graphics/drawable/Drawable;
 
     move-result-object v0
 
@@ -1042,144 +1252,122 @@
 
     move-result-object v1
 
-    invoke-static {v11, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Landroid/graphics/drawable/ColorDrawable;->getAlpha()I
 
     move-result v0
 
-    if-nez v0, :cond_3
+    if-nez v0, :cond_9
 
     return-void
 
-    :cond_3
-    iput-boolean v12, v7, Lcom/miui/contentcatcher/Interceptor;->g:Z
+    :cond_9
+    const/4 v1, 0x1
 
-    goto/16 :goto_2
+    iput-boolean v1, v7, Lcom/miui/contentcatcher/Interceptor;->g:Z
 
-    :cond_4
-    iget-object v0, v7, Lcom/miui/contentcatcher/Interceptor;->r:Lmiui/contentcatcher/IViewContentFetcher;
+    goto/16 :goto_3
 
-    if-eqz v0, :cond_5
+    :cond_a
+    move-object v9, v5
 
-    :try_start_0
-    invoke-virtual {v0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    move-object v0, v6
 
-    move-result-object v1
+    if-eqz v11, :cond_b
 
-    const-string v2, "fetchViewContent"
-
-    const-class v3, Landroid/view/View;
-
-    sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
-
-    sget-object v5, Ljava/lang/Boolean;->TYPE:Ljava/lang/Class;
-
-    filled-new-array {v3, v4, v5}, [Ljava/lang/Class;
-
-    move-result-object v3
-
-    invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+    :try_start_1
+    invoke-virtual {v11}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
     move-result-object v1
 
-    iget v2, v7, Lcom/miui/contentcatcher/Interceptor;->q:I
+    sget-object v2, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
 
-    invoke-static {v2}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+    sget-object v3, Ljava/lang/Boolean;->TYPE:Ljava/lang/Class;
 
-    move-result-object v2
-
-    sget-object v3, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;
-
-    filled-new-array {p1, v2, v3}, [Ljava/lang/Object;
+    filled-new-array {v15, v2, v3}, [Ljava/lang/Class;
 
     move-result-object v2
 
-    invoke-virtual {v1, v0, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {v1, v0, v2}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+
+    move-result-object v0
+
+    iget v1, v7, Lcom/miui/contentcatcher/Interceptor;->s:I
+
+    invoke-static {v1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v1
+
+    sget-object v2, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;
+
+    filled-new-array {v8, v1, v2}, [Ljava/lang/Object;
+
+    move-result-object v1
+
+    invoke-virtual {v0, v11, v1}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
 
     move-result-object v0
 
     check-cast v0, Landroid/os/Bundle;
-    :try_end_0
-    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+    :try_end_1
+    .catch Ljava/lang/Exception; {:try_start_1 .. :try_end_1} :catch_1
 
-    goto :goto_1
+    goto :goto_2
 
-    :catch_0
+    :catch_1
     move-exception v0
 
     invoke-virtual {v0}, Ljava/lang/Throwable;->printStackTrace()V
 
-    :cond_5
+    :cond_b
     const/4 v0, 0x0
 
-    :goto_1
-    if-eqz v0, :cond_7
+    :goto_2
+    if-eqz v0, :cond_d
 
-    const-string v1, "isPureColor"
-
-    invoke-virtual {v0, v1}, Landroid/os/Bundle;->getBoolean(Ljava/lang/String;)Z
+    invoke-virtual {v0, v14}, Landroid/os/Bundle;->getBoolean(Ljava/lang/String;)Z
 
     move-result v1
 
-    const-string v2, "touch_points"
-
-    if-eqz v1, :cond_6
+    if-eqz v1, :cond_c
 
     const-string v1, "screenshot due pure or white-black background"
 
-    invoke-static {v11, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
-    new-instance v1, Landroid/os/Bundle;
+    move-object/from16 v1, p2
 
-    invoke-direct {v1}, Landroid/os/Bundle;-><init>()V
+    move-object/from16 v2, p3
 
-    const-string v3, "catchType"
+    move-object/from16 v3, p5
 
-    const/4 v4, 0x2
-
-    invoke-virtual {v1, v3, v4}, Landroid/os/Bundle;->putInt(Ljava/lang/String;I)V
-
-    filled-new-array/range {p2 .. p3}, [Landroid/graphics/PointF;
-
-    move-result-object v3
-
-    invoke-virtual {v1, v2, v3}, Landroid/os/Bundle;->putParcelableArray(Ljava/lang/String;[Landroid/os/Parcelable;)V
-
-    iget-object v2, v7, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
-
-    invoke-virtual {v2, v1}, Ld/c;->f(Landroid/os/Bundle;)V
-
-    iget-object v1, v7, Lcom/miui/contentcatcher/Interceptor;->c:Lmiui/contentcatcher/sdk/Token;
-
-    const/4 v3, 0x4
-
-    move-object/from16 v4, p5
-
-    invoke-virtual {v2, v3, v1, v4}, Ld/c;->b(ILmiui/contentcatcher/sdk/Token;Ljava/util/HashMap;)V
+    invoke-virtual {v7, v1, v2, v3}, Lcom/miui/contentcatcher/Interceptor;->q(Landroid/graphics/PointF;Landroid/graphics/PointF;Ljava/util/HashMap;)V
 
     new-instance v1, Lcom/miui/contentcatcher/Interceptor$d;
 
-    invoke-direct {v1, p1, v0}, Lcom/miui/contentcatcher/Interceptor$d;-><init>(Landroid/view/View;Landroid/os/Bundle;)V
+    invoke-direct {v1, v8, v0}, Lcom/miui/contentcatcher/Interceptor$d;-><init>(Landroid/view/View;Landroid/os/Bundle;)V
 
     invoke-virtual {v10, v1}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
     return-void
 
-    :cond_6
-    const-string v1, "view_rect"
+    :cond_c
+    move-object/from16 v1, p2
 
-    invoke-static {p1}, Lv/c;->c(Landroid/view/View;)Landroid/graphics/Rect;
+    move-object/from16 v2, p3
+
+    invoke-static/range {p1 .. p1}, Lv/c;->c(Landroid/view/View;)Landroid/graphics/Rect;
 
     move-result-object v3
 
-    invoke-virtual {v0, v1, v3}, Landroid/os/Bundle;->putParcelable(Ljava/lang/String;Landroid/os/Parcelable;)V
+    invoke-virtual {v0, v13, v3}, Landroid/os/Bundle;->putParcelable(Ljava/lang/String;Landroid/os/Parcelable;)V
 
     filled-new-array/range {p2 .. p3}, [Landroid/graphics/PointF;
 
     move-result-object v1
 
-    invoke-virtual {v0, v2, v1}, Landroid/os/Bundle;->putParcelableArray(Ljava/lang/String;[Landroid/os/Parcelable;)V
+    invoke-virtual {v0, v12, v1}, Landroid/os/Bundle;->putParcelableArray(Ljava/lang/String;[Landroid/os/Parcelable;)V
 
     new-instance v1, Ljava/lang/StringBuilder;
 
@@ -1187,22 +1375,22 @@
 
     invoke-direct {v1, v2}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    invoke-virtual {v1, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    invoke-virtual {v1, v8}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
 
     invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object v1
 
-    invoke-static {v11, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v1}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v1, Lcom/miui/contentcatcher/Interceptor$d;
 
-    invoke-direct {v1, p1, v0}, Lcom/miui/contentcatcher/Interceptor$d;-><init>(Landroid/view/View;Landroid/os/Bundle;)V
+    invoke-direct {v1, v8, v0}, Lcom/miui/contentcatcher/Interceptor$d;-><init>(Landroid/view/View;Landroid/os/Bundle;)V
 
     invoke-virtual {v10, v1}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
-    :cond_7
-    :goto_2
+    :cond_d
+    :goto_3
     return-void
 .end method
 
@@ -1287,7 +1475,7 @@
 
     move-result-object v1
 
-    # Avoid MotionEvent.toString() and both StringBuilders on every MOVE when
+        # Avoid MotionEvent.toString() and both StringBuilders on every MOVE when
     # the logger will discard the result anyway.
     sget-boolean v2, Lp/b;->a:Z
 
@@ -1306,6 +1494,7 @@
     move-result-object v2
 
     invoke-static {v0, v2}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+
 
     :skip_touch_debug
     invoke-virtual {v1}, Landroid/view/MotionEvent;->getPointerCount()I
@@ -1375,7 +1564,7 @@
 
     :cond_2
     :goto_2
-    iget-boolean p1, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
+    iget-boolean p1, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
 
     if-eqz p1, :cond_4
 
@@ -1404,7 +1593,7 @@
 
     iput-object v1, p1, Landroid/os/Message;->obj:Ljava/lang/Object;
 
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     invoke-virtual {p0, p1}, Landroid/os/Handler;->sendMessage(Landroid/os/Message;)Z
 
@@ -1515,7 +1704,7 @@
 
     move-result v1
 
-    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-static {v2}, Lv/c;->a(Ljava/util/LinkedList;)Ljava/util/HashSet;
 
@@ -1529,7 +1718,7 @@
 
     if-eqz v2, :cond_3
 
-    invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->q()V
+    invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->r()V
 
     new-instance p0, Ljava/lang/StringBuilder;
 
@@ -1552,7 +1741,7 @@
 
     if-eqz v2, :cond_4
 
-    iput-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iput-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     new-instance p0, Ljava/lang/StringBuilder;
 
@@ -1606,7 +1795,7 @@
 
     const/4 v1, 0x0
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
 
@@ -1720,7 +1909,7 @@
     :goto_0
     invoke-virtual {p0, v4, p1, p2}, Lcom/miui/contentcatcher/Interceptor;->e(Landroid/view/View;Ljava/util/ArrayList;I)V
 
-    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     if-eqz p1, :cond_3
 
@@ -1767,7 +1956,7 @@
     goto :goto_2
 
     :cond_4
-    iget-object p2, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object p2, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     if-nez p2, :cond_5
 
@@ -1782,20 +1971,20 @@
 
     const-string p2, "prepare fetchWebViewUrl"
 
-    invoke-static {v6, p2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v6, p2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object p2, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object p2, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     if-nez p2, :cond_6
 
     const-string p2, "prepare fetchWebViewUrl mTouchWebView = null"
 
-    invoke-static {v6, p2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v6, p2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_2
 
     :cond_6
-    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     if-eqz v2, :cond_8
 
@@ -1833,7 +2022,7 @@
     move v3, p1
 
     :cond_9
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     return v3
 .end method
@@ -1864,7 +2053,7 @@
 .method public final h()Landroid/os/Handler;
     .locals 3
 
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     if-nez v0, :cond_1
 
@@ -1873,7 +2062,7 @@
     monitor-enter v0
 
     :try_start_0
-    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     if-nez v1, :cond_0
 
@@ -1885,7 +2074,7 @@
 
     invoke-direct {v1, v2}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     goto :goto_0
 
@@ -1909,7 +2098,7 @@
 
     :cond_1
     :goto_2
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->B:Landroid/os/Handler;
 
     return-object p0
 .end method
@@ -1987,7 +2176,7 @@
 
     move-result-object v4
 
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->t:Landroid/app/AppOpsManager;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->v:Landroid/app/AppOpsManager;
 
     const-string v5, "android:camera"
 
@@ -2140,7 +2329,7 @@
 
     const/4 v1, 0x1
 
-    iput-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->i:Z
+    iput-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
 
     if-nez p2, :cond_0
 
@@ -2153,7 +2342,7 @@
 
     const-string v1, "activityidentity"
 
-    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->h:Ljava/lang/String;
+    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->i:Ljava/lang/String;
 
     invoke-interface {p2, v1, v2}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 
@@ -2222,7 +2411,7 @@
 
     invoke-direct {v2, v3}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    iget-boolean v3, p0, Lcom/miui/contentcatcher/Interceptor;->i:Z
+    iget-boolean v3, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
 
     invoke-virtual {v2, v3}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
 
@@ -2245,13 +2434,13 @@
 
     invoke-direct {v1, p1, v0, v2, v3}, Lmiui/contentcatcher/sdk/Content;-><init>(ILjava/lang/String;Lmiui/contentcatcher/sdk/Token;Ljava/util/Map;)V
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->s:Lmiui/contentcatcher/sdk/Content;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->u:Lmiui/contentcatcher/sdk/Content;
 
     monitor-exit p0
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     new-instance p2, Lm/a;
 
@@ -2317,7 +2506,7 @@
 
     const-string v4, "Interceptor_Catcher"
 
-    invoke-static {v4, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v4, v3}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Landroid/app/Activity;->getWindow()Landroid/view/Window;
 
@@ -2327,7 +2516,7 @@
 
     move-result-object v0
 
-    iget-object v3, p0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v3, p0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-static {v3}, Lv/c;->a(Ljava/util/LinkedList;)Ljava/util/HashSet;
 
@@ -2496,7 +2685,7 @@
 
     const-string v3, "activityidentity"
 
-    iget-object v6, p0, Lcom/miui/contentcatcher/Interceptor;->h:Ljava/lang/String;
+    iget-object v6, p0, Lcom/miui/contentcatcher/Interceptor;->i:Ljava/lang/String;
 
     invoke-virtual {v0, v3, v6}, Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 
@@ -2528,365 +2717,399 @@
 
     move-result-object p0
 
-    invoke-static {v4, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v4, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_4
     return-void
 .end method
 
 .method public final n()V
-    .locals 18
+    .locals 17
 
     move-object/from16 v0, p0
 
     iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
-    iget-object v2, v1, Ld/c;->a:Ljava/io/Serializable;
+    iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
 
-    check-cast v2, Ljava/util/ArrayList;
+    check-cast v1, Ljava/util/ArrayList;
 
-    invoke-virtual {v2}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+    invoke-virtual {v1}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+
+    move-result-object v2
+
+    :goto_0
+    invoke-interface {v2}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v3
+
+    const/4 v4, 0x0
+
+    if-eqz v3, :cond_0
+
+    invoke-interface {v2}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
     move-result-object v3
 
-    :goto_0
-    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
+    check-cast v3, Lr/b;
 
-    move-result v4
+    invoke-virtual {v3}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    const/4 v5, 0x0
+    iput-object v4, v3, Lr/b;->c:Lcom/miui/contentcatcher/Interceptor;
 
-    if-eqz v4, :cond_0
+    iget-object v5, v3, Lr/b;->k:Ljava/lang/Object;
 
-    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v4
-
-    check-cast v4, Lr/b;
-
-    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    iput-object v5, v4, Lr/b;->c:Lcom/miui/contentcatcher/Interceptor;
-
-    iget-object v6, v4, Lr/b;->k:Ljava/lang/Object;
-
-    monitor-enter v6
+    monitor-enter v5
 
     :try_start_0
-    iput-object v5, v4, Lr/b;->d:Lcom/miui/contentcatcher/Interceptor;
+    iput-object v4, v3, Lr/b;->d:Lcom/miui/contentcatcher/Interceptor;
 
-    monitor-exit v6
+    monitor-exit v5
 
     goto :goto_0
 
     :catchall_0
     move-exception v0
 
-    monitor-exit v6
+    monitor-exit v5
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
     throw v0
 
     :cond_0
-    invoke-virtual {v2}, Ljava/util/ArrayList;->clear()V
+    invoke-virtual {v1}, Ljava/util/ArrayList;->clear()V
+
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
     invoke-virtual {v1}, Ld/c;->g()V
 
-    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
-    if-eqz v2, :cond_1
+    if-eqz v1, :cond_1
 
-    iget-object v2, v2, Lu/a;->g:Lu/a$a;
+    iget-object v1, v1, Lu/a;->g:Lu/a$a;
 
-    invoke-virtual {v2, v5}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
+    invoke-virtual {v1, v4}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
 
-    iput-object v5, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
+    iput-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
     :cond_1
-    iget-object v3, v0, Lcom/miui/contentcatcher/Interceptor;->c:Lmiui/contentcatcher/sdk/Token;
+    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->c:Lmiui/contentcatcher/sdk/Token;
 
-    invoke-static {v3}, Ldev/dragshare/catcher/Bridge;->getPageConfig(Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-static {v2}, Ldev/dragshare/catcher/Bridge;->getPageConfig(Ljava/lang/Object;)Ljava/lang/Object;
 
-    move-result-object v2
+    move-result-object v1
 
-    check-cast v2, Lmiui/contentcatcher/sdk/data/PageConfig;
+    check-cast v1, Lmiui/contentcatcher/sdk/data/PageConfig;
 
-    const-string v4, "Interceptor_Catcher"
+    const-string v2, "Interceptor_Catcher"
 
-    iget-object v6, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
+    const/4 v3, 0x1
 
-    if-eqz v2, :cond_28
+    if-nez v1, :cond_2
 
-    invoke-virtual {v2}, Lmiui/contentcatcher/sdk/data/PageConfig;->getFeatures()Ljava/util/ArrayList;
+    iput-boolean v3, v0, Lcom/miui/contentcatcher/Interceptor;->m:Z
 
-    move-result-object v7
+    new-instance v1, Ljava/lang/StringBuilder;
 
-    invoke-virtual {v7}, Ljava/util/ArrayList;->isEmpty()Z
+    const-string v3, "getPageConfig null, service not ready, pending reload: "
 
-    move-result v7
+    invoke-direct {v1, v3}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    if-eqz v7, :cond_2
+    iget-object v0, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
 
-    invoke-virtual {v2}, Lmiui/contentcatcher/sdk/data/PageConfig;->getCatchers()Ljava/util/ArrayList;
+    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    move-result-object v7
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
-    invoke-virtual {v7}, Ljava/util/ArrayList;->isEmpty()Z
+    move-result-object v0
 
-    move-result v7
+    invoke-static {v2, v0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    if-eqz v7, :cond_2
-
-    goto/16 :goto_18
+    return-void
 
     :cond_2
-    new-instance v7, Ljava/lang/StringBuilder;
+    const/4 v5, 0x0
 
-    const-string v8, "interest in this page: "
+    iput-boolean v5, v0, Lcom/miui/contentcatcher/Interceptor;->m:Z
 
-    invoke-direct {v7, v8}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    invoke-virtual {v1}, Lmiui/contentcatcher/sdk/data/PageConfig;->getFeatures()Ljava/util/ArrayList;
 
-    invoke-virtual {v7, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    move-result-object v6
 
-    invoke-virtual {v7}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    invoke-virtual {v6}, Ljava/util/ArrayList;->isEmpty()Z
 
-    move-result-object v7
+    move-result v6
 
-    invoke-static {v4, v7}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    if-eqz v6, :cond_3
 
-    invoke-virtual {v2}, Lmiui/contentcatcher/sdk/data/PageConfig;->getCatchers()Ljava/util/ArrayList;
+    invoke-virtual {v1}, Lmiui/contentcatcher/sdk/data/PageConfig;->getCatchers()Ljava/util/ArrayList;
 
-    move-result-object v7
+    move-result-object v6
+
+    invoke-virtual {v6}, Ljava/util/ArrayList;->isEmpty()Z
+
+    move-result v6
+
+    if-eqz v6, :cond_3
+
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    const-string v3, "NOT interest in this page: "
+
+    invoke-direct {v1, v3}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    iget-object v0, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
+
+    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-static {v2, v0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
+
+    return-void
+
+    :cond_3
+    new-instance v6, Ljava/lang/StringBuilder;
+
+    const-string v7, "interest in this page: "
+
+    invoke-direct {v6, v7}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    iget-object v7, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
+
+    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v6}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v6
+
+    invoke-static {v2, v6}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
+
+    invoke-virtual {v1}, Lmiui/contentcatcher/sdk/data/PageConfig;->getCatchers()Ljava/util/ArrayList;
+
+    move-result-object v6
+
+    iget-object v7, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
 
     const-string v8, "CatcherImpl"
 
-    iget-object v9, v0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+    const/4 v9, 0x2
 
-    const/4 v11, 0x1
+    if-eqz v6, :cond_a
 
-    if-eqz v7, :cond_9
-
-    invoke-interface {v7}, Ljava/util/List;->isEmpty()Z
-
-    move-result v12
-
-    if-eqz v12, :cond_3
-
-    goto/16 :goto_4
-
-    :cond_3
-    invoke-interface {v7}, Ljava/util/List;->iterator()Ljava/util/Iterator;
-
-    move-result-object v7
-
-    :goto_1
-    invoke-interface {v7}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v12
-
-    if-eqz v12, :cond_a
-
-    invoke-interface {v7}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v12
-
-    check-cast v12, Lmiui/contentcatcher/sdk/data/CatcherInfo;
-
-    new-instance v13, Ljava/lang/StringBuilder;
-
-    const-string v14, "Get catcher from config "
-
-    invoke-direct {v13, v14}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    iget-object v14, v12, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
-
-    invoke-virtual {v13, v14}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v13}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v13
-
-    invoke-static {v4, v13}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
-
-    iget-object v13, v12, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
-
-    invoke-static {v13}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
-
-    move-result v13
-
-    if-nez v13, :cond_8
-
-    iget-object v13, v12, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
-
-    invoke-static {v13, v9, v0}, Lr/a;->a(Ljava/lang/String;Landroid/app/Activity;Lcom/miui/contentcatcher/Interceptor;)Lr/b;
-
-    move-result-object v13
-
-    if-eqz v13, :cond_8
-
-    new-instance v14, Ljava/lang/StringBuilder;
-
-    const-string v15, "parseCatcherInfo catcherInfo \uff1a "
-
-    invoke-direct {v14, v15}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {v12}, Lmiui/contentcatcher/sdk/data/CatcherInfo;->toString()Ljava/lang/String;
-
-    move-result-object v15
-
-    invoke-virtual {v14, v15}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v14}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v14
-
-    invoke-static {v8, v14}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
-
-    iget-object v12, v12, Lmiui/contentcatcher/sdk/data/CatcherInfo;->mParams:Ljava/util/Map;
-
-    if-eqz v12, :cond_7
-
-    invoke-virtual {v13, v12}, Lr/b;->i(Ljava/util/Map;)V
-
-    invoke-interface {v12}, Ljava/util/Map;->keySet()Ljava/util/Set;
-
-    move-result-object v14
-
-    invoke-interface {v14}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
-
-    move-result-object v14
-
-    :goto_2
-    invoke-interface {v14}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v15
-
-    if-eqz v15, :cond_7
-
-    invoke-interface {v14}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v15
-
-    check-cast v15, Ljava/lang/String;
-
-    if-eqz v15, :cond_6
-
-    new-instance v5, Lt/a;
-
-    invoke-direct {v5, v15, v11}, Lt/a;-><init>(Ljava/lang/String;I)V
-
-    invoke-interface {v12, v15}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object v16
-
-    move-object/from16 v11, v16
-
-    check-cast v11, Ljava/lang/String;
-
-    const-string v10, "#action"
-
-    invoke-virtual {v15, v10}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
+    invoke-interface {v6}, Ljava/util/List;->isEmpty()Z
 
     move-result v10
 
     if-eqz v10, :cond_4
 
-    const-string v10, "all"
+    goto/16 :goto_4
 
-    invoke-virtual {v11, v10}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    :cond_4
+    invoke-interface {v6}, Ljava/util/List;->iterator()Ljava/util/Iterator;
+
+    move-result-object v6
+
+    :cond_5
+    :goto_1
+    invoke-interface {v6}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v7
+
+    if-eqz v7, :cond_b
+
+    invoke-interface {v6}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v7
+
+    check-cast v7, Lmiui/contentcatcher/sdk/data/CatcherInfo;
+
+    new-instance v10, Ljava/lang/StringBuilder;
+
+    const-string v11, "Get catcher from config "
+
+    invoke-direct {v10, v11}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    iget-object v11, v7, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
+
+    invoke-virtual {v10, v11}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v10}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v10
+
+    invoke-static {v2, v10}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+
+    iget-object v10, v7, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
+
+    invoke-static {v10}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
 
     move-result v10
 
+    if-nez v10, :cond_5
+
+    iget-object v10, v7, Lmiui/contentcatcher/sdk/data/CatcherInfo;->name:Ljava/lang/String;
+
+    iget-object v11, v0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+
+    invoke-static {v10, v11, v0}, Lr/a;->a(Ljava/lang/String;Landroid/app/Activity;Lcom/miui/contentcatcher/Interceptor;)Lr/b;
+
+    move-result-object v10
+
     if-eqz v10, :cond_5
 
-    const/4 v10, 0x2
+    new-instance v11, Ljava/lang/StringBuilder;
 
-    iput v10, v5, Lt/a;->d:I
+    const-string v12, "parseCatcherInfo catcherInfo \uff1a "
+
+    invoke-direct {v11, v12}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v7}, Lmiui/contentcatcher/sdk/data/CatcherInfo;->toString()Ljava/lang/String;
+
+    move-result-object v12
+
+    invoke-virtual {v11, v12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v11}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v11
+
+    invoke-static {v8, v11}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+
+    iget-object v7, v7, Lmiui/contentcatcher/sdk/data/CatcherInfo;->mParams:Ljava/util/Map;
+
+    if-eqz v7, :cond_9
+
+    invoke-virtual {v10, v7}, Lr/b;->i(Ljava/util/Map;)V
+
+    invoke-interface {v7}, Ljava/util/Map;->keySet()Ljava/util/Set;
+
+    move-result-object v11
+
+    invoke-interface {v11}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
+
+    move-result-object v11
+
+    :cond_6
+    :goto_2
+    invoke-interface {v11}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v12
+
+    if-eqz v12, :cond_9
+
+    invoke-interface {v11}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v12
+
+    check-cast v12, Ljava/lang/String;
+
+    if-eqz v12, :cond_6
+
+    new-instance v13, Lt/a;
+
+    invoke-direct {v13, v12, v3}, Lt/a;-><init>(Ljava/lang/String;I)V
+
+    invoke-interface {v7, v12}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v14
+
+    check-cast v14, Ljava/lang/String;
+
+    const-string v15, "#action"
+
+    invoke-virtual {v12, v15}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
+
+    move-result v12
+
+    if-eqz v12, :cond_7
+
+    const-string v12, "all"
+
+    invoke-virtual {v14, v12}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v12
+
+    if-eqz v12, :cond_8
+
+    iput v9, v13, Lt/a;->d:I
 
     goto :goto_3
 
-    :cond_4
-    const/4 v10, 0x1
+    :cond_7
+    iput v3, v13, Lt/a;->d:I
 
-    iput v10, v5, Lt/a;->d:I
+    iput-object v14, v13, Lt/a;->c:Ljava/lang/String;
 
-    iput-object v11, v5, Lt/a;->c:Ljava/lang/String;
-
-    :cond_5
+    :cond_8
     :goto_3
-    iget-object v10, v13, Lr/b;->b:Ljava/util/ArrayList;
+    iget-object v12, v10, Lr/b;->b:Ljava/util/ArrayList;
 
-    invoke-virtual {v10, v5}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
-
-    :cond_6
-    const/4 v5, 0x0
-
-    const/4 v11, 0x1
+    invoke-virtual {v12, v13}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
     goto :goto_2
 
-    :cond_7
-    iget-object v5, v1, Ld/c;->a:Ljava/io/Serializable;
+    :cond_9
+    iget-object v7, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
-    check-cast v5, Ljava/util/ArrayList;
+    iget-object v7, v7, Ld/c;->a:Ljava/io/Serializable;
 
-    invoke-virtual {v5, v13}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    check-cast v7, Ljava/util/ArrayList;
 
-    :cond_8
-    const/4 v5, 0x0
-
-    const/4 v11, 0x1
+    invoke-virtual {v7, v10}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
     goto/16 :goto_1
 
-    :cond_9
-    :goto_4
-    new-instance v5, Ljava/lang/StringBuilder;
-
-    const-string v7, "Catcher list invalid for "
-
-    invoke-direct {v5, v7}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v5}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v5
-
-    invoke-static {v4, v5}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
-
     :cond_a
-    invoke-virtual {v2}, Lmiui/contentcatcher/sdk/data/PageConfig;->getFeatures()Ljava/util/ArrayList;
+    :goto_4
+    new-instance v6, Ljava/lang/StringBuilder;
 
-    move-result-object v2
+    const-string v10, "Catcher list invalid for "
 
-    if-eqz v2, :cond_b
+    invoke-direct {v6, v10}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    invoke-interface {v2}, Ljava/util/List;->isEmpty()Z
+    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v6}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v6
+
+    invoke-static {v2, v6}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+
+    :cond_b
+    invoke-virtual {v1}, Lmiui/contentcatcher/sdk/data/PageConfig;->getFeatures()Ljava/util/ArrayList;
+
+    move-result-object v1
+
+    iget-object v6, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
+
+    if-eqz v1, :cond_1b
+
+    invoke-interface {v1}, Ljava/util/List;->isEmpty()Z
 
     move-result v7
 
     if-eqz v7, :cond_c
 
-    :cond_b
-    const/4 v2, 0x1
-
-    goto/16 :goto_e
+    goto/16 :goto_d
 
     :cond_c
-    invoke-interface {v2}, Ljava/util/List;->iterator()Ljava/util/Iterator;
+    invoke-interface {v1}, Ljava/util/List;->iterator()Ljava/util/Iterator;
 
-    move-result-object v2
+    move-result-object v1
 
     :goto_5
-    invoke-interface {v2}, Ljava/util/Iterator;->hasNext()Z
+    invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
 
     move-result v7
 
     if-eqz v7, :cond_1c
 
-    invoke-interface {v2}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
     move-result-object v7
 
@@ -2906,7 +3129,7 @@
 
     move-result-object v10
 
-    invoke-static {v4, v10}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v10}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-boolean v10, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->enable:Z
 
@@ -2927,7 +3150,7 @@
 
     move-result-object v10
 
-    invoke-static {v4, v10}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v10}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v7}, Lmiui/contentcatcher/sdk/data/FeatureInfo;->getCatcherNameList()Ljava/util/List;
 
@@ -2947,7 +3170,7 @@
 
     move-result-object v7
 
-    invoke-static {v4, v7}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v7}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_5
 
@@ -2956,7 +3179,7 @@
 
     move-result-object v10
 
-    const/4 v11, 0x0
+    move v11, v5
 
     :goto_6
     invoke-interface {v10}, Ljava/util/Iterator;->hasNext()Z
@@ -2985,502 +3208,388 @@
 
     move-result-object v13
 
-    invoke-static {v4, v13}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v13}, Lp/b;->c(Ljava/lang/String;Ljava/lang/String;)V
+
+    iget-object v13, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    invoke-virtual {v13}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
     invoke-static {v12}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
-
-    move-result v13
-
-    if-eqz v13, :cond_10
-
-    :cond_f
-    const/4 v14, 0x0
-
-    goto :goto_7
-
-    :cond_10
-    iget-object v13, v1, Ld/c;->a:Ljava/io/Serializable;
-
-    check-cast v13, Ljava/util/ArrayList;
-
-    invoke-virtual {v13}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
-
-    move-result-object v13
-
-    :cond_11
-    invoke-interface {v13}, Ljava/util/Iterator;->hasNext()Z
 
     move-result v14
 
     if-eqz v14, :cond_f
 
-    invoke-interface {v13}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    move-object v15, v4
+
+    goto :goto_8
+
+    :cond_f
+    iget-object v14, v13, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v14, Ljava/util/ArrayList;
+
+    invoke-virtual {v14}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
 
     move-result-object v14
 
-    check-cast v14, Lr/b;
-
-    invoke-virtual {v14}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    move-result-object v15
-
-    invoke-virtual {v15}, Ljava/lang/Class;->getSimpleName()Ljava/lang/String;
-
-    move-result-object v15
-
-    invoke-virtual {v12, v15}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    :goto_7
+    invoke-interface {v14}, Ljava/util/Iterator;->hasNext()Z
 
     move-result v15
 
     if-eqz v15, :cond_11
 
-    :goto_7
-    if-nez v14, :cond_12
+    invoke-interface {v14}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
-    invoke-static {v12, v9, v0}, Lr/a;->a(Ljava/lang/String;Landroid/app/Activity;Lcom/miui/contentcatcher/Interceptor;)Lr/b;
+    move-result-object v15
 
-    move-result-object v14
+    check-cast v15, Lr/b;
 
-    if-eqz v14, :cond_12
+    invoke-virtual {v15}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    iget-object v12, v1, Ld/c;->a:Ljava/io/Serializable;
+    move-result-object v16
 
-    check-cast v12, Ljava/util/ArrayList;
+    invoke-virtual/range {v16 .. v16}, Ljava/lang/Class;->getSimpleName()Ljava/lang/String;
 
-    invoke-virtual {v12, v14}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    move-result-object v4
+
+    invoke-virtual {v12, v4}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v4
+
+    if-eqz v4, :cond_10
+
+    goto :goto_8
+
+    :cond_10
+    const/4 v4, 0x0
+
+    goto :goto_7
+
+    :cond_11
+    const/4 v15, 0x0
+
+    :goto_8
+    if-nez v15, :cond_12
+
+    iget-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+
+    invoke-static {v12, v4, v0}, Lr/a;->a(Ljava/lang/String;Landroid/app/Activity;Lcom/miui/contentcatcher/Interceptor;)Lr/b;
+
+    move-result-object v15
+
+    if-eqz v15, :cond_12
+
+    iget-object v4, v13, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v4, Ljava/util/ArrayList;
+
+    invoke-virtual {v4, v15}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
     :cond_12
-    if-eqz v14, :cond_15
+    if-eqz v15, :cond_15
 
-    const-string v11, "parseFeatureInfoParams"
+    const-string v4, "parseFeatureInfoParams"
 
-    invoke-static {v8, v11}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v8, v4}, Lp/b;->b(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v11, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->target:Ljava/lang/String;
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->target:Ljava/lang/String;
 
-    iget-object v12, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->jobTag:Ljava/lang/String;
+    iget-object v11, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->jobTag:Ljava/lang/String;
 
-    iget-object v13, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
+    iget-object v12, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
 
-    invoke-static {v11, v12, v13}, Lp/a;->a(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    invoke-static {v4, v11, v12}, Lp/a;->a(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 
-    move-result-object v11
+    move-result-object v4
 
-    new-instance v12, Lt/a;
+    new-instance v11, Lt/a;
 
-    const/4 v13, 0x4
+    const/4 v12, 0x4
 
-    invoke-direct {v12, v11, v13}, Lt/a;-><init>(Ljava/lang/String;I)V
+    invoke-direct {v11, v4, v12}, Lt/a;-><init>(Ljava/lang/String;I)V
 
-    const/4 v11, 0x2
+    iput v9, v11, Lt/a;->d:I
 
-    iput v11, v12, Lt/a;->d:I
+    iget-object v4, v15, Lr/b;->b:Ljava/util/ArrayList;
 
-    iget-object v11, v14, Lr/b;->b:Ljava/util/ArrayList;
+    invoke-virtual {v4, v11}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
-    invoke-virtual {v11, v12}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
 
-    iget-object v11, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
+    const-string v11, "extra"
 
-    const-string v12, "extra"
+    invoke-virtual {v4, v11}, Ljava/util/HashMap;->containsKey(Ljava/lang/Object;)Z
 
-    invoke-virtual {v11, v12}, Ljava/util/HashMap;->containsKey(Ljava/lang/Object;)Z
+    move-result v4
 
-    move-result v11
+    if-eqz v4, :cond_14
 
-    if-eqz v11, :cond_14
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
 
-    iget-object v11, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
+    invoke-virtual {v4, v11}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
 
-    invoke-virtual {v11, v12}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v4
 
-    move-result-object v11
+    check-cast v4, Ljava/util/Map;
 
-    check-cast v11, Ljava/util/Map;
+    new-instance v11, Ljava/lang/StringBuilder;
 
-    new-instance v12, Ljava/lang/StringBuilder;
-
-    invoke-direct {v12}, Ljava/lang/StringBuilder;-><init>()V
+    invoke-direct {v11}, Ljava/lang/StringBuilder;-><init>()V
 
     invoke-virtual/range {p0 .. p0}, Lcom/miui/contentcatcher/Interceptor;->i()Ljava/lang/String;
 
-    move-result-object v13
+    move-result-object v12
 
-    invoke-virtual {v12, v13}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v11, v12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    const-string v13, "/"
+    const-string v12, "/"
 
-    invoke-virtual {v12, v13}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v11, v12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     invoke-virtual/range {p0 .. p0}, Lcom/miui/contentcatcher/Interceptor;->g()Ljava/lang/String;
 
-    move-result-object v13
-
-    invoke-virtual {v12, v13}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v12}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
     move-result-object v12
 
-    invoke-interface {v11, v12}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
+    invoke-virtual {v11, v12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    move-result v13
-
-    if-eqz v13, :cond_14
-
-    invoke-interface {v11, v12}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {v11}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object v11
 
-    iput-object v11, v14, Lr/b;->g:Ljava/lang/Object;
-
-    if-eqz v11, :cond_14
-
-    instance-of v11, v11, Ljava/util/Set;
-
-    if-eqz v11, :cond_14
-
-    new-instance v11, Ljava/util/HashSet;
-
-    invoke-direct {v11}, Ljava/util/HashSet;-><init>()V
-
-    iput-object v11, v14, Lr/b;->i:Ljava/util/HashSet;
-
-    iget-object v11, v14, Lr/b;->g:Ljava/lang/Object;
-
-    check-cast v11, Ljava/util/Set;
-
-    invoke-interface {v11}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
-
-    move-result-object v11
-
-    :goto_8
-    invoke-interface {v11}, Ljava/util/Iterator;->hasNext()Z
+    invoke-interface {v4, v11}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
 
     move-result v12
 
     if-eqz v12, :cond_14
 
-    invoke-interface {v11}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    invoke-interface {v4, v11}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
 
-    move-result-object v12
+    move-result-object v4
 
-    check-cast v12, Ljava/lang/String;
+    iput-object v4, v15, Lr/b;->g:Ljava/lang/Object;
 
-    new-instance v13, Lcom/google/gson/d;
+    if-eqz v4, :cond_14
 
-    invoke-direct {v13}, Lcom/google/gson/d;-><init>()V
+    instance-of v4, v4, Ljava/util/Set;
 
-    new-instance v15, Li/a;
+    if-eqz v4, :cond_14
 
-    const-class v5, Lcom/miui/contentcatcher/common/ExtraConfigInfo;
+    new-instance v4, Ljava/util/HashSet;
 
-    invoke-direct {v15, v5}, Li/a;-><init>(Ljava/lang/reflect/Type;)V
+    invoke-direct {v4}, Ljava/util/HashSet;-><init>()V
 
-    if-nez v12, :cond_13
+    iput-object v4, v15, Lr/b;->i:Ljava/util/HashSet;
 
-    move-object/from16 v17, v2
+    iget-object v4, v15, Lr/b;->g:Ljava/lang/Object;
 
-    const/4 v2, 0x0
+    check-cast v4, Ljava/util/Set;
 
-    goto :goto_9
+    invoke-interface {v4}, Ljava/util/Set;->iterator()Ljava/util/Iterator;
 
-    :cond_13
-    move-object/from16 v17, v2
-
-    new-instance v2, Ljava/io/StringReader;
-
-    invoke-direct {v2, v12}, Ljava/io/StringReader;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {v13, v2, v15}, Lcom/google/gson/d;->b(Ljava/io/Reader;Li/a;)Ljava/lang/Object;
-
-    move-result-object v2
+    move-result-object v4
 
     :goto_9
-    invoke-static {v5}, Ld/a;->d(Ljava/lang/Class;)Ljava/lang/Class;
+    invoke-interface {v4}, Ljava/util/Iterator;->hasNext()Z
 
-    move-result-object v5
+    move-result v11
 
-    invoke-virtual {v5, v2}, Ljava/lang/Class;->cast(Ljava/lang/Object;)Ljava/lang/Object;
+    if-eqz v11, :cond_14
 
-    move-result-object v2
+    invoke-interface {v4}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
-    check-cast v2, Lcom/miui/contentcatcher/common/ExtraConfigInfo;
+    move-result-object v11
 
-    iget-object v5, v14, Lr/b;->i:Ljava/util/HashSet;
+    check-cast v11, Ljava/lang/String;
 
-    invoke-virtual {v5, v2}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+    new-instance v12, Lcom/google/gson/d;
 
-    move-object/from16 v2, v17
+    invoke-direct {v12}, Lcom/google/gson/d;-><init>()V
 
-    goto :goto_8
+    new-instance v13, Li/a;
 
-    :cond_14
-    move-object/from16 v17, v2
+    const-class v14, Lcom/miui/contentcatcher/common/ExtraConfigInfo;
 
-    const/4 v11, 0x1
+    invoke-direct {v13, v14}, Li/a;-><init>(Ljava/lang/reflect/Type;)V
+
+    if-nez v11, :cond_13
+
+    const/4 v5, 0x0
 
     goto :goto_a
 
-    :cond_15
-    move-object/from16 v17, v2
+    :cond_13
+    new-instance v5, Ljava/io/StringReader;
+
+    invoke-direct {v5, v11}, Ljava/io/StringReader;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v12, v5, v13}, Lcom/google/gson/d;->b(Ljava/io/Reader;Li/a;)Ljava/lang/Object;
+
+    move-result-object v5
 
     :goto_a
-    move-object/from16 v2, v17
+    invoke-static {v14}, Ld/a;->d(Ljava/lang/Class;)Ljava/lang/Class;
+
+    move-result-object v11
+
+    invoke-virtual {v11, v5}, Ljava/lang/Class;->cast(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v5
+
+    check-cast v5, Lcom/miui/contentcatcher/common/ExtraConfigInfo;
+
+    iget-object v11, v15, Lr/b;->i:Ljava/util/HashSet;
+
+    invoke-virtual {v11, v5}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+
+    const/4 v5, 0x0
+
+    goto :goto_9
+
+    :cond_14
+    move v11, v3
+
+    :cond_15
+    const/4 v4, 0x0
+
+    const/4 v5, 0x0
 
     goto/16 :goto_6
 
     :cond_16
-    move-object/from16 v17, v2
-
-    iget-object v2, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
 
     const-string v5, "pick_mode"
 
-    invoke-virtual {v5, v2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    invoke-virtual {v5, v4}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 
-    move-result v2
+    move-result v4
 
-    if-eqz v2, :cond_18
+    if-eqz v4, :cond_18
 
-    iget-object v2, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
 
     const-string v10, "reflectioninfo"
 
-    invoke-virtual {v2, v10}, Ljava/util/HashMap;->containsKey(Ljava/lang/Object;)Z
+    invoke-virtual {v4, v10}, Ljava/util/HashMap;->containsKey(Ljava/lang/Object;)Z
 
-    move-result v2
+    move-result v4
 
-    if-eqz v2, :cond_17
+    if-eqz v4, :cond_17
 
-    iget-object v2, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->mParams:Ljava/util/HashMap;
 
-    invoke-virtual {v2, v10}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {v4, v10}, Ljava/util/HashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
 
-    move-result-object v2
+    move-result-object v4
 
-    check-cast v2, Ljava/util/Map;
+    check-cast v4, Ljava/util/Map;
 
     goto :goto_b
 
     :cond_17
-    const/4 v2, 0x0
+    const/4 v4, 0x0
 
     :goto_b
-    iget-object v10, v0, Lcom/miui/contentcatcher/Interceptor;->r:Lmiui/contentcatcher/IViewContentFetcher;
+    iget-object v10, v0, Lcom/miui/contentcatcher/Interceptor;->t:Lmiui/contentcatcher/IViewContentFetcher;
 
     if-eqz v10, :cond_18
 
-    invoke-interface {v10, v3, v2}, Lmiui/contentcatcher/IViewContentFetcher;->createFetcher(Lmiui/contentcatcher/sdk/Token;Ljava/util/Map;)V
+    iget-object v12, v0, Lcom/miui/contentcatcher/Interceptor;->c:Lmiui/contentcatcher/sdk/Token;
+
+    invoke-interface {v10, v12, v4}, Lmiui/contentcatcher/IViewContentFetcher;->createFetcher(Lmiui/contentcatcher/sdk/Token;Ljava/util/Map;)V
 
     :cond_18
-    iget-object v2, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
+    iget-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
-    if-nez v2, :cond_1b
+    if-nez v4, :cond_1a
 
-    if-eqz v11, :cond_1a
+    if-eqz v11, :cond_19
 
-    iget-object v2, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
+    iget-object v4, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
 
-    invoke-virtual {v5, v2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    invoke-virtual {v5, v4}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 
-    move-result v2
+    move-result v4
 
-    if-eqz v2, :cond_1a
+    if-eqz v4, :cond_19
 
-    const/4 v2, 0x1
+    iput-boolean v3, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
 
-    iput-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->l:Z
+    iput-boolean v3, v0, Lcom/miui/contentcatcher/Interceptor;->p:Z
 
-    iput-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
+    iget v4, v0, Lcom/miui/contentcatcher/Interceptor;->s:I
 
-    iget v5, v0, Lcom/miui/contentcatcher/Interceptor;->q:I
+    or-int/2addr v4, v3
 
-    or-int/2addr v5, v2
-
-    iput v5, v0, Lcom/miui/contentcatcher/Interceptor;->q:I
-
-    :cond_19
-    :goto_c
-    const/4 v7, 0x2
-
-    goto :goto_d
-
-    :cond_1a
-    const/4 v2, 0x1
-
-    const-string v5, "image_pick_mode"
-
-    iget-object v7, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
-
-    invoke-virtual {v5, v7}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-
-    move-result v5
-
-    if-eqz v5, :cond_19
-
-    iput-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->m:Z
-
-    iput-boolean v2, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
-
-    iget v5, v0, Lcom/miui/contentcatcher/Interceptor;->q:I
-
-    const/4 v7, 0x2
-
-    or-int/2addr v5, v7
-
-    iput v5, v0, Lcom/miui/contentcatcher/Interceptor;->q:I
-
-    goto :goto_d
-
-    :cond_1b
-    const/4 v2, 0x1
+    iput v4, v0, Lcom/miui/contentcatcher/Interceptor;->s:I
 
     goto :goto_c
 
-    :goto_d
-    move-object/from16 v2, v17
+    :cond_19
+    const-string v4, "image_pick_mode"
+
+    iget-object v5, v7, Lmiui/contentcatcher/sdk/data/FeatureInfo;->name:Ljava/lang/String;
+
+    invoke-virtual {v4, v5}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v4
+
+    if-eqz v4, :cond_1a
+
+    iput-boolean v3, v0, Lcom/miui/contentcatcher/Interceptor;->o:Z
+
+    iput-boolean v3, v0, Lcom/miui/contentcatcher/Interceptor;->p:Z
+
+    iget v4, v0, Lcom/miui/contentcatcher/Interceptor;->s:I
+
+    or-int/2addr v4, v9
+
+    iput v4, v0, Lcom/miui/contentcatcher/Interceptor;->s:I
+
+    :cond_1a
+    :goto_c
+    const/4 v4, 0x0
+
+    const/4 v5, 0x0
 
     goto/16 :goto_5
 
+    :cond_1b
+    :goto_d
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    const-string v4, "Feature list invalid: "
+
+    invoke-direct {v1, v4}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v1, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {v2, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+
     :cond_1c
-    const/4 v2, 0x1
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
-    goto :goto_f
-
-    :goto_e
-    new-instance v3, Ljava/lang/StringBuilder;
-
-    const-string v5, "Feature list invalid: "
-
-    invoke-direct {v3, v5}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {v3, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v3}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v3
-
-    invoke-static {v4, v3}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
-
-    :goto_f
     invoke-virtual {v1}, Ld/c;->c()Z
 
-    move-result v3
+    move-result v1
 
-    if-nez v3, :cond_1d
+    if-nez v1, :cond_1d
 
     const-string v0, "none catchers"
 
-    invoke-static {v4, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return-void
 
     :cond_1d
-    iget-object v3, v1, Ld/c;->a:Ljava/io/Serializable;
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
-    check-cast v3, Ljava/util/ArrayList;
-
-    invoke-virtual {v3}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
-
-    move-result-object v3
-
-    :goto_10
-    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v5
-
-    if-eqz v5, :cond_1e
-
-    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v5
-
-    check-cast v5, Lr/b;
-
-    invoke-virtual {v5}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    goto :goto_10
-
-    :cond_1e
-    iget-object v3, v1, Ld/c;->a:Ljava/io/Serializable;
-
-    check-cast v3, Ljava/util/ArrayList;
-
-    invoke-virtual {v3}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
-
-    move-result-object v3
-
-    :goto_11
-    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v5
-
-    if-eqz v5, :cond_1f
-
-    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v5
-
-    check-cast v5, Lr/b;
-
-    invoke-virtual {v5}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    goto :goto_11
-
-    :cond_1f
-    iget-object v3, v1, Ld/c;->a:Ljava/io/Serializable;
-
-    check-cast v3, Ljava/util/ArrayList;
-
-    invoke-virtual {v3}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
-
-    move-result-object v3
-
-    :goto_12
-    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v5
-
-    if-eqz v5, :cond_20
-
-    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v5
-
-    check-cast v5, Lr/b;
-
-    invoke-virtual {v5}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    goto :goto_12
-
-    :cond_20
-    iget-object v3, v1, Ld/c;->a:Ljava/io/Serializable;
-
-    check-cast v3, Ljava/util/ArrayList;
-
-    invoke-virtual {v3}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
-
-    move-result-object v3
-
-    :goto_13
-    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
-
-    move-result v5
-
-    if-eqz v5, :cond_21
-
-    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
-
-    move-result-object v5
-
-    check-cast v5, Lr/b;
-
-    invoke-virtual {v5}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
-
-    goto :goto_13
-
-    :cond_21
     iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
 
     check-cast v1, Ljava/util/ArrayList;
@@ -3489,46 +3598,162 @@
 
     move-result-object v1
 
-    :goto_14
+    :goto_e
     invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
 
-    move-result v3
+    move-result v4
 
-    if-eqz v3, :cond_22
+    if-eqz v4, :cond_1e
 
     invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
-    move-result-object v3
+    move-result-object v4
 
-    check-cast v3, Lr/b;
+    check-cast v4, Lr/b;
 
-    invoke-virtual {v3}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
 
-    goto :goto_14
+    goto :goto_e
+
+    :cond_1e
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v1, Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+
+    move-result-object v1
+
+    :goto_f
+    invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v4
+
+    if-eqz v4, :cond_1f
+
+    invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v4
+
+    check-cast v4, Lr/b;
+
+    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    goto :goto_f
+
+    :cond_1f
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v1, Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+
+    move-result-object v1
+
+    :goto_10
+    invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v4
+
+    if-eqz v4, :cond_20
+
+    invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v4
+
+    check-cast v4, Lr/b;
+
+    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    goto :goto_10
+
+    :cond_20
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v1, Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+
+    move-result-object v1
+
+    :goto_11
+    invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v4
+
+    if-eqz v4, :cond_21
+
+    invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v4
+
+    check-cast v4, Lr/b;
+
+    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    goto :goto_11
+
+    :cond_21
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    iget-object v1, v1, Ld/c;->a:Ljava/io/Serializable;
+
+    check-cast v1, Ljava/util/ArrayList;
+
+    invoke-virtual {v1}, Ljava/util/ArrayList;->iterator()Ljava/util/Iterator;
+
+    move-result-object v1
+
+    :goto_12
+    invoke-interface {v1}, Ljava/util/Iterator;->hasNext()Z
+
+    move-result v4
+
+    if-eqz v4, :cond_22
+
+    invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+
+    move-result-object v4
+
+    check-cast v4, Lr/b;
+
+    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+
+    goto :goto_12
 
     :cond_22
-    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->l:Z
-
-    if-nez v1, :cond_23
-
-    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->m:Z
-
-    if-nez v1, :cond_23
-
     iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
+
+    if-nez v1, :cond_23
+
+    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->o:Z
+
+    if-nez v1, :cond_23
+
+    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->p:Z
 
     if-eqz v1, :cond_27
 
     :cond_23
-    invoke-static {v6}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
+
+    invoke-static {v1}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
 
     move-result v1
 
     if-nez v1, :cond_24
 
-    const-string v1, "cts"
+    iget-object v1, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
 
-    invoke-virtual {v6, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    const-string v4, "cts"
+
+    invoke-virtual {v1, v4}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
 
     move-result v1
 
@@ -3536,23 +3761,25 @@
 
     const/4 v7, 0x0
 
-    goto :goto_15
+    goto :goto_13
 
     :cond_24
-    move v7, v2
+    move v7, v3
 
-    :goto_15
+    :goto_13
     new-instance v1, Ljava/lang/StringBuilder;
 
-    const-string v3, "needCancelLongClick "
+    const-string v4, "needCancelLongClick "
 
-    invoke-direct {v1, v3}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    invoke-direct {v1, v4}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    invoke-virtual {v1, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    iget-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->b:Ljava/lang/String;
 
-    const-string v3, " enable:"
+    invoke-virtual {v1, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    invoke-virtual {v1, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    const-string v4, " enable:"
+
+    invoke-virtual {v1, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     invoke-virtual {v1, v7}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
 
@@ -3560,33 +3787,33 @@
 
     move-result-object v1
 
-    invoke-static {v4, v1}, Lp/b;->a(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v1}, Lp/b;->a(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v8, Lu/a;
 
-    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->l:Z
+    iget-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+
+    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
 
     if-nez v1, :cond_26
 
-    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->m:Z
+    iget-boolean v1, v0, Lcom/miui/contentcatcher/Interceptor;->o:Z
 
     if-eqz v1, :cond_25
 
-    goto :goto_16
+    goto :goto_14
 
     :cond_25
     const/4 v5, 0x0
 
-    goto :goto_17
+    goto :goto_15
 
     :cond_26
-    :goto_16
-    move v5, v2
+    :goto_14
+    move v5, v3
 
-    :goto_17
-    iget-boolean v6, v0, Lcom/miui/contentcatcher/Interceptor;->n:Z
-
-    iget-object v4, v0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
+    :goto_15
+    iget-boolean v6, v0, Lcom/miui/contentcatcher/Interceptor;->p:Z
 
     move-object v1, v8
 
@@ -3599,24 +3826,6 @@
     iput-object v8, v0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
     :cond_27
-    return-void
-
-    :cond_28
-    :goto_18
-    new-instance v0, Ljava/lang/StringBuilder;
-
-    const-string v1, "NOT interest in this page: "
-
-    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {v0, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-static {v4, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
-
     return-void
 .end method
 
@@ -3739,7 +3948,7 @@
 
     move-result-object v2
 
-    invoke-static {v1, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Ld/c;->c()Z
 
@@ -3816,7 +4025,7 @@
 
     move-result-object v2
 
-    invoke-static {v1, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Ld/c;->d()Z
 
@@ -3919,15 +4128,15 @@
 
     move-result-object v1
 
-    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
+    iget-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->l:Z
 
-    if-eqz v1, :cond_0
+    if-nez v1, :cond_0
 
-    iput-boolean v2, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
+    iget-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->m:Z
 
-    invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->n()V
+    if-eqz v1, :cond_1
 
     goto :goto_0
 
@@ -3943,13 +4152,18 @@
 
     :cond_0
     :goto_0
+    iput-boolean v2, p0, Lcom/miui/contentcatcher/Interceptor;->l:Z
+
+    invoke-virtual {p0}, Lcom/miui/contentcatcher/Interceptor;->n()V
+
+    :cond_1
     iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
     invoke-virtual {v1}, Ld/c;->c()Z
 
     move-result v1
 
-    if-eqz v1, :cond_1
+    if-eqz v1, :cond_2
 
     iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
@@ -3966,7 +4180,7 @@
 
     move-result v3
 
-    if-eqz v3, :cond_1
+    if-eqz v3, :cond_2
 
     invoke-interface {v1}, Ljava/util/Iterator;->next()Ljava/lang/Object;
 
@@ -3980,20 +4194,20 @@
 
     goto :goto_1
 
-    :cond_1
+    :cond_2
     iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
 
     invoke-virtual {v1}, Ld/c;->d()Z
 
     move-result v1
 
-    if-eqz v1, :cond_2
+    if-eqz v1, :cond_3
 
     const-string v1, "notifyContentLoaded"
 
-    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
-    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     const/4 v3, 0x2
 
@@ -4018,13 +4232,13 @@
 
     invoke-static {v3, v1, v0}, Lk/a;->b(Ljava/lang/String;Ljava/lang/Exception;Ljava/lang/String;)V
 
-    :cond_2
+    :cond_3
     :goto_4
-    iput-boolean v2, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
+    iput-boolean v2, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
 
     iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
 
-    if-eqz v0, :cond_c
+    if-eqz v0, :cond_d
 
     invoke-virtual {v0}, Landroid/app/Activity;->getContentResolver()Landroid/content/ContentResolver;
 
@@ -4038,14 +4252,14 @@
 
     const/4 v1, 0x1
 
-    if-ne v0, v1, :cond_3
+    if-ne v0, v1, :cond_4
 
-    iput-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->j:Z
+    iput-boolean v1, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
 
-    :cond_3
+    :cond_4
     iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
-    if-eqz v0, :cond_c
+    if-eqz v0, :cond_d
 
     invoke-static {}, Landroid/os/UserHandle;->myUserId()I
 
@@ -4055,7 +4269,7 @@
 
     const-string v4, "support_long_press_mode"
 
-    if-ne v0, v3, :cond_4
+    if-ne v0, v3, :cond_5
 
     iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
@@ -4073,7 +4287,7 @@
 
     goto :goto_5
 
-    :cond_4
+    :cond_5
     iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
     iget-object v3, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
@@ -4089,15 +4303,15 @@
     iput v3, v0, Lu/a;->f:I
 
     :goto_5
-    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->l:Z
+    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->n:Z
 
-    if-nez v0, :cond_5
+    if-nez v0, :cond_6
 
-    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->m:Z
+    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->o:Z
 
-    if-eqz v0, :cond_c
+    if-eqz v0, :cond_d
 
-    :cond_5
+    :cond_6
     iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->d:Lu/a;
 
     iget-object v3, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
@@ -4128,7 +4342,7 @@
 
     const-string v8, "ContentCatcher_TaplusBlackListHelper"
 
-    if-eqz v6, :cond_7
+    if-eqz v6, :cond_8
 
     const-string v6, " mActivities isEmpty"
 
@@ -4154,7 +4368,7 @@
 
     move-result v10
 
-    if-eqz v10, :cond_6
+    if-eqz v10, :cond_7
 
     const-string v6, " blacklist is empty"
 
@@ -4162,7 +4376,7 @@
 
     goto :goto_7
 
-    :cond_6
+    :cond_7
     :try_start_1
     new-instance v10, Lorg/json/JSONObject;
 
@@ -4179,7 +4393,7 @@
 
     move-result v10
 
-    if-ge v9, v10, :cond_7
+    if-ge v9, v10, :cond_8
 
     invoke-virtual {v6, v9}, Lorg/json/JSONArray;->getString(I)Ljava/lang/String;
 
@@ -4198,35 +4412,35 @@
 
     invoke-virtual {v6}, Ljava/lang/Throwable;->printStackTrace()V
 
-    :cond_7
+    :cond_8
     :goto_7
     invoke-virtual {v5, p0}, Ljava/util/ArrayList;->contains(Ljava/lang/Object;)Z
 
     move-result v6
 
-    if-nez v6, :cond_8
+    if-nez v6, :cond_9
 
     invoke-virtual {v5, p0}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
 
-    :cond_8
+    :cond_9
     const-string p0, "com.miui.personalassistant"
 
     invoke-virtual {p0, v4}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
 
     move-result p0
 
-    if-eqz p0, :cond_9
+    if-eqz p0, :cond_a
 
     goto :goto_8
 
-    :cond_9
+    :cond_a
     iget-object p0, v3, Lt/b;->c:Ljava/lang/String;
 
     invoke-static {p0}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
 
     move-result p0
 
-    if-eqz p0, :cond_a
+    if-eqz p0, :cond_b
 
     const-string p0, " blacklist is null mBlackListJson"
 
@@ -4236,18 +4450,18 @@
 
     goto :goto_8
 
-    :cond_a
+    :cond_b
     invoke-static {v4}, Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z
 
     move-result p0
 
-    if-eqz p0, :cond_b
+    if-eqz p0, :cond_c
 
     const-string p0, " pkg is null"
 
     invoke-static {v8, p0}, Landroid/util/Slog;->i(Ljava/lang/String;Ljava/lang/String;)I
 
-    :cond_b
+    :cond_c
     invoke-virtual {v7, v4}, Ljava/util/ArrayList;->contains(Ljava/lang/Object;)Z
 
     move-result p0
@@ -4307,7 +4521,7 @@
     :goto_8
     iput-boolean v2, v0, Lu/a;->r:Z
 
-    :cond_c
+    :cond_d
     return-void
 .end method
 
@@ -4333,7 +4547,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Ld/c;->c()Z
 
@@ -4418,7 +4632,7 @@
 
     move-result-object v2
 
-    invoke-static {v1, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v0}, Ld/c;->c()Z
 
@@ -4452,11 +4666,11 @@
     goto :goto_0
 
     :cond_0
-    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->l:Z
+    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->n:Z
 
     if-nez v0, :cond_1
 
-    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->m:Z
+    iget-boolean v0, p0, Lcom/miui/contentcatcher/Interceptor;->o:Z
 
     if-eqz v0, :cond_2
 
@@ -4519,7 +4733,7 @@
 .method public final notifyWebView(Landroid/view/View;Z)V
     .locals 2
 
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->y:Landroid/os/Handler;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->A:Landroid/os/Handler;
 
     new-instance v1, Lcom/miui/contentcatcher/Interceptor$b;
 
@@ -4560,7 +4774,7 @@
 
     const-string v7, ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>begin print activity onCreate intent<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
 
-    invoke-static {v1, v7}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v7}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v7, Ljava/lang/StringBuilder;
 
@@ -4574,7 +4788,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p0, Ljava/lang/StringBuilder;
 
@@ -4586,7 +4800,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     if-eqz v6, :cond_1
 
@@ -4604,7 +4818,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p0, Ljava/lang/StringBuilder;
 
@@ -4620,7 +4834,7 @@
 
     move-result-object p0
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v6}, Landroid/content/Intent;->getExtras()Landroid/os/Bundle;
 
@@ -4686,7 +4900,7 @@
 
     move-result-object v4
 
-    invoke-static {v1, v4}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v4}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
     :try_end_1
     .catch Ljava/lang/Exception; {:try_start_1 .. :try_end_1} :catch_1
     .catch Ljava/lang/Error; {:try_start_1 .. :try_end_1} :catch_0
@@ -4723,7 +4937,7 @@
 
     move-result-object v3
 
-    invoke-static {v1, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v3}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_0
 
@@ -4751,27 +4965,27 @@
 
     move-result-object v3
 
-    invoke-static {v1, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v3}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_0
 
     :cond_0
     const-string p0, "extra is null"
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_3
 
     :cond_1
     const-string p0, "getIntent is null"
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_2
     :goto_3
     const-string p0, ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>finish print activity onCreate intent<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
 
-    invoke-static {v1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p0}, Lp/b;->h(Ljava/lang/String;Ljava/lang/String;)V
     :try_end_2
     .catch Ljava/lang/Exception; {:try_start_2 .. :try_end_2} :catch_2
 
@@ -4794,7 +5008,7 @@
     monitor-enter v0
 
     :try_start_0
-    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     if-nez v1, :cond_1
 
@@ -4806,7 +5020,7 @@
 
     new-instance v1, Lz/j;
 
-    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->x:Landroid/os/Handler;
+    iget-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->z:Landroid/os/Handler;
 
     invoke-virtual {v2}, Landroid/os/Handler;->getLooper()Landroid/os/Looper;
 
@@ -4814,7 +5028,7 @@
 
     invoke-direct {v1, v2}, Lz/j;-><init>(Landroid/os/Looper;)V
 
-    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iput-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     goto :goto_0
 
@@ -4840,7 +5054,7 @@
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->v:Lz/j;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->x:Lz/j;
 
     iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->a:Landroid/app/Activity;
 
@@ -4850,7 +5064,7 @@
 
     const-string v2, "Catcher_AICollectorManager"
 
-    invoke-static {v2, v1}, Lp/b;->l(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v1}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v1, ""
 
@@ -5090,7 +5304,7 @@
 .method public final p()V
     .locals 3
 
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     invoke-virtual {p0}, Ljava/util/AbstractCollection;->iterator()Ljava/util/Iterator;
 
@@ -5143,7 +5357,7 @@
 .method public final processRequest(Landroid/net/Uri;)V
     .locals 0
 
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     if-eqz p0, :cond_0
 
@@ -5153,7 +5367,41 @@
     return-void
 .end method
 
-.method public final declared-synchronized q()V
+.method public final q(Landroid/graphics/PointF;Landroid/graphics/PointF;Ljava/util/HashMap;)V
+    .locals 3
+
+    new-instance v0, Landroid/os/Bundle;
+
+    invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
+
+    const-string v1, "catchType"
+
+    const/4 v2, 0x2
+
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putInt(Ljava/lang/String;I)V
+
+    const-string v1, "touch_points"
+
+    filled-new-array {p1, p2}, [Landroid/graphics/PointF;
+
+    move-result-object p1
+
+    invoke-virtual {v0, v1, p1}, Landroid/os/Bundle;->putParcelableArray(Ljava/lang/String;[Landroid/os/Parcelable;)V
+
+    iget-object p1, p0, Lcom/miui/contentcatcher/Interceptor;->e:Ld/c;
+
+    invoke-virtual {p1, v0}, Ld/c;->f(Landroid/os/Bundle;)V
+
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->c:Lmiui/contentcatcher/sdk/Token;
+
+    const/4 p2, 0x4
+
+    invoke-virtual {p1, p2, p0, p3}, Ld/c;->b(ILmiui/contentcatcher/sdk/Token;Ljava/util/HashMap;)V
+
+    return-void
+.end method
+
+.method public final declared-synchronized r()V
     .locals 4
 
     const-string v0, "setCurrentWebview mTouchWebView: "
@@ -5161,7 +5409,7 @@
     monitor-enter p0
 
     :try_start_0
-    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->o:Ljava/util/LinkedList;
+    iget-object v1, p0, Lcom/miui/contentcatcher/Interceptor;->q:Ljava/util/LinkedList;
 
     sget-boolean v2, Lp/b;->a:Z
 
@@ -5198,7 +5446,7 @@
 
     check-cast v2, Landroid/view/View;
 
-    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iput-object v2, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     const-string v2, "Interceptor_Catcher"
 
@@ -5206,7 +5454,7 @@
 
     invoke-direct {v3, v0}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->p:Landroid/view/View;
+    iget-object v0, p0, Lcom/miui/contentcatcher/Interceptor;->r:Landroid/view/View;
 
     invoke-virtual {v3, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
 
@@ -5274,11 +5522,11 @@
 
     const-string p1, "updateContent set mShouldUpdate"
 
-    invoke-static {v1, p1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 p1, 0x1
 
-    iput-boolean p1, p0, Lcom/miui/contentcatcher/Interceptor;->k:Z
+    iput-boolean p1, p0, Lcom/miui/contentcatcher/Interceptor;->l:Z
 
     :cond_0
     return-void

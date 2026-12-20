@@ -204,7 +204,7 @@
 
     const-string v1, "findNodes"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v1, p0, Lz/j$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -265,7 +265,7 @@
 
     move-result-object v3
 
-    invoke-static {v0, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_1
     if-eqz v4, :cond_2
@@ -280,7 +280,7 @@
 
     move-result-object v3
 
-    invoke-static {v0, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_2
     if-eqz v6, :cond_3
@@ -295,7 +295,7 @@
 
     move-result-object v3
 
-    invoke-static {v0, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_3
     invoke-static {}, Ljava/lang/System;->currentTimeMillis()J
@@ -324,7 +324,7 @@
 
     move-result-object v5
 
-    invoke-static {v0, v5}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v5}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     if-eqz v3, :cond_9
 
@@ -486,7 +486,7 @@
 
     move-result-object v2
 
-    invoke-static {v0, v2}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v2}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     iget v0, p0, Lz/j$c;->h:I
 
@@ -625,7 +625,7 @@
 
     move-result-object v0
 
-    invoke-static {v2, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     move v0, v1
 
@@ -688,7 +688,7 @@
 
     move-result-object v0
 
-    invoke-static {v2, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     move v0, v1
 
@@ -738,7 +738,7 @@
 
     move-result-object v0
 
-    invoke-static {v2, v0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, v0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     move v0, v1
 
@@ -792,7 +792,7 @@
 
     move-result-object p0
 
-    invoke-static {v2, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v2, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return v3
 
@@ -870,7 +870,7 @@
 
     const-string v1, "injectText"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v0, p0, Lz/j$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -1123,7 +1123,7 @@
 
     const-string p1, "Catcher_AICollectorManager"
 
-    invoke-static {p1, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p1, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     :cond_3
     :goto_0
@@ -1178,7 +1178,7 @@
 
     const-string v2, "startXMLRequest"
 
-    invoke-static {v1, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v2, p0, Lz/j$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -1229,7 +1229,7 @@
 
     move-result-object v3
 
-    invoke-static {v1, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     if-nez v11, :cond_1
 
@@ -1422,7 +1422,7 @@
 
     const-string p1, "Catcher_AICollectorManager"
 
-    invoke-static {p1, p0}, Lp/b;->m(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {p1, p0}, Lp/b;->n(Ljava/lang/String;Ljava/lang/String;)V
 
     return v1
 
@@ -1518,7 +1518,7 @@
 
     const-string v1, "dumpViews"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v0, p1, Lz/j$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -1618,7 +1618,7 @@
 
     const-string v1, "findNodesBySelf"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v1, p1, Lz/j$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -1701,7 +1701,7 @@
 
     move-result-object v3
 
-    invoke-static {v0, v3}, Lp/b;->j(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v3}, Lp/b;->k(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v0, p0, Lz/j;->a:Landroid/os/Handler;
 
@@ -1909,7 +1909,7 @@
 
     const-string v1, "Catcher_AICollectorManager"
 
-    invoke-static {v1, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 v0, 0x1
 
@@ -1983,7 +1983,7 @@
 
     move-result-object v1
 
-    invoke-static {v1}, Lp/b;->k(Ljava/lang/String;)V
+    invoke-static {v1}, Lp/b;->l(Ljava/lang/String;)V
 
     invoke-virtual {p0}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
 

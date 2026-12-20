@@ -70,7 +70,7 @@
 
     move-result-object v2
 
-    invoke-static {v1, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v1, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object p0, p0, Ly/g$d;->b:Ljava/lang/ref/WeakReference;
 

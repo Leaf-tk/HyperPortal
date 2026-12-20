@@ -1,74 +1,69 @@
-.class public final LA/a;
+.class public final La/a;
 .super Ljava/lang/Object;
 .source "SourceFile"
 
+# interfaces
+.implements Landroid/os/Parcelable$Creator;
 
-# direct methods
-.method public static a(Landroid/content/Context;)Z
-    .locals 3
 
-    const-string v0, "PackageUtils"
+# annotations
+.annotation system Ldalvik/annotation/Signature;
+    value = {
+        "<T:",
+        "Ljava/lang/Object;",
+        ">",
+        "Ljava/lang/Object;",
+        "Landroid/os/Parcelable$Creator<",
+        "TT;>;"
+    }
+.end annotation
 
-    if-eqz p0, :cond_0
 
-    :try_start_0
-    invoke-virtual {p0}, Landroid/content/Context;->getPackageManager()Landroid/content/pm/PackageManager;
+# virtual methods
+.method public final createFromParcel(Landroid/os/Parcel;)Ljava/lang/Object;
+    .locals 2
+    .annotation system Ldalvik/annotation/Signature;
+        value = {
+            "(",
+            "Landroid/os/Parcel;",
+            ")TT;"
+        }
+    .end annotation
 
-    move-result-object p0
+    new-instance p0, Landroid/support/v4/view/ViewPager$SavedState;
 
-    const-string v1, "com.miui.contentextension"
+    invoke-direct {p0, p1}, Landroid/view/View$BaseSavedState;-><init>(Landroid/os/Parcel;)V
 
-    const/16 v2, 0x80
+    const-class v0, Landroid/support/v4/view/ViewPager$SavedState;
 
-    invoke-virtual {p0, v1, v2}, Landroid/content/pm/PackageManager;->getApplicationInfo(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;
+    invoke-virtual {v0}, Ljava/lang/Class;->getClassLoader()Ljava/lang/ClassLoader;
 
-    move-result-object p0
+    move-result-object v0
 
-    iget-object p0, p0, Landroid/content/pm/ApplicationInfo;->metaData:Landroid/os/Bundle;
+    invoke-virtual {p1}, Landroid/os/Parcel;->readInt()I
 
-    if-eqz p0, :cond_0
+    move-result v1
 
-    const-string v1, "support_start_taplus_extension_service"
+    iput v1, p0, Landroid/support/v4/view/ViewPager$SavedState;->a:I
 
-    invoke-virtual {p0, v1}, Landroid/os/Bundle;->getBoolean(Ljava/lang/String;)Z
+    invoke-virtual {p1, v0}, Landroid/os/Parcel;->readParcelable(Ljava/lang/ClassLoader;)Landroid/os/Parcelable;
 
-    move-result p0
+    move-result-object p1
 
-    if-eqz p0, :cond_0
+    iput-object p1, p0, Landroid/support/v4/view/ViewPager$SavedState;->b:Landroid/os/Parcelable;
 
-    const-string p0, "support start taplus service"
+    return-object p0
+.end method
 
-    invoke-static {v0, p0}, Landroid/util/Slog;->i(Ljava/lang/String;Ljava/lang/String;)I
-    :try_end_0
-    .catch Landroid/content/pm/PackageManager$NameNotFoundException; {:try_start_0 .. :try_end_0} :catch_0
+.method public final newArray(I)[Ljava/lang/Object;
+    .locals 0
+    .annotation system Ldalvik/annotation/Signature;
+        value = {
+            "(I)[TT;"
+        }
+    .end annotation
 
-    const/4 p0, 0x1
+    new-array p0, p1, [Landroid/support/v4/view/ViewPager$SavedState;
 
-    return p0
-
-    :catch_0
-    move-exception p0
-
-    new-instance v1, Ljava/lang/StringBuilder;
-
-    const-string v2, "isSupportStartTaplusService>>>get info err:"
-
-    invoke-direct {v1, v2}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    invoke-virtual {p0}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
-
-    move-result-object p0
-
-    invoke-virtual {v1, p0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object p0
-
-    invoke-static {v0, p0}, Landroid/util/Slog;->e(Ljava/lang/String;Ljava/lang/String;)I
-
-    :cond_0
-    const/4 p0, 0x0
-
-    return p0
+    return-object p0
 .end method

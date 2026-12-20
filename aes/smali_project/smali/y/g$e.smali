@@ -171,7 +171,7 @@
 
     move-result-object v2
 
-    invoke-static {v3, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {v14}, Lcom/miui/contentcatcher/common/NodeInfo;->getUuid()Ljava/lang/String;
 
@@ -237,7 +237,7 @@
 
     const-string v3, "AiCrProviderManager"
 
-    invoke-static {v3, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v4, Landroid/os/Bundle;
 
@@ -328,7 +328,7 @@
 
     const-string v0, "catchType is 0"
 
-    invoke-static {v3, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     goto :goto_6
 
@@ -414,7 +414,7 @@
     :try_start_2
     const-string v0, "sendGlobalCollectData, traceTime end catch: send global collect data"
 
-    invoke-static {v3, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v3, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v0, Ljava/lang/StringBuilder;
 

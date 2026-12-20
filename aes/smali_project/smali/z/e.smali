@@ -153,7 +153,7 @@
 
     const-string v0, "dumpViews serialize UIInfo"
 
-    invoke-static {v9, v0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v0, p0, Lz/j;->a:Landroid/os/Handler;
 
@@ -313,7 +313,7 @@
 
     const-string v2, "findNodesBySelf serialize UIInfo"
 
-    invoke-static {v9, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v2, p0, Lz/j;->a:Landroid/os/Handler;
 
@@ -350,7 +350,7 @@
 
     move-result-object v1
 
-    invoke-static {v9, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v9, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget v1, p1, Lz/j$c;->h:I
 

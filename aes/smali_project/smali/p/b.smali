@@ -141,7 +141,34 @@
     return-void
 .end method
 
-.method public static f(Ljava/lang/String;Ljava/lang/String;)V
+.method public static f(Ljava/lang/String;)V
+    .locals 2
+
+    sget-boolean v0, Lp/b;->a:Z
+
+    if-eqz v0, :cond_0
+
+    new-instance v0, Ljava/lang/StringBuilder;
+
+    const-string v1, "ViewContentFetcher : "
+
+    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object p0
+
+    const-string v0, "fetch_view"
+
+    invoke-static {v0, p0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I
+
+    :cond_0
+    return-void
+.end method
+
+.method public static g(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -167,7 +194,7 @@
     return-void
 .end method
 
-.method public static g(Ljava/lang/String;Ljava/lang/String;)V
+.method public static h(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -193,7 +220,7 @@
     return-void
 .end method
 
-.method public static h(Ljava/lang/String;)V
+.method public static i(Ljava/lang/String;)V
     .locals 2
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -215,7 +242,7 @@
     return-void
 .end method
 
-.method public static i(Ljava/lang/String;Ljava/lang/String;)V
+.method public static j(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -241,7 +268,7 @@
     return-void
 .end method
 
-.method public static j(Ljava/lang/String;Ljava/lang/String;)V
+.method public static k(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     sget-boolean v0, Lp/b;->a:Z
@@ -272,7 +299,7 @@
     return-void
 .end method
 
-.method public static k(Ljava/lang/String;)V
+.method public static l(Ljava/lang/String;)V
     .locals 2
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -294,7 +321,7 @@
     return-void
 .end method
 
-.method public static l(Ljava/lang/String;Ljava/lang/String;)V
+.method public static m(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -320,7 +347,7 @@
     return-void
 .end method
 
-.method public static m(Ljava/lang/String;Ljava/lang/String;)V
+.method public static n(Ljava/lang/String;Ljava/lang/String;)V
     .locals 1
 
     new-instance v0, Ljava/lang/StringBuilder;

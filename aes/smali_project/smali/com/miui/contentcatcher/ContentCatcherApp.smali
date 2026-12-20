@@ -96,7 +96,7 @@
 
     move-result-object v3
 
-    invoke-static {v0, v3}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v3}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-static {v1, v2}, Landroid/text/TextUtils;->equals(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z
 
@@ -121,7 +121,7 @@
     :try_start_1
     const-string v1, "init addService: miui.contentcatcher.ContentCatcherService"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v1, Lcom/miui/contentcatcher/ContentCatcherService;
 
@@ -147,7 +147,7 @@
     :goto_1
     const-string v1, "init catcher register package receiver"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     invoke-virtual {p0}, Landroid/app/Application;->getApplicationContext()Landroid/content/Context;
 

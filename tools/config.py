@@ -139,7 +139,7 @@ KEYSTORE_PASS = None
 # 6. Paths
 AES_DIR = ROOT_DIR / "aes"
 AES_SRC = AES_DIR / "src"
-AES_BASE_APK = AES_DIR / "base" / "Application Extension Service_5.1.7.apk"
+AES_BASE_APK = AES_DIR / "base" / "ContentCatcherOS4.apk"
 AES_SMALI_PROJECT = AES_DIR / "smali_project"
 
 BRIDGE_DIR = ROOT_DIR / "bridge"

@@ -50,7 +50,7 @@
 
     iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor$c;->a:Lcom/miui/contentcatcher/Interceptor;
 
-    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->u:Ly/g;
+    iget-object p0, p0, Lcom/miui/contentcatcher/Interceptor;->w:Ly/g;
 
     iget-object p0, p0, Ly/g;->g:Ly/g$a;
 
@@ -60,7 +60,7 @@
 
     const-string v1, ">>>>>>>>>>> fetch=>onFetchWebViewText"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance v1, Lcom/google/gson/d;
 
@@ -142,7 +142,7 @@
 
     move-result-object v1
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v1, p0, Ly/g;->c:Ljava/util/concurrent/CopyOnWriteArrayList;
 
@@ -171,7 +171,7 @@
 
     move-result-object p1
 
-    invoke-static {v0, p1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object p1, p0, Ly/g;->e:Ljava/util/concurrent/atomic/AtomicInteger;
 

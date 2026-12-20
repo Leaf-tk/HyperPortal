@@ -66,7 +66,7 @@
     :try_start_0
     const-string v2, "1 ContentChangeRunnable run: "
 
-    invoke-static {v0, v2}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v2}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     iget-object v2, p0, Ly/g$c;->b:Ljava/lang/ref/WeakReference;
 
@@ -101,7 +101,7 @@
     :try_start_1
     const-string v1, "global status fetchType: 4"
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     const/4 v1, 0x4
 
@@ -128,7 +128,7 @@
 
     move-result-object v1
 
-    invoke-static {v0, v1}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v1}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     move v1, v3
 
@@ -149,7 +149,7 @@
 
     const-string v4, "1 fetch=>RunningTasks"
 
-    invoke-static {v0, v4}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, v4}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     const-string v4, "com.android.browser"
 
@@ -170,7 +170,7 @@
     :try_start_2
     const-string p0, "enter special xiaomi browser"
 
-    invoke-static {v0, p0}, Lp/b;->f(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-static {v0, p0}, Lp/b;->g(Ljava/lang/String;Ljava/lang/String;)V
 
     new-instance p0, Ly/g$d;
 

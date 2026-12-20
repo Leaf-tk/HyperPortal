@@ -99,7 +99,7 @@ object HyperPortalPreferences {
     const val KEY_TARGET_USAGE_PREFIX = "target_usage_"
 
     private const val KEY_PREFS_VERSION = "prefs_schema_version"
-    private const val CURRENT_PREFS_VERSION = 2
+    private const val CURRENT_PREFS_VERSION = 3
 
     val DEFAULT_PINNED_TARGETS = listOf(
         "builtin:copy",
@@ -107,24 +107,28 @@ object HyperPortalPreferences {
         "builtin:segment",
         "builtin:share",
         "builtin:search",
+        "builtin:smart",
     )
 
     private fun ensureMigrated(prefs: SharedPreferences) {
         val version = prefs.getInt(KEY_PREFS_VERSION, 1)
-        if (version < CURRENT_PREFS_VERSION) {
-            val pinned = prefs.getStringSet(KEY_TARGET_PINNED, null)?.toMutableSet()
-            val hidden = prefs.getStringSet(KEY_TARGET_HIDDEN, emptySet())?.toSet() ?: emptySet()
-            if (pinned != null) {
-                if (!pinned.contains("builtin:share") && !hidden.contains("builtin:share")) {
+        if (version >= CURRENT_PREFS_VERSION) {
+            return
+        }
+        val pinned = prefs.getStringSet(KEY_TARGET_PINNED, null)?.toMutableSet()
+        val hidden = prefs.getStringSet(KEY_TARGET_HIDDEN, emptySet())?.toSet() ?: emptySet()
+        if (pinned != null) {
+            val orderText = prefs.getString(KEY_TARGET_ORDER, null)
+            val order = if (orderText != null) {
+                orderText.split('\u0001').filter { it.isNotBlank() }.toMutableList()
+            } else {
+                DEFAULT_PINNED_TARGETS.toMutableList()
+            }
+            if (version < 2 && !hidden.contains("builtin:share")) {
+                if (!pinned.contains("builtin:share")) {
                     pinned.add("builtin:share")
                 }
-                val orderText = prefs.getString(KEY_TARGET_ORDER, null)
-                val order = if (orderText != null) {
-                    orderText.split('\u0001').filter { it.isNotBlank() }.toMutableList()
-                } else {
-                    DEFAULT_PINNED_TARGETS.toMutableList()
-                }
-                if (!order.contains("builtin:share") && !hidden.contains("builtin:share")) {
+                if (!order.contains("builtin:share")) {
                     val searchIdx = order.indexOf("builtin:search")
                     if (searchIdx >= 0) {
                         order.add(searchIdx, "builtin:share")
@@ -132,14 +136,22 @@ object HyperPortalPreferences {
                         order.add("builtin:share")
                     }
                 }
-                prefs.edit {
-                    putStringSet(KEY_TARGET_PINNED, pinned)
-                    putString(KEY_TARGET_ORDER, order.joinToString("\u0001"))
-                    putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION)
-                }
-            } else {
-                prefs.edit { putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION) }
             }
+            if (version < 3 && !hidden.contains("builtin:smart")) {
+                if (!pinned.contains("builtin:smart")) {
+                    pinned.add("builtin:smart")
+                }
+                if (!order.contains("builtin:smart")) {
+                    order.add("builtin:smart")
+                }
+            }
+            prefs.edit {
+                putStringSet(KEY_TARGET_PINNED, pinned)
+                putString(KEY_TARGET_ORDER, order.joinToString("\u0001"))
+                putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION)
+            }
+        } else {
+            prefs.edit { putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION) }
         }
     }
 

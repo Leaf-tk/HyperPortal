@@ -338,7 +338,8 @@ public final class TargetRuleStore {
 
     public static List<String> defaultPinnedKeys() {
         return new ArrayList<>(Arrays.asList(
-                "builtin:copy", "builtin:save", "builtin:segment", "builtin:share", "builtin:search"));
+                "builtin:copy", "builtin:save", "builtin:segment", "builtin:share", "builtin:search",
+                "builtin:smart"));
     }
 
     private static Rules fallback() {

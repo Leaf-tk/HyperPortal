@@ -6,7 +6,8 @@
     "builtin:save",
     "builtin:segment",
     "builtin:share",
-    "builtin:search"
+    "builtin:search",
+    "builtin:smart"
   ],
   "categoryScores": {
     "address": {

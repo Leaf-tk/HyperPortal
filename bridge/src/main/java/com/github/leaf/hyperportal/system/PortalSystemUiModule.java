@@ -1461,11 +1461,7 @@ public final class PortalSystemUiModule {
                     && !config.hiddenKeys.contains("builtin:smart")) {
                 AppTarget smart = buildSmartTarget(text, config);
                 if (smart != null) {
-                    int insertIndex = 0;
-                    if (config.pinnedOrder.contains("builtin:smart")) {
-                        insertIndex = Math.min(targets.size(),
-                                Math.max(0, config.pinnedOrder.indexOf("builtin:smart")));
-                    }
+                    int insertIndex = computeSmartInsertIndex(ordered, config);
                     targets.add(insertIndex, smart);
                 }
             }
@@ -1474,6 +1470,36 @@ public final class PortalSystemUiModule {
                     + " shown=" + targets.size()
                     + " limit=" + config.limit);
             return targets;
+        }
+
+        private static int computeSmartInsertIndex(List<ShareTargetEntry> ordered, TargetConfig config) {
+            int smartOrderIdx = config.pinnedOrder.indexOf("builtin:smart");
+            boolean isPinned = config.pinnedKeys.contains("builtin:smart");
+            if (isPinned && smartOrderIdx >= 0) {
+                int index = 0;
+                for (ShareTargetEntry entry : ordered) {
+                    if (!config.pinnedKeys.contains(entry.key)) {
+                        break;
+                    }
+                    int entryOrderIdx = config.pinnedOrder.indexOf(entry.key);
+                    if (entryOrderIdx >= 0 && entryOrderIdx < smartOrderIdx) {
+                        index++;
+                    } else {
+                        break;
+                    }
+                }
+                return Math.min(ordered.size(), index);
+            }
+            // Never jump ahead of the user's pinned items when not yet ordered/pinned.
+            int pinnedCount = 0;
+            for (ShareTargetEntry entry : ordered) {
+                if (config.pinnedKeys.contains(entry.key)) {
+                    pinnedCount++;
+                } else {
+                    break;
+                }
+            }
+            return Math.min(ordered.size(), pinnedCount);
         }
 
         private AppTarget buildSmartTarget(String text, TargetConfig config) {

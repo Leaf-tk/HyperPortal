@@ -101,21 +101,48 @@ class TransferDockManager private constructor(private val context: Context) {
         snapshot = java.util.Collections.unmodifiableList(ArrayList(items))
     }
 
+    private fun makeTextTitle(text: String): String {
+        val trimmed = text.trim()
+        return if (trimmed.length > 50) trimmed.substring(0, 50) + "..." else trimmed
+    }
+
     fun saveText(text: String, sourcePkg: String?): TransferDockItem {
         initialize()
-        val trimmed = text.trim()
-        val title = if (trimmed.length > 50) trimmed.substring(0, 50) + "..." else trimmed
         val timeStr = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
         val item = TransferDockItem(
             type = TransferDockItem.TYPE_TEXT,
             text = text,
-            title = title,
+            title = makeTextTitle(text),
             detail = timeStr,
             mimeType = "text/plain",
             sourcePackage = sourcePkg
         )
         addItem(item)
         return item
+    }
+
+    fun updateText(id: String, newText: String): Boolean {
+        if (id.isBlank() || newText.isBlank()) return false
+        initialize()
+        synchronized(lock) {
+            if (Thread.currentThread().isInterrupted) return false
+            val index = items.indexOfFirst { it.id == id && it.type == TransferDockItem.TYPE_TEXT }
+            if (index < 0) return false
+            val previous = items[index]
+            items[index] = previous.copy(
+                text = newText,
+                title = makeTextTitle(newText),
+            )
+            try {
+                saveToDisk()
+            } catch (e: Throwable) {
+                items[index] = previous
+                Log.e(TAG, "Failed to update transfer dock text", e)
+                return false
+            }
+            publishSnapshot()
+            return true
+        }
     }
 
     fun saveBitmap(bitmap: Bitmap, sourcePkg: String?): TransferDockItem? {

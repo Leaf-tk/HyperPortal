@@ -46,6 +46,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:taskAffinity="com.github.leaf.hyperportal.overlay"
             android:label="@string/bigbang_overlay_title"
             android:theme="@style/Theme.HyperPortal.BigBangOverlay" />

@@ -70,6 +70,7 @@ import com.github.leaf.hyperportal.target.TargetRanker;
 import com.github.leaf.hyperportal.target.BuiltInIconDrawable;
 import com.github.leaf.hyperportal.target.TargetRepository;
 import com.github.leaf.hyperportal.target.TargetRuleStore;
+import com.github.leaf.hyperportal.transferdock.TransferDockContract;
 import com.github.leaf.hyperportal.transferdock.TransferDockController;
 import com.github.leaf.hyperportal.transferdock.TransferDockDragGuard;
 import com.github.leaf.hyperportal.transferdock.TransferDockFiles;
@@ -2897,6 +2898,7 @@ public final class PortalSystemUiModule {
             filter.addAction(TransferDockDragGuard.ACTION_STATE);
             filter.addAction("com.github.leaf.hyperportal.OPEN_TRANSFER_DOCK");
             filter.addAction("com.github.leaf.hyperportal.ACTION_SAVE_TRANSFER_DOCK");
+            filter.addAction(TransferDockContract.ACTION_UPDATE_TEXT);
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_USER_PRESENT);
@@ -3149,6 +3151,31 @@ public final class PortalSystemUiModule {
                     handleDragStateChanged(0, 0f);
                     mIgnoreUntilNextPayload = true;
                 }
+                return;
+            }
+            if (TransferDockContract.ACTION_UPDATE_TEXT.equals(action)) {
+                if (!isTrustedStatusCaller(mContext, senderUid)) {
+                    PortalLog.w(TAG, "ignoring untrusted transfer dock edit uid=" + senderUid);
+                    return;
+                }
+                final String itemId = intent.getStringExtra(TransferDockContract.EXTRA_ITEM_ID);
+                final String newText = intent.getStringExtra(TransferDockContract.EXTRA_TEXT);
+                if (TextUtils.isEmpty(itemId) || newText == null || newText.trim().isEmpty()) {
+                    return;
+                }
+                executeBackground(() -> {
+                    boolean updated = TransferDockManager.getInstance(mContext).updateText(itemId, newText);
+                    if (updated) {
+                        sHandler.post(() -> {
+                            if (mTransferDockController != null) {
+                                mTransferDockController.refreshPanelItems();
+                            }
+                            if (mTransferDockIsland != null) {
+                                mTransferDockIsland.refreshItems(false);
+                            }
+                        });
+                    }
+                });
                 return;
             }
             if ("com.github.leaf.hyperportal.ACTION_SAVE_TRANSFER_DOCK".equals(action)) {

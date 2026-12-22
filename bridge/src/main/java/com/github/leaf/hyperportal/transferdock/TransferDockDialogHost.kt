@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.runtime.Composable
@@ -116,6 +117,7 @@ class TransferDockDialogHost(private val context: Context) {
 
     fun showItemOptions(
         item: TransferDockItem,
+        onEdit: Runnable?,
         onCopy: Runnable,
         onShare: Runnable,
         onDelete: Runnable,
@@ -123,15 +125,19 @@ class TransferDockDialogHost(private val context: Context) {
         val isImage = item.type == TransferDockItem.TYPE_IMAGE
         val title = if (isImage) null else item.title.ifBlank { "中转站" }
         val summary = if (isImage) null else item.detail.takeIf { it.isNotBlank() }
+        val actions = buildList {
+            if (onEdit != null) {
+                add(DialogAction("编辑", Icons.Outlined.Edit) { onEdit.run() })
+            }
+            add(DialogAction("复制", MiuixIcons.Copy) { onCopy.run() })
+            add(DialogAction("分享", MiuixIcons.Share) { onShare.run() })
+            add(DialogAction("删除", MiuixIcons.Delete) { onDelete.run() })
+        }
         show(
             title = title,
             summary = summary,
             previewItem = if (isImage) item else null,
-            actions = listOf(
-                DialogAction("复制", MiuixIcons.Copy) { onCopy.run() },
-                DialogAction("分享", MiuixIcons.Share) { onShare.run() },
-                DialogAction("删除", MiuixIcons.Delete) { onDelete.run() },
-            ),
+            actions = actions,
         )
     }
 

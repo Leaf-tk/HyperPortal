@@ -732,6 +732,14 @@ public class TransferDockController {
         });
     }
 
+    public void refreshPanelItems() {
+        mMainHandler.post(() -> {
+            if (mPanelAttached && mPanelView != null) {
+                mPanelView.reloadItems();
+            }
+        });
+    }
+
     private void notifyTransferDockDragState(boolean dragging) {
         TransferDockDragGuard.setDragging(dragging);
         try {

@@ -805,7 +805,7 @@ public class TransferDockPanel extends FrameLayout {
             return true;
         });
 
-        card.setOnClickListener(v -> showItemOptions(item));
+        card.setOnClickListener(v -> showItemOptions(card, item));
         return card;
     }
 
@@ -974,16 +974,45 @@ public class TransferDockPanel extends FrameLayout {
         return mDialogHost;
     }
 
-    private void showItemOptions(TransferDockItem item) {
+    private void editItem(View anchor, TransferDockItem item) {
+        String text = item.getText() != null ? item.getText() : item.getTitle();
+        if (TextUtils.isEmpty(text)) {
+            Toast.makeText(getContext(), "没有可编辑的文本", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int touchX = -1;
+        int touchY = -1;
+        if (anchor != null) {
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            touchX = loc[0] + anchor.getWidth() / 2;
+            touchY = loc[1] + anchor.getHeight() / 2;
+        }
+        try {
+            Intent intent = com.github.leaf.hyperportal.bigbang.BigBangContract.createEditIntent(
+                    getContext(), text, item.getId(), touchX, touchY);
+            getContext().startActivity(intent);
+            dismissWithAnim();
+        } catch (RuntimeException failure) {
+            PortalLog.w(TAG, "failed to launch BigBang editor", failure);
+            Toast.makeText(getContext(), "无法打开编辑", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showItemOptions(View anchor, TransferDockItem item) {
+        Runnable onEdit = item.getType() == TransferDockItem.TYPE_TEXT
+                ? () -> editItem(anchor, item)
+                : null;
         try {
             getDialogHost().showItemOptions(
                     item,
+                    onEdit,
                     () -> copyItem(item),
                     () -> shareItem(item),
                     () -> deleteItem(item));
         } catch (Throwable t) {
             PortalLog.w(TAG, "Miuix item dialog failed, using platform fallback", t);
-            showItemOptionsLegacy(item);
+            showItemOptionsLegacy(anchor, item);
         }
     }
 
@@ -1045,18 +1074,24 @@ public class TransferDockPanel extends FrameLayout {
         });
     }
 
-    private void showItemOptionsLegacy(TransferDockItem item) {
+    private void showItemOptionsLegacy(View anchor, TransferDockItem item) {
         try {
-            String[] options = new String[]{"复制", "分享", "删除"};
+            boolean editable = item.getType() == TransferDockItem.TYPE_TEXT;
+            String[] options = editable
+                    ? new String[]{"编辑", "复制", "分享", "删除"}
+                    : new String[]{"复制", "分享", "删除"};
             android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(
                     getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert);
             builder.setTitle(item.getTitle());
             builder.setItems(options, (dialog, which) -> {
-                if (which == 0) {
+                int actionIndex = editable ? which : which + 1;
+                if (actionIndex == 0) {
+                    editItem(anchor, item);
+                } else if (actionIndex == 1) {
                     copyItem(item);
-                } else if (which == 1) {
+                } else if (actionIndex == 2) {
                     shareItem(item);
-                } else if (which == 2) {
+                } else if (actionIndex == 3) {
                     deleteItem(item);
                 }
             });

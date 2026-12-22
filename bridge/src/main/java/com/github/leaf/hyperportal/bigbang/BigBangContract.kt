@@ -20,6 +20,8 @@ object BigBangContract {
 
     const val EXTRA_TOUCH_X = "bigbang_touch_x"
     const val EXTRA_TOUCH_Y = "bigbang_touch_y"
+    const val EXTRA_TRANSFER_DOCK_ITEM_ID = "bigbang_transfer_dock_item_id"
+    const val EXTRA_START_IN_EDIT_MODE = "bigbang_start_in_edit_mode"
 
     @JvmStatic
     fun createIntent(context: Context, text: String, touchX: Int, touchY: Int): Intent {
@@ -33,6 +35,20 @@ object BigBangContract {
             addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
+    }
+
+    @JvmStatic
+    fun createEditIntent(
+        context: Context,
+        text: String,
+        itemId: String,
+        touchX: Int,
+        touchY: Int,
+    ): Intent {
+        return createIntent(context, text, touchX, touchY).apply {
+            putExtra(EXTRA_TRANSFER_DOCK_ITEM_ID, itemId)
+            putExtra(EXTRA_START_IN_EDIT_MODE, true)
         }
     }
 }

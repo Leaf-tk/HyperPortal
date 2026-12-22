@@ -4,6 +4,7 @@ import com.github.leaf.hyperportal.R
 
 import com.github.leaf.hyperportal.util.PortalLog as Log
 
+import android.app.BroadcastOptions
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +28,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.runtime.Composable
@@ -41,18 +46,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import com.github.leaf.hyperportal.transferdock.TransferDockContract
 
 /**
  * DragShare's text-only BigBang surface. The selectable word-chip implementation is retained
@@ -65,6 +78,9 @@ class TextSegmentationActivity : ComponentActivity() {
     private var launchTouchY by mutableIntStateOf(-1)
     private var currentText = ""
     private var currentSegment: IntArray? = null
+    private var transferDockItemId: String? = null
+    private var isEditing by mutableStateOf(false)
+    private var editedTextValue by mutableStateOf(TextFieldValue(""))
     private var animatedDismissRequester: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +89,8 @@ class TextSegmentationActivity : ComponentActivity() {
         window.statusBarColor = AndroidColor.TRANSPARENT
         window.navigationBarColor = AndroidColor.TRANSPARENT
         updateLaunchPosition()
+        transferDockItemId = savedInstanceState?.getString(SAVED_DOCK_ITEM_ID)
+            ?: intent.getStringExtra(BigBangContract.EXTRA_TRANSFER_DOCK_ITEM_ID)
 
         legacyContentView = layoutInflater.inflate(R.layout.boom_activity_layout, null, false)
         legacyContentView.findViewById<View>(R.id.boom_page).apply {
@@ -88,20 +106,34 @@ class TextSegmentationActivity : ComponentActivity() {
                 contentView = legacyContentView,
                 touchX = launchTouchX,
                 touchY = launchTouchY,
+                isEditing = isEditing,
+                editedTextValue = editedTextValue,
+                onEditedTextChange = { editedTextValue = it },
                 onDismissRequesterChanged = { animatedDismissRequester = it },
                 onDismissRequest = { shouldDismissPage() },
                 onDismissFinished = { finish() },
-                onEditMode = { showUnsupportedAction() },
+                onEditMode = { toggleEditMode() },
                 onSelectAll = { selectAll() },
                 onShareAll = { shareAll() },
-                onMore = { showUnsupportedAction() },
+                onDone = { handleDoneAction() },
             )
         }
 
         val savedText = savedInstanceState?.getString(SAVED_TEXT)
         val savedSegment = savedInstanceState?.getIntArray(SAVED_SEGMENT)
+        val savedEditing = savedInstanceState?.getBoolean(SAVED_EDITING, false) ?: false
+        val savedEditedText = savedInstanceState?.getString(SAVED_EDITED_TEXT)
         if (savedText != null && savedSegment != null) {
             handleSegmentResult(savedText, savedSegment, fromSavedState = true)
+            if (savedEditing) {
+                val text = savedEditedText ?: savedText
+                editedTextValue = TextFieldValue(text, TextRange(text.length))
+                isEditing = true
+            }
+        } else if (savedEditing && savedEditedText != null) {
+            currentText = savedText ?: savedEditedText
+            editedTextValue = TextFieldValue(savedEditedText, TextRange(savedEditedText.length))
+            isEditing = true
         } else {
             reinitializeFromIntent()
         }
@@ -161,10 +193,16 @@ class TextSegmentationActivity : ComponentActivity() {
             return
         }
         updateLaunchPosition()
-        currentText = ""
+        transferDockItemId = intent.getStringExtra(BigBangContract.EXTRA_TRANSFER_DOCK_ITEM_ID)
+        val startInEdit = intent.getBooleanExtra(BigBangContract.EXTRA_START_IN_EDIT_MODE, false)
+        currentText = inputText
         currentSegment = null
+        editedTextValue = TextFieldValue(inputText, TextRange(inputText.length))
+        isEditing = startInEdit
         boomChipPage?.prepareForReinit()
-        segmentLocally(inputText)
+        if (!startInEdit) {
+            segmentLocally(inputText)
+        }
     }
 
     private fun segmentLocally(text: String) {
@@ -181,7 +219,9 @@ class TextSegmentationActivity : ComponentActivity() {
                 runOnUiThread {
                     if (!isFinishing) {
                         Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
-                        finish()
+                        if (transferDockItemId == null && !isEditing) {
+                            finish()
+                        }
                     }
                 }
             }
@@ -195,12 +235,16 @@ class TextSegmentationActivity : ComponentActivity() {
     ) {
         if (result == null || result.isEmpty()) {
             Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
-            finish()
+            if (transferDockItemId == null && !isEditing) {
+                finish()
+            }
             return
         }
         if (boomChipPage?.initWords(result, text, -1, launchTouchX, launchTouchY) != true) {
             Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
-            finish()
+            if (transferDockItemId == null && !isEditing) {
+                finish()
+            }
             return
         }
         currentText = text
@@ -210,14 +254,48 @@ class TextSegmentationActivity : ComponentActivity() {
         }
     }
 
-    private fun shouldDismissPage(): Boolean = boomChipPage?.handleClick() != true
+    private fun shouldDismissPage(): Boolean {
+        if (isEditing) {
+            return true
+        }
+        return boomChipPage?.handleClick() != true
+    }
+
+    private fun toggleEditMode() {
+        if (isEditing) {
+            val nextText = editedTextValue.text
+            if (nextText.isBlank()) {
+                Toast.makeText(this, "内容不能为空", Toast.LENGTH_SHORT).show()
+                return
+            }
+            isEditing = false
+            if (nextText != currentText || currentSegment == null) {
+                currentSegment = null
+                boomChipPage?.prepareForReinit()
+                segmentLocally(nextText)
+            }
+        } else {
+            val source = boomChipPage?.originalText?.takeIf { it.isNotEmpty() } ?: currentText
+            editedTextValue = TextFieldValue(source, TextRange(source.length))
+            isEditing = true
+        }
+    }
 
     private fun selectAll() {
-        boomChipPage?.selectAll()
+        if (!isEditing) {
+            boomChipPage?.selectAll()
+        }
     }
 
     private fun shareAll() {
-        val shareText = boomChipPage?.originalText ?: return
+        val shareText = if (isEditing) {
+            editedTextValue.text
+        } else {
+            boomChipPage?.originalText?.takeIf { it.isNotEmpty() } ?: currentText
+        }
+        if (shareText.isBlank()) {
+            return
+        }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
@@ -227,8 +305,34 @@ class TextSegmentationActivity : ComponentActivity() {
         })
     }
 
-    private fun showUnsupportedAction() {
-        Toast.makeText(this, R.string.bigbang_action_placeholder, Toast.LENGTH_SHORT).show()
+    private fun handleDoneAction() {
+        val finalText = if (isEditing) {
+            editedTextValue.text
+        } else {
+            boomChipPage?.originalText?.takeIf { it.isNotEmpty() } ?: currentText
+        }
+        val dockItemId = transferDockItemId
+        if (dockItemId != null) {
+            if (finalText.isBlank()) {
+                Toast.makeText(this, "内容不能为空", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val updateIntent = Intent(TransferDockContract.ACTION_UPDATE_TEXT).apply {
+                setPackage("com.android.systemui")
+                putExtra(TransferDockContract.EXTRA_ITEM_ID, dockItemId)
+                putExtra(TransferDockContract.EXTRA_TEXT, finalText)
+            }
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+            sendBroadcast(updateIntent, null, options.toBundle())
+            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+            animatedDismissRequester?.invoke() ?: finish()
+            return
+        }
+        if (isEditing) {
+            toggleEditMode()
+        } else {
+            requestAnimatedDismissFromLegacy()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -237,6 +341,9 @@ class TextSegmentationActivity : ComponentActivity() {
             outState.putString(SAVED_TEXT, currentText)
             outState.putIntArray(SAVED_SEGMENT, it)
         }
+        transferDockItemId?.let { outState.putString(SAVED_DOCK_ITEM_ID, it) }
+        outState.putBoolean(SAVED_EDITING, isEditing)
+        outState.putString(SAVED_EDITED_TEXT, editedTextValue.text)
         super.onSaveInstanceState(outState)
     }
 
@@ -247,6 +354,9 @@ class TextSegmentationActivity : ComponentActivity() {
         private const val SELECTED_STATE = "selected_state"
         private const val SAVED_TEXT = "saved_text"
         private const val SAVED_SEGMENT = "saved_segment"
+        private const val SAVED_DOCK_ITEM_ID = "saved_dock_item_id"
+        private const val SAVED_EDITING = "saved_editing"
+        private const val SAVED_EDITED_TEXT = "saved_edited_text"
 
         @JvmStatic
         fun createIntent(context: Context, text: String, touchX: Int, touchY: Int): Intent {
@@ -260,13 +370,16 @@ private fun BigBangOverlayContent(
     contentView: View,
     touchX: Int,
     touchY: Int,
+    isEditing: Boolean,
+    editedTextValue: TextFieldValue,
+    onEditedTextChange: (TextFieldValue) -> Unit,
     onDismissRequesterChanged: ((() -> Unit)?) -> Unit,
     onDismissRequest: () -> Boolean,
     onDismissFinished: () -> Unit,
     onEditMode: () -> Unit,
     onSelectAll: () -> Unit,
     onShareAll: () -> Unit,
-    onMore: () -> Unit,
+    onDone: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
     val panelMetrics = rememberOverlayPanelMetrics()
@@ -274,6 +387,8 @@ private fun BigBangOverlayContent(
     val panelBorder = if (dark) Color(0xFF2E353E) else Color(0xFFD7D7DA)
     val topBarColor = if (dark) Color(0xFF1D2126) else Color.White
     val bottomBarColor = if (dark) Color(0xFF1D2126) else Color.White
+    val accentColor = if (dark) Color(0xFF6EA8FE) else Color(0xFF1A73E8)
+    val editorFocusRequester = remember { FocusRequester() }
     val scrimColor = if (dark) Color.Black.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.48f)
     val shadowColor = Color.Black.copy(alpha = 0.5f)
     val panelShape = androidx.compose.foundation.shape.RoundedCornerShape(panelMetrics.cornerRadius)
@@ -319,6 +434,11 @@ private fun BigBangOverlayContent(
         onDispose { onDismissRequesterChanged(null) }
     }
     LaunchedEffect(Unit) { panelVisible = true }
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            runCatching { editorFocusRequester.requestFocus() }
+        }
+    }
 
     BackHandler(onBack = requestDismiss)
     ApplyOverlaySystemBars(
@@ -357,13 +477,23 @@ private fun BigBangOverlayContent(
                         leading = {
                             OverlayIconAction(
                                 imageVector = Icons.Outlined.Edit,
-                                tint = if (dark) Color(0xFFD7DEE7) else Color(0xFF6F6962),
+                                tint = when {
+                                    isEditing -> accentColor
+                                    dark -> Color(0xFFD7DEE7)
+                                    else -> Color(0xFF6F6962)
+                                },
                                 onClick = onEditMode,
                                 contentDescription = stringResource(R.string.bigbang_action_edit),
                             )
                             OverlayIconAction(
                                 imageVector = Icons.Outlined.SelectAll,
-                                tint = if (dark) Color(0xFFF2F5F8) else Color(0xFF6C6760),
+                                tint = when {
+                                    isEditing && dark -> Color(0x66F2F5F8)
+                                    isEditing -> Color(0x666C6760)
+                                    dark -> Color(0xFFF2F5F8)
+                                    else -> Color(0xFF6C6760)
+                                },
+                                enabled = !isEditing,
                                 onClick = onSelectAll,
                                 contentDescription = stringResource(R.string.bigbang_action_select_all),
                             )
@@ -383,12 +513,23 @@ private fun BigBangOverlayContent(
                                 onClick = onShareAll,
                                 contentDescription = stringResource(R.string.bigbang_action_share_all),
                             )
-                            OverlayIconAction(
-                                imageVector = Icons.Outlined.MoreHoriz,
-                                tint = if (dark) Color(0xFFD7DEE7) else Color(0xFF6F6962),
-                                onClick = onMore,
-                                contentDescription = stringResource(R.string.bigbang_action_more),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = onDone,
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = stringResource(R.string.bigbang_action_done),
+                                    color = accentColor,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         },
                     )
                 },
@@ -427,15 +568,46 @@ private fun BigBangOverlayContent(
                     )
                 },
             ) { bodyModifier ->
-                Column(modifier = bodyModifier.fillMaxSize()) {
+                Column(
+                    modifier = bodyModifier
+                        .fillMaxSize()
+                        .imePadding(),
+                ) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(bottom = 4.dp),
-                        factory = { contentView },
-                    )
+                    if (isEditing) {
+                        BasicTextField(
+                            value = editedTextValue,
+                            onValueChange = onEditedTextChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .focusRequester(editorFocusRequester),
+                            textStyle = TextStyle(
+                                color = if (dark) Color(0xFFF2F5F8) else Color(0xFF1F2329),
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                            ),
+                            cursorBrush = SolidColor(accentColor),
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp),
+                                ) {
+                                    innerTextField()
+                                }
+                            },
+                        )
+                    } else {
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(bottom = 4.dp),
+                            factory = { contentView },
+                        )
+                    }
                 }
             }
         }

@@ -1065,11 +1065,11 @@ public class ColorOSDockBar extends FrameLayout {
                 float childRight = child.getRight() + child.getTranslationX();
                 float childTop = child.getTop();
                 float childBottom = child.getBottom();
-                float hitInnerMargin = dp(mDockOnLeft ? 35 : 25);
-                float hitOuterMargin = dp(mDockOnLeft ? 25 : 35);
+                float hitLeftMargin = dp(mDockOnLeft ? 35 : 25);
+                float hitRightMargin = dp(mDockOnLeft ? 25 : 35);
                 if (rowTouchY >= childTop && rowTouchY <= childBottom
-                        && rowTouchX >= childLeft - hitInnerMargin
-                        && rowTouchX <= childRight + hitOuterMargin) {
+                        && rowTouchX >= childLeft - hitLeftMargin
+                        && rowTouchX <= childRight + hitRightMargin) {
                     Object tag = child.getTag();
                     if (tag instanceof DockItem) {
                         return (DockItem) tag;

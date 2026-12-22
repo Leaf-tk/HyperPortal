@@ -1159,6 +1159,10 @@ public final class PortalSystemModule {
                 }
 
                 if (edgeChanged || Math.abs(target - sTargetProgress) > 0.01f) {
+                    if (edgeChanged && sCurrentState == 2 && newState == 2 && sProgress > 0.01f) {
+                        // Avoid snapping directly from -12.5deg to +12.5deg on sparse cross-screen jumps.
+                        sProgress = 0f;
+                    }
                     sTargetProgress = target;
                     startTicker();
                 }

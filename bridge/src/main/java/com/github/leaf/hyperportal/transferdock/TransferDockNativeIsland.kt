@@ -224,6 +224,14 @@ internal class TransferDockNativeIsland(private val context: Context, private va
             if (retiring) return
             try {
                 val real = Class.forName("$CONTENT_PACKAGE.DynamicIslandContentView", false, loader)
+                val existingObserver = synchronized(installed) {
+                    if (retiring) return
+                    installed[real]
+                }
+                if (existingObserver != null) {
+                    currentWindow?.let(existingObserver::attachCurrent)
+                    return
+                }
                 val fake = Class.forName("$CONTENT_PACKAGE.DynamicIslandContentFakeView", false, loader)
                 val base = real.superclass ?: return
                 val window = Class.forName(WINDOW_VIEW, false, loader)
@@ -244,13 +252,13 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                     runCatching { it.returnType.getMethod("getWindowAnimRunning") }.getOrNull()
                 }
                 val dispatchTouch = window.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
-                val observer = SummaryObserver(currentData, extras, state, click, big, small, fakeBig, expanded, dock)
+                val observer = SummaryObserver(real, currentData, extras, state, click, big, small, fakeBig, expanded, dock)
 
                 synchronized(installed) {
                     if (retiring) return
-                    val existingObserver = installed[real]
-                    if (existingObserver != null) {
-                        currentWindow?.let(existingObserver::attachCurrent)
+                    val racedObserver = installed[real]
+                    if (racedObserver != null) {
+                        currentWindow?.let(racedObserver::attachCurrent)
                         return
                     }
                     for (method in real.declaredMethods.filter {
@@ -390,6 +398,7 @@ internal class TransferDockNativeIsland(private val context: Context, private va
         }
 
         private class SummaryObserver(
+            private val ownerType: Class<*>,
             private val currentData: Method, private val extras: Method, private val state: Method,
             private val click: Method, private val big: Method, private val small: Method,
             private val fakeBig: Method, private val expanded: Method,
@@ -408,6 +417,7 @@ internal class TransferDockNativeIsland(private val context: Context, private va
                 guard {
                     if (window.javaClass.name != WINDOW_VIEW) return@guard
                     val owner = expanded.invoke(window) as? View ?: return@guard
+                    if (!ownerType.isInstance(owner)) return@guard
                     if (isDock(currentData.invoke(owner), extras) && isSummary(state.invoke(owner))) attach(owner)
                 }
             }

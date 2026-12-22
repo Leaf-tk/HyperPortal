@@ -36,6 +36,7 @@ internal class TopIslandAppBarController(
     private var openingAt = 0L
     private var missingSince = 0L
     private var lastEventAt = 0L
+    private var expansionFailureLogged = false
     private var nativeWindow: View? = null
     val active get() = session.active
     val showing get() = session.showing
@@ -57,6 +58,7 @@ internal class TopIslandAppBarController(
             if (panel != null) {
                 if (session.phase != IslandAppBarSession.Phase.EXPANDED) {
                     session.expanded()
+                    expansionFailureLogged = false
                     Log.i(TAG, "native expanded viewport ready; targets=${items.size}")
                 }
                 missingSince = 0L
@@ -74,17 +76,24 @@ internal class TopIslandAppBarController(
                                 if (!TransferDockNativeIsland.requestOpen()) {
                                     session.expansionFailed()
                                     hoverSince = now
-                                    Log.w(TAG, "native expansion entry unavailable")
+                                    if (!expansionFailureLogged) {
+                                        expansionFailureLogged = true
+                                        Log.w(TAG, "native expansion entry unavailable")
+                                    }
                                 }
                             }
                         } else {
                             hoverSince = 0L
+                            expansionFailureLogged = false
                         }
                     }
                     IslandAppBarSession.Phase.EXPANDING -> if (now - openingAt > 1800L) {
                         session.expansionFailed()
                         hoverSince = now
-                        Log.w(TAG, "native expansion did not yield an interactive viewport")
+                        if (!expansionFailureLogged) {
+                            expansionFailureLogged = true
+                            Log.w(TAG, "native expansion did not yield an interactive viewport")
+                        }
                     }
                     IslandAppBarSession.Phase.EXPANDED -> {
                         if (missingSince == 0L) missingSince = now
@@ -111,6 +120,7 @@ internal class TopIslandAppBarController(
         y = -1f
         hoverSince = 0L
         missingSince = 0L
+        expansionFailureLogged = false
         lastEventAt = SystemClock.uptimeMillis()
         changed()
         main.removeCallbacks(tick)

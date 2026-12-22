@@ -41,6 +41,8 @@ import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.os.Trace;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.Layout;
 import android.text.Selection;
 import android.text.Spannable;
@@ -115,6 +117,13 @@ public final class Bridge {
 
     private static final String TAG = "DragSharePoC";
     private static final String PORTAL_DRAG_MIME = "application/x-dragshare";
+    private static final String TRANSFER_DOCK_DRAG_MIME = "application/x-hyperportal-transferdock";
+    private static final int MAX_PLAIN_TEXT_DROP_CHARS = 32768;
+    private static final WeakHashMap<View, PortalDragListener> sPortalDragListeners = new WeakHashMap<>();
+    private static WeakReference<Activity> sLastTargetAttachedActivityRef;
+    private static Field sListenerInfoField;
+    private static Field sOnDragListenerField;
+    private static boolean sOnDragListenerFieldsResolved;
     private static final String SYSUI_PROVIDER_AUTHORITY = "com.android.systemui.fileprovider";
     private static final String SYSUI_INCOMING_PREFIX =
             "content://com.android.systemui.fileprovider/hyperportal_incoming/";
@@ -640,6 +649,9 @@ public final class Bridge {
             Context appContext = application != null ? application : context;
             rememberContext(appContext);
             ensureConfig(appContext);
+            if (context instanceof Activity) {
+                scheduleTargetDragListener((Activity) context);
+            }
             final String pkg = sMyPackageName;
             if (pkg != null && sRuleEngineEnabled && !pkg.equals(sRuleTablePkg)) {
                 sConfigExecutor.execute(() -> ensureRuleTableForPackage(pkg));
@@ -694,6 +706,11 @@ public final class Bridge {
             }
             if (activity != null) {
                 sLastActivity = activity;
+                if (action == MotionEvent.ACTION_DOWN
+                        && (sLastTargetAttachedActivityRef == null
+                        || sLastTargetAttachedActivityRef.get() != activity)) {
+                    attachTargetDragListener(activity);
+                }
             }
             if (event != null) {
                 float rawX = event.getRawX();
@@ -11119,137 +11136,7 @@ public final class Bridge {
                     target.getWidth(), screenW, screenH);
             try {
                 View root = target.getRootView();
-                root.setOnDragListener(new View.OnDragListener() {
-                    private float lastNotifiedMotionX = -1f;
-                    private float lastNotifiedMotionY = -1f;
-                    private boolean portalDrag;
-
-                    @Override
-                    public boolean onDrag(View v, DragEvent event) {
-                        if (event == null) return false;
-                        int action = event.getAction();
-                        if (action == DragEvent.ACTION_DRAG_STARTED) {
-                            ClipDescription description = event.getClipDescription();
-                            portalDrag = description != null
-                                    && description.hasMimeType(PORTAL_DRAG_MIME);
-                            if (!portalDrag) {
-                                return false;
-                            }
-                            sDragStartY = -1f;
-                            sDragStartX = -1f;
-                            suppressChildDragTargets(v, event);
-                            dismissTextSelectionUi(v);
-                            notifyPortalDragState(v.getContext(), 1, 0f, 0f);
-                            return true;
-                        }
-                        if (!portalDrag) {
-                            return false;
-                        }
-                        if (action == DragEvent.ACTION_DRAG_LOCATION) {
-                            if (event.getX() == 0f && event.getY() == 0f) {
-                                return true;
-                            }
-                            int[] loc = new int[2];
-                            v.getLocationOnScreen(loc);
-                            float screenX = loc[0] + event.getX();
-                            float screenY = loc[1] + event.getY();
-                            refreshShadowDim(v, screenX, screenY);
-                            if (sDragStartY < 0f) {
-                                sDragStartY = sDownRawY > 0 ? sDownRawY : screenY;
-                            }
-                            if (sDragStartX < 0f) {
-                                sDragStartX = sDownRawX > 0 ? sDownRawX : screenX;
-                            }
-                            if ("top".equals(sTriggerPosition)) {
-                                // The native island owns its own entry/expanded geometry.
-                                // Keep the original shadow and full drag lifecycle.
-                                updateSystemShadow(false);
-                                notifyPortalDragState(v.getContext(), 1, screenX, screenY);
-                                return true;
-                            }
-                            boolean isRight = "right".equals(sTriggerPosition);
-                            float enterFactor = sTriggerThreshold > 0f ? sTriggerThreshold : 0.76f;
-                            float exitFactor = Math.max(0.40f, enterFactor - 0.06f);
-
-                            boolean inHotZone;
-                            if (isRight) {
-                                int enterThreshold = (int) (screenW * enterFactor);
-                                int exitThreshold = (int) (screenW * exitFactor);
-                                if (sDragStartX >= enterThreshold) {
-                                    float rightwardRequired = dp(v.getContext(), 35);
-                                    if (sActiveShadowSquare) {
-                                        inHotZone = (screenX >= sDragStartX + dp(v.getContext(), 10)) && (screenX >= exitThreshold);
-                                    } else {
-                                        inHotZone = (screenX >= sDragStartX + rightwardRequired) && (screenX >= enterThreshold);
-                                    }
-                                } else {
-                                    inHotZone = sActiveShadowSquare
-                                            ? (screenX >= exitThreshold)
-                                            : (screenX >= enterThreshold);
-                                }
-                            } else {
-                                int enterThreshold = (int) (screenH * enterFactor);
-                                int exitThreshold = (int) (screenH * exitFactor);
-                                if (sDragStartY >= enterThreshold) {
-                                    float downwardRequired = dp(v.getContext(), 35);
-                                    if (sActiveShadowSquare) {
-                                        inHotZone = (screenY >= sDragStartY + dp(v.getContext(), 10)) && (screenY >= exitThreshold);
-                                    } else {
-                                        inHotZone = (screenY >= sDragStartY + downwardRequired) && (screenY >= enterThreshold);
-                                    }
-                                } else {
-                                    inHotZone = sActiveShadowSquare
-                                            ? (screenY >= exitThreshold)
-                                            : (screenY >= enterThreshold);
-                                }
-                            }
-                            if (inHotZone != sActiveShadowSquare) {
-                                PortalLog.i(TAG, "onDrag hotZone=" + inHotZone + " screenX=" + screenX + " screenY=" + screenY + " pos=" + sTriggerPosition);
-                                updateSystemShadow(inHotZone);
-                                notifyPortalDragState(v.getContext(), inHotZone ? 2 : 1, screenX, screenY);
-                                lastNotifiedMotionX = screenX;
-                                lastNotifiedMotionY = screenY;
-                            } else if (!inHotZone) {
-                                float dist = (float) Math.hypot(screenX - lastNotifiedMotionX, screenY - lastNotifiedMotionY);
-                                if (dist > 2.0f) {
-                                    lastNotifiedMotionX = screenX;
-                                    lastNotifiedMotionY = screenY;
-                                    notifyPortalDragState(v.getContext(), 1, screenX, screenY);
-                                }
-                            }
-                            return true;
-                        }
-                        if (action == DragEvent.ACTION_DROP) {
-                            sDragStartY = -1f;
-                            sDragStartX = -1f;
-                            cancelShadowMorphAnimator();
-                            return false;
-                        }
-                        if (action == DragEvent.ACTION_DRAG_ENDED) {
-                            sDragStartY = -1f;
-                            sDragStartX = -1f;
-                            if (sPendingSelectionCleanup120 != null) {
-                                sMainHandler.removeCallbacks(sPendingSelectionCleanup120);
-                            }
-                            if (sPendingSelectionCleanup350 != null) {
-                                sMainHandler.removeCallbacks(sPendingSelectionCleanup350);
-                            }
-                            dismissTextSelectionUi(v);
-                            cancelShadowMorphAnimator();
-                            sShadowMorphProgress = 0f;
-                            sShadowDim = false;
-                            sActiveShadowSquare = false;
-                            notifyPortalDragState(v.getContext(), 0, 0f, 0f);
-                            sActiveDragView = null;
-                            sActiveDragText = null;
-                            sActiveDragBitmap = null;
-                            sGestureState.set(STATE_IDLE);
-                            portalDrag = false;
-                            return true;
-                        }
-                        return false;
-                    }
-                });
+                ensurePortalDragListener(root);
             } catch (Throwable ignored) {
             }
             sActiveDragView = target;
@@ -11303,6 +11190,645 @@ public final class Bridge {
             PortalLog.w(TAG, "startSystemDrag failed", throwable);
             return false;
         }
+    }
+
+    private static void scheduleTargetDragListener(Activity activity) {
+        if (activity == null) return;
+        final WeakReference<Activity> ref = new WeakReference<>(activity);
+        Runnable task = () -> {
+            Activity current = ref.get();
+            if (current != null && !current.isFinishing() && !current.isDestroyed()) {
+                attachTargetDragListener(current);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            attachTargetDragListener(activity);
+            if (activity.getWindow() == null || activity.getWindow().peekDecorView() == null) {
+                sMainHandler.post(task);
+            }
+        } else {
+            sMainHandler.post(task);
+        }
+    }
+
+    private static void attachTargetDragListener(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        try {
+            android.view.Window window = activity.getWindow();
+            if (window == null) return;
+            // Use peekDecorView() so we never force early installDecor() before setContentView().
+            View decor = window.peekDecorView();
+            if (decor == null) return;
+            ensurePortalDragListener(decor);
+            sLastTargetAttachedActivityRef = new WeakReference<>(activity);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static View.OnDragListener getExistingOnDragListener(View view) {
+        if (view == null) return null;
+        try {
+            if (!sOnDragListenerFieldsResolved) {
+                sOnDragListenerFieldsResolved = true;
+                try {
+                    Field infoField = View.class.getDeclaredField("mListenerInfo");
+                    infoField.setAccessible(true);
+                    sListenerInfoField = infoField;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (sListenerInfoField == null) return null;
+            Object info = sListenerInfoField.get(view);
+            if (info == null) return null;
+            if (sOnDragListenerField == null) {
+                try {
+                    Field listenerField = info.getClass().getDeclaredField("mOnDragListener");
+                    listenerField.setAccessible(true);
+                    sOnDragListenerField = listenerField;
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+            Object listener = sOnDragListenerField.get(info);
+            return listener instanceof View.OnDragListener ? (View.OnDragListener) listener : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void ensurePortalDragListener(View root) {
+        if (root == null) return;
+        View.OnDragListener current = getExistingOnDragListener(root);
+        if (current instanceof PortalDragListener) {
+            return;
+        }
+        PortalDragListener existing = sPortalDragListeners.get(root);
+        if (existing != null && current == null) {
+            root.setOnDragListener(existing);
+            return;
+        }
+        PortalDragListener listener = new PortalDragListener(current);
+        sPortalDragListeners.put(root, listener);
+        root.setOnDragListener(listener);
+    }
+
+    private static final class PortalDragListener implements View.OnDragListener {
+        private final View.OnDragListener mPreviousListener;
+        private float lastNotifiedMotionX = -1f;
+        private float lastNotifiedMotionY = -1f;
+        private boolean mPortalDrag;
+        private boolean mTransferDockDrag;
+        private boolean mIsSourceDrag;
+        private boolean mTargetPlainTextDrop;
+
+        PortalDragListener(View.OnDragListener previousListener) {
+            mPreviousListener = previousListener;
+        }
+
+        private void resetSession() {
+            mPortalDrag = false;
+            mTransferDockDrag = false;
+            mIsSourceDrag = false;
+            mTargetPlainTextDrop = false;
+        }
+
+        @Override
+        public boolean onDrag(View v, DragEvent event) {
+            if (event == null) return false;
+            int action = event.getAction();
+            if (action == DragEvent.ACTION_DRAG_STARTED) {
+                ClipDescription description = event.getClipDescription();
+                mPortalDrag = description != null && description.hasMimeType(PORTAL_DRAG_MIME);
+                mTransferDockDrag = description != null && description.hasMimeType(TRANSFER_DOCK_DRAG_MIME);
+                if (!mPortalDrag && !mTransferDockDrag) {
+                    mIsSourceDrag = false;
+                    mTargetPlainTextDrop = false;
+                    return mPreviousListener != null && mPreviousListener.onDrag(v, event);
+                }
+                // Only suppress children when THIS window originated the current portal drag.
+                mIsSourceDrag = mPortalDrag && sActiveDragView != null && sActiveDragView.getRootView() == v;
+                if (mIsSourceDrag) {
+                    mTargetPlainTextDrop = false;
+                    sDragStartY = -1f;
+                    sDragStartX = -1f;
+                    suppressChildDragTargets(v, event);
+                    dismissTextSelectionUi(v);
+                    notifyPortalDragState(v.getContext(), 1, 0f, 0f);
+                    return true;
+                }
+                mTargetPlainTextDrop = isPlainTextPortalDescription(description);
+                if (!mTargetPlainTextDrop) {
+                    return mPreviousListener != null && mPreviousListener.onDrag(v, event);
+                }
+                return true;
+            }
+            if (!mIsSourceDrag && !mTargetPlainTextDrop) {
+                boolean handled = mPreviousListener != null && mPreviousListener.onDrag(v, event);
+                if (action == DragEvent.ACTION_DRAG_ENDED) {
+                    resetSession();
+                }
+                return handled;
+            }
+            if (mIsSourceDrag) {
+                if (action == DragEvent.ACTION_DRAG_LOCATION) {
+                    if (event.getX() == 0f && event.getY() == 0f) {
+                        return true;
+                    }
+                    int[] loc = new int[2];
+                    v.getLocationOnScreen(loc);
+                    float screenX = loc[0] + event.getX();
+                    float screenY = loc[1] + event.getY();
+                    refreshShadowDim(v, screenX, screenY);
+                    if (sDragStartY < 0f) {
+                        sDragStartY = sDownRawY > 0 ? sDownRawY : screenY;
+                    }
+                    if (sDragStartX < 0f) {
+                        sDragStartX = sDownRawX > 0 ? sDownRawX : screenX;
+                    }
+                    if ("top".equals(sTriggerPosition)) {
+                        // The native island owns its own entry/expanded geometry.
+                        // Keep the original shadow and full drag lifecycle.
+                        updateSystemShadow(false);
+                        notifyPortalDragState(v.getContext(), 1, screenX, screenY);
+                        return true;
+                    }
+                    int screenW = sActiveDragScreenWidth > 0
+                            ? sActiveDragScreenWidth : v.getResources().getDisplayMetrics().widthPixels;
+                    int screenH = sActiveDragScreenHeight > 0
+                            ? sActiveDragScreenHeight : getPhysicalScreenHeight(v.getContext());
+                    boolean isRight = "right".equals(sTriggerPosition);
+                    float enterFactor = sTriggerThreshold > 0f ? sTriggerThreshold : 0.76f;
+                    float exitFactor = Math.max(0.40f, enterFactor - 0.06f);
+
+                    boolean inHotZone;
+                    if (isRight) {
+                        int enterThreshold = (int) (screenW * enterFactor);
+                        int exitThreshold = (int) (screenW * exitFactor);
+                        if (sDragStartX >= enterThreshold) {
+                            float rightwardRequired = dp(v.getContext(), 35);
+                            if (sActiveShadowSquare) {
+                                inHotZone = (screenX >= sDragStartX + dp(v.getContext(), 10)) && (screenX >= exitThreshold);
+                            } else {
+                                inHotZone = (screenX >= sDragStartX + rightwardRequired) && (screenX >= enterThreshold);
+                            }
+                        } else {
+                            inHotZone = sActiveShadowSquare
+                                    ? (screenX >= exitThreshold)
+                                    : (screenX >= enterThreshold);
+                        }
+                    } else {
+                        int enterThreshold = (int) (screenH * enterFactor);
+                        int exitThreshold = (int) (screenH * exitFactor);
+                        if (sDragStartY >= enterThreshold) {
+                            float downwardRequired = dp(v.getContext(), 35);
+                            if (sActiveShadowSquare) {
+                                inHotZone = (screenY >= sDragStartY + dp(v.getContext(), 10)) && (screenY >= exitThreshold);
+                            } else {
+                                inHotZone = (screenY >= sDragStartY + downwardRequired) && (screenY >= enterThreshold);
+                            }
+                        } else {
+                            inHotZone = sActiveShadowSquare
+                                    ? (screenY >= exitThreshold)
+                                    : (screenY >= enterThreshold);
+                        }
+                    }
+                    if (inHotZone != sActiveShadowSquare) {
+                        PortalLog.i(TAG, "onDrag hotZone=" + inHotZone + " screenX=" + screenX + " screenY=" + screenY + " pos=" + sTriggerPosition);
+                        updateSystemShadow(inHotZone);
+                        notifyPortalDragState(v.getContext(), inHotZone ? 2 : 1, screenX, screenY);
+                        lastNotifiedMotionX = screenX;
+                        lastNotifiedMotionY = screenY;
+                    } else if (!inHotZone) {
+                        float dist = (float) Math.hypot(screenX - lastNotifiedMotionX, screenY - lastNotifiedMotionY);
+                        if (dist > 2.0f) {
+                            lastNotifiedMotionX = screenX;
+                            lastNotifiedMotionY = screenY;
+                            notifyPortalDragState(v.getContext(), 1, screenX, screenY);
+                        }
+                    }
+                    return true;
+                }
+                if (action == DragEvent.ACTION_DROP) {
+                    sDragStartY = -1f;
+                    sDragStartX = -1f;
+                    cancelShadowMorphAnimator();
+                    // Rule 3: source-window drops always return false for native fly-back.
+                    return false;
+                }
+                if (action == DragEvent.ACTION_DRAG_ENDED) {
+                    sDragStartY = -1f;
+                    sDragStartX = -1f;
+                    if (sPendingSelectionCleanup120 != null) {
+                        sMainHandler.removeCallbacks(sPendingSelectionCleanup120);
+                    }
+                    if (sPendingSelectionCleanup350 != null) {
+                        sMainHandler.removeCallbacks(sPendingSelectionCleanup350);
+                    }
+                    dismissTextSelectionUi(v);
+                    cancelShadowMorphAnimator();
+                    sShadowMorphProgress = 0f;
+                    sShadowDim = false;
+                    sActiveShadowSquare = false;
+                    notifyPortalDragState(v.getContext(), 0, 0f, 0f);
+                    sActiveDragView = null;
+                    sActiveDragText = null;
+                    sActiveDragBitmap = null;
+                    sGestureState.set(STATE_IDLE);
+                    resetSession();
+                    return true;
+                }
+                return false;
+            }
+            // Target window: only runs on ACTION_DROP if no child consumed the drop.
+            if (action == DragEvent.ACTION_DRAG_LOCATION) {
+                return true;
+            }
+            if (action == DragEvent.ACTION_DROP) {
+                if (tryHandleTargetPlainTextDrop(v, event)) {
+                    return true;
+                }
+                return mPreviousListener != null && mPreviousListener.onDrag(v, event);
+            }
+            if (action == DragEvent.ACTION_DRAG_ENDED) {
+                if (mPreviousListener != null) {
+                    mPreviousListener.onDrag(v, event);
+                }
+                resetSession();
+                return true;
+            }
+            return mPreviousListener != null && mPreviousListener.onDrag(v, event);
+        }
+    }
+
+    private static boolean isPlainTextPortalDescription(ClipDescription description) {
+        if (description == null
+                || !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) {
+            return false;
+        }
+        if (!description.hasMimeType(PORTAL_DRAG_MIME)
+                && !description.hasMimeType(TRANSFER_DOCK_DRAG_MIME)) {
+            return false;
+        }
+        for (int i = 0; i < description.getMimeTypeCount(); i++) {
+            String mime = description.getMimeType(i);
+            if (!ClipDescription.MIMETYPE_TEXT_PLAIN.equals(mime)
+                    && !PORTAL_DRAG_MIME.equals(mime)
+                    && !TRANSFER_DOCK_DRAG_MIME.equals(mime)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String extractPlainTextDrop(ClipData clip) {
+        if (clip == null || clip.getItemCount() == 0
+                || !isPlainTextPortalDescription(clip.getDescription())) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            ClipData.Item item = clip.getItemAt(i);
+            if (item == null || item.getUri() != null || item.getIntent() != null) {
+                return null;
+            }
+            CharSequence part = item.getText();
+            int sep = i == 0 ? 0 : 1;
+            if (part == null || part.length() == 0
+                    || part.length() > MAX_PLAIN_TEXT_DROP_CHARS - out.length() - sep) {
+                return null;
+            }
+            if (sep != 0) out.append('\n');
+            out.append(part);
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    private static boolean tryHandleTargetPlainTextDrop(View root, DragEvent event) {
+        try {
+            String text = extractPlainTextDrop(event.getClipData());
+            if (text == null) {
+                return false;
+            }
+            int[] loc = screenLoc(root);
+            float rawX = loc[0] + event.getX();
+            float rawY = loc[1] + event.getY();
+            View hit = findDeepTouchView(root, rawX, rawY);
+            if (hit == null) {
+                return false;
+            }
+            if (isOrdinaryEditableTextView(hit)) {
+                return insertIntoEditableTextView((TextView) hit, rawX, rawY, text);
+            }
+            if (isComposeView(hit)) {
+                return tryInsertIntoComposeEditable(hit, rawX, rawY, text);
+            }
+            return false;
+        } catch (Throwable throwable) {
+            // Never log dropped text or editor contents.
+            PortalLog.w(TAG, "target plain-text drop failed: " + throwable.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static boolean isPasswordInputType(int inputType) {
+        int cls = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        if (cls == InputType.TYPE_CLASS_TEXT) {
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        }
+        if (cls == InputType.TYPE_CLASS_NUMBER) {
+            return variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+        }
+        return false;
+    }
+
+    private static boolean isOrdinaryEditableTextView(View view) {
+        if (!(view instanceof TextView) || !view.isEnabled()) {
+            return false;
+        }
+        TextView tv = (TextView) view;
+        if (tv.getKeyListener() == null || tv.getEditableText() == null) {
+            return false;
+        }
+        int inputType = tv.getInputType();
+        if (inputType == InputType.TYPE_NULL || isPasswordInputType(inputType)) {
+            return false;
+        }
+        return (tv instanceof EditText) || tv.isFocusable();
+    }
+
+    private static boolean insertIntoEditableTextView(TextView tv, float rawX, float rawY, String text) {
+        Editable editable = tv.getEditableText();
+        if (editable == null || editable.length() + text.length() > MAX_PLAIN_TEXT_DROP_CHARS) {
+            return false;
+        }
+        int insertAt = editable.length();
+        try {
+            if (tv.getLayout() != null) {
+                int[] loc = screenLoc(tv);
+                int offset = tv.getOffsetForPosition(rawX - loc[0], rawY - loc[1]);
+                if (offset >= 0 && offset <= editable.length()) {
+                    insertAt = offset;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!tv.hasFocus() && tv.isFocusable()) {
+            tv.requestFocus();
+        }
+        int beforeLen = editable.length();
+        editable.insert(insertAt, text);
+        int afterLen = editable.length();
+        if (afterLen == beforeLen) {
+            return false;
+        }
+        int insertedLen = Math.max(0, afterLen - beforeLen);
+        int cursor = Math.min(afterLen, insertAt + insertedLen);
+        Selection.setSelection(editable, cursor);
+        PortalLog.i(TAG, "target drop inserted into " + tv.getClass().getSimpleName()
+                + " len=" + insertedLen);
+        return true;
+    }
+
+    private static final class ComposeEditableMatch {
+        final int depth;
+        final int area;
+        final Object editableValue;
+        final Object insertAction;
+        final Object setTextAction;
+
+        ComposeEditableMatch(int depth, int area, Object editableValue,
+                             Object insertAction, Object setTextAction) {
+            this.depth = depth;
+            this.area = area;
+            this.editableValue = editableValue;
+            this.insertAction = insertAction;
+            this.setTextAction = setTextAction;
+        }
+    }
+
+    private static boolean tryInsertIntoComposeEditable(View composeView, float rawX, float rawY, String text) {
+        View actualComposeView = resolveAndroidComposeView(composeView);
+        if (actualComposeView == null) {
+            actualComposeView = composeView;
+        }
+        int[] loc = screenLoc(actualComposeView);
+        float localX = rawX - loc[0];
+        float localY = rawY - loc[1];
+        if (localX < -12 || localX > actualComposeView.getWidth() + 12
+                || localY < -12 || localY > actualComposeView.getHeight() + 12) {
+            return false;
+        }
+        Object owner = getComposeSemanticsOwner(actualComposeView);
+        if (owner == null) return false;
+        Object rootNode = getComposeUnmergedRoot(owner);
+        if (rootNode == null) return false;
+
+        Rect rootBounds = getComposeNodeBounds(rootNode);
+        float touchX = localX;
+        float touchY = localY;
+        if (rootBounds != null
+                && !rootBounds.contains((int) localX, (int) localY)
+                && rootBounds.contains((int) rawX, (int) rawY)) {
+            touchX = rawX;
+            touchY = rawY;
+        }
+        ComposeEditableMatch[] best = new ComposeEditableMatch[1];
+        findComposeEditableAt(rootNode, 0, touchX, touchY, best);
+        if (best[0] == null) {
+            return false;
+        }
+        ComposeEditableMatch match = best[0];
+        Class<?> annotatedClass = match.editableValue.getClass();
+        if (match.insertAction != null
+                && invokeComposeTextAction(match.insertAction, annotatedClass, text)) {
+            PortalLog.i(TAG, "target drop inserted into Compose editable (cursor) len=" + text.length());
+            return true;
+        }
+        if (match.setTextAction != null) {
+            String existing = extractComposeEditableText(match.editableValue);
+            if (existing != null && existing.length() + text.length() <= MAX_PLAIN_TEXT_DROP_CHARS
+                    && invokeComposeTextAction(match.setTextAction, annotatedClass, existing + text)) {
+                PortalLog.i(TAG, "target drop inserted into Compose editable (set) len=" + text.length());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void findComposeEditableAt(Object node, int depth, float touchX, float touchY,
+                                              ComposeEditableMatch[] best) {
+        if (node == null || depth > 40) return;
+        Rect bounds = getComposeNodeBounds(node);
+        if (bounds == null || !bounds.contains(Math.round(touchX), Math.round(touchY))) {
+            return;
+        }
+        Object config = getComposeConfig(node);
+        if (config != null) {
+            java.util.HashMap<String, Object> props = new java.util.HashMap<>();
+            collectComposeRawProperties(config, props);
+            Object editable = props.get("EditableText");
+            if (editable != null && !props.containsKey("Password") && !props.containsKey("Disabled")) {
+                Object insertAction = props.get("InsertTextAtCursor");
+                Object setTextAction = props.get("SetText");
+                if (insertAction != null || setTextAction != null) {
+                    int area = Math.max(0, bounds.width()) * Math.max(0, bounds.height());
+                    if (best[0] == null || depth > best[0].depth
+                            || (depth == best[0].depth && area < best[0].area)) {
+                        best[0] = new ComposeEditableMatch(depth, area, editable, insertAction, setTextAction);
+                    }
+                }
+            }
+        }
+        List<Object> children = getComposeChildren(node);
+        if (children != null) {
+            for (Object child : children) {
+                findComposeEditableAt(child, depth + 1, touchX, touchY, best);
+            }
+        }
+    }
+
+    private static String shortSemanticsKey(String keyName) {
+        if (keyName == null) return null;
+        int dot = keyName.lastIndexOf('.');
+        return dot >= 0 ? keyName.substring(dot + 1) : keyName;
+    }
+
+    private static void putRawSemanticsProp(Map<String, Object> out, Object rawKey, Object value) {
+        if (rawKey == null || value == null) return;
+        String key = shortSemanticsKey(getSemanticsKeyName(rawKey));
+        if (key != null && !out.containsKey(key)) {
+            out.put(key, value);
+        }
+    }
+
+    private static void collectComposeRawProperties(Object config, Map<String, Object> out) {
+        if (config instanceof Iterable) {
+            try {
+                for (Object item : (Iterable<?>) config) {
+                    if (item instanceof Map.Entry) {
+                        Map.Entry<?, ?> entry = (Map.Entry<?, ?>) item;
+                        putRawSemanticsProp(out, entry.getKey(), entry.getValue());
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        for (Field f : config.getClass().getDeclaredFields()) {
+            try {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                Object sub = f.get(config);
+                if (sub == null) continue;
+                Field keysField = null;
+                Field valsField = null;
+                for (Class<?> sc = sub.getClass(); sc != null && sc != Object.class; sc = sc.getSuperclass()) {
+                    for (Field sf : sc.getDeclaredFields()) {
+                        if (sf.getType() == Object[].class) {
+                            if (keysField == null) keysField = sf;
+                            else if (valsField == null) { valsField = sf; break; }
+                        }
+                    }
+                    if (keysField != null && valsField != null) break;
+                }
+                if (keysField != null && valsField != null) {
+                    keysField.setAccessible(true);
+                    valsField.setAccessible(true);
+                    Object[] keys = (Object[]) keysField.get(sub);
+                    Object[] vals = (Object[]) valsField.get(sub);
+                    if (keys != null && vals != null) {
+                        int len = Math.min(keys.length, vals.length);
+                        for (int i = 0; i < len; i++) {
+                            putRawSemanticsProp(out, keys[i], vals[i]);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (out.isEmpty()) {
+            Map<?, ?> propsMap = findPropsMap(config);
+            if (propsMap != null) {
+                for (Map.Entry<?, ?> entry : propsMap.entrySet()) {
+                    putRawSemanticsProp(out, entry.getKey(), entry.getValue());
+                }
+            }
+        }
+    }
+
+    private static String extractComposeEditableText(Object value) {
+        if (value == null) return null;
+        if (value instanceof CharSequence) return value.toString();
+        try {
+            Method getText = value.getClass().getMethod("getText");
+            Object res = getText.invoke(value);
+            if (res instanceof CharSequence) return res.toString();
+        } catch (Throwable ignored) {
+        }
+        String parsed = parseComposeTextValue(value);
+        return parsed != null ? parsed : "";
+    }
+
+    private static Object buildAnnotatedString(Class<?> cls, String text) {
+        if (cls == null || text == null) return null;
+        try {
+            return cls.getConstructor(String.class).newInstance(text);
+        } catch (Throwable ignored) {
+        }
+        try {
+            return cls.getConstructor(String.class, List.class).newInstance(text, Collections.emptyList());
+        } catch (Throwable ignored) {
+        }
+        try {
+            return cls.getConstructor(String.class, List.class, List.class)
+                    .newInstance(text, Collections.emptyList(), Collections.emptyList());
+        } catch (Throwable ignored) {
+        }
+        try {
+            for (java.lang.reflect.Constructor<?> ctor : cls.getConstructors()) {
+                Class<?>[] params = ctor.getParameterTypes();
+                if (params.length == 5 && params[0] == String.class
+                        && params[1] == List.class && params[2] == List.class
+                        && params[3] == int.class) {
+                    return ctor.newInstance(text, Collections.emptyList(),
+                            Collections.emptyList(), 6, null);
+                }
+                if (params.length == 4 && params[0] == String.class
+                        && params[1] == List.class && params[2] == int.class) {
+                    return ctor.newInstance(text, Collections.emptyList(), 2, null);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean invokeComposeTextAction(Object accessibilityAction, Class<?> annotatedClass, String text) {
+        Object arg = buildAnnotatedString(annotatedClass, text);
+        if (arg == null) return false;
+        try {
+            for (Class<?> c = accessibilityAction.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    Object fn = f.get(accessibilityAction);
+                    if (fn == null || fn instanceof CharSequence) continue;
+                    for (Method m : fn.getClass().getMethods()) {
+                        if ("invoke".equals(m.getName()) && m.getParameterCount() == 1) {
+                            m.setAccessible(true);
+                            Object res = m.invoke(fn, arg);
+                            return Boolean.TRUE.equals(res);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private static Field sViewPrivateFlags2Field;

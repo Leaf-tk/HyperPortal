@@ -11514,22 +11514,102 @@ public final class Bridge {
             int[] loc = screenLoc(root);
             float rawX = loc[0] + event.getX();
             float rawY = loc[1] + event.getY();
-            View hit = findDeepTouchView(root, rawX, rawY);
+            View hit = findDropEditableTarget(root, rawX, rawY);
             if (hit == null) {
+                PortalLog.i(TAG, "target drop miss xy=(" + (int) rawX + "," + (int) rawY
+                        + ") reason=no_editable_target");
                 return false;
             }
             if (isOrdinaryEditableTextView(hit)) {
-                return insertIntoEditableTextView((TextView) hit, rawX, rawY, text);
+                boolean ok = insertIntoEditableTextView((TextView) hit, rawX, rawY, text);
+                if (!ok) {
+                    PortalLog.i(TAG, "target drop miss xy=(" + (int) rawX + "," + (int) rawY
+                            + ") reason=textview_rejected view=" + hit.getClass().getSimpleName());
+                }
+                return ok;
             }
             if (isComposeView(hit)) {
-                return tryInsertIntoComposeEditable(hit, rawX, rawY, text);
+                boolean ok = tryInsertIntoComposeEditable(hit, rawX, rawY, text);
+                if (!ok) {
+                    PortalLog.i(TAG, "target drop miss xy=(" + (int) rawX + "," + (int) rawY
+                            + ") reason=compose_rejected view=" + hit.getClass().getSimpleName());
+                }
+                return ok;
             }
+            PortalLog.i(TAG, "target drop miss xy=(" + (int) rawX + "," + (int) rawY
+                    + ") reason=blocked_by view=" + hit.getClass().getSimpleName());
             return false;
         } catch (Throwable throwable) {
             // Never log dropped text or editor contents.
             PortalLog.w(TAG, "target plain-text drop failed: " + throwable.getClass().getSimpleName());
             return false;
         }
+    }
+
+    /**
+     * Backtracking reverse-z-order hit test for plain-text drops. Unlike
+     * findDeepTouchView(), empty transparent overlay containers (for example
+     * QQ's full-screen empty FragmentContainerView above the chat fragment)
+     * must not swallow the drop before reaching an EditText underneath.
+     */
+    private static View findDropEditableTarget(View view, float rawX, float rawY) {
+        if (view == null || view.getVisibility() != View.VISIBLE
+                || !isRenderedOnScreen(view) || isPassthroughOverlay(view)) {
+            return null;
+        }
+        int[] loc = screenLoc(view);
+        int left = loc[0];
+        int top = loc[1];
+        int right = left + view.getWidth();
+        int bottom = top + view.getHeight();
+        if (rawX < left - 4 || rawX > right + 4 || rawY < top - 4 || rawY > bottom + 4) {
+            return null;
+        }
+        if (isOrdinaryEditableTextView(view)) {
+            return view;
+        }
+        if (isPasswordEditableTextView(view)) {
+            return view;
+        }
+        if (isComposeView(view)) {
+            if (view instanceof ViewGroup) {
+                View childHit = findDropEditableInGroup((ViewGroup) view, rawX, rawY);
+                if (childHit != null) {
+                    return childHit;
+                }
+            }
+            return findComposeEditableMatchAt(view, rawX, rawY) != null ? view : null;
+        }
+        if (view instanceof ViewGroup) {
+            return findDropEditableInGroup((ViewGroup) view, rawX, rawY);
+        }
+        if (isOpaqueBlockingLeaf(view)) {
+            return view;
+        }
+        return null;
+    }
+
+    private static View findDropEditableInGroup(ViewGroup group, float rawX, float rawY) {
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            View childHit = findDropEditableTarget(group.getChildAt(i), rawX, rawY);
+            if (childHit != null) {
+                return childHit;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isPasswordEditableTextView(View view) {
+        if (!(view instanceof TextView)) {
+            return false;
+        }
+        TextView tv = (TextView) view;
+        return tv.getKeyListener() != null && isPasswordInputType(tv.getInputType());
+    }
+
+    private static boolean isOpaqueBlockingLeaf(View view) {
+        Drawable bg = view.getBackground();
+        return view.getAlpha() >= 0.9f && bg != null && bg.getOpacity() == PixelFormat.OPAQUE;
     }
 
     private static boolean isPasswordInputType(int inputType) {
@@ -11611,7 +11691,7 @@ public final class Bridge {
         }
     }
 
-    private static boolean tryInsertIntoComposeEditable(View composeView, float rawX, float rawY, String text) {
+    private static ComposeEditableMatch findComposeEditableMatchAt(View composeView, float rawX, float rawY) {
         View actualComposeView = resolveAndroidComposeView(composeView);
         if (actualComposeView == null) {
             actualComposeView = composeView;
@@ -11621,12 +11701,12 @@ public final class Bridge {
         float localY = rawY - loc[1];
         if (localX < -12 || localX > actualComposeView.getWidth() + 12
                 || localY < -12 || localY > actualComposeView.getHeight() + 12) {
-            return false;
+            return null;
         }
         Object owner = getComposeSemanticsOwner(actualComposeView);
-        if (owner == null) return false;
+        if (owner == null) return null;
         Object rootNode = getComposeUnmergedRoot(owner);
-        if (rootNode == null) return false;
+        if (rootNode == null) return null;
 
         Rect rootBounds = getComposeNodeBounds(rootNode);
         float touchX = localX;
@@ -11639,10 +11719,14 @@ public final class Bridge {
         }
         ComposeEditableMatch[] best = new ComposeEditableMatch[1];
         findComposeEditableAt(rootNode, 0, touchX, touchY, best);
-        if (best[0] == null) {
+        return best[0];
+    }
+
+    private static boolean tryInsertIntoComposeEditable(View composeView, float rawX, float rawY, String text) {
+        ComposeEditableMatch match = findComposeEditableMatchAt(composeView, rawX, rawY);
+        if (match == null) {
             return false;
         }
-        ComposeEditableMatch match = best[0];
         Class<?> annotatedClass = match.editableValue.getClass();
         if (match.insertAction != null
                 && invokeComposeTextAction(match.insertAction, annotatedClass, text)) {

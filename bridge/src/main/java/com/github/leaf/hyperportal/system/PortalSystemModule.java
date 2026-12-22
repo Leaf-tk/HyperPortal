@@ -146,6 +146,8 @@ public final class PortalSystemModule {
     private static volatile float sDragStartX = -1f;
     private static volatile float sDragStartY = -1f;
     private static volatile String sTriggerPosition = "bottom";
+    private static volatile String sActiveTriggerPosition;
+    private static final DualEdgeTrigger sDualEdgeTrigger = new DualEdgeTrigger();
     private static volatile boolean sTickerRunning;
     private static volatile ClassLoader sSystemClassLoader;
     private static volatile Context sSystemContext;
@@ -829,6 +831,8 @@ public final class PortalSystemModule {
             sDragActive = true;
             sDragStartX = -1f;
             sDragStartY = -1f;
+            sActiveTriggerPosition = null;
+            sDualEdgeTrigger.reset();
             sProgress = 0f;
             sTargetProgress = 0f;
             sCurrentState = 1; // Drag started: Phase 1 (Glow mode)
@@ -1062,25 +1066,15 @@ public final class PortalSystemModule {
     }
 
     private static Object onHandleMotion(XposedInterface.Chain chain) throws Throwable {
-        if (sDragActive && (sTaskSurface != null || "top".equals(sTriggerPosition))) {
+        // Overlay triggering is independent of whether the source task can tilt.
+        if (sDragActive) {
             try {
-                float x = 0f;
-                float y = 0f;
-                List<Object> args = chain.getArgs();
-                if (args != null) {
-                    if (args.size() >= 4 && args.get(2) instanceof Number && args.get(3) instanceof Number) {
-                        x = ((Number) args.get(2)).floatValue();
-                        y = ((Number) args.get(3)).floatValue();
-                    } else if (args.size() == 2 && args.get(0) instanceof Number && args.get(1) instanceof Number) {
-                        x = ((Number) args.get(0)).floatValue();
-                        y = ((Number) args.get(1)).floatValue();
-                    } else {
-                        try {
-                            y = ((Number) chain.getArg(3)).floatValue();
-                        } catch (Throwable ignored) {
-                        }
-                    }
+                DragMotionCoordinates motion = DragMotionCoordinates.from(chain.getArgs());
+                if (motion == null) {
+                    return chain.proceed();
                 }
+                float x = motion.x;
+                float y = motion.y;
                 int width = android.content.res.Resources.getSystem().getDisplayMetrics().widthPixels;
                 int height = android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels;
 
@@ -1101,14 +1095,31 @@ public final class PortalSystemModule {
                     }
                     return chain.proceed();
                 }
-                boolean isRight = "right".equals(sTriggerPosition);
+                boolean isBoth = "both".equals(sTriggerPosition);
                 float enterFactor = sTriggerThreshold > 0f ? sTriggerThreshold : 0.76f;
                 float exitFactor = Math.max(0.40f, enterFactor - 0.06f);
+                String previousEdge = sActiveTriggerPosition;
+                DualEdgeTrigger.Result dualEdge = null;
+                if (isBoth) {
+                    dualEdge = sDualEdgeTrigger.update(x, width, enterFactor, dp(35), dp(10));
+                    sActiveTriggerPosition = dualEdge.edge;
+                }
+                boolean edgeChanged = isBoth && (sActiveTriggerPosition == null
+                        ? previousEdge != null : !sActiveTriggerPosition.equals(previousEdge));
+                boolean isRight = "right".equals(sTriggerPosition)
+                        || (isBoth && "right".equals(sActiveTriggerPosition));
+                boolean isLeft = isBoth && "left".equals(sActiveTriggerPosition);
+                if (isBoth && !isRight && !isLeft) {
+                    return chain.proceed();
+                }
 
                 boolean enterCondition;
                 boolean exitCondition;
 
-                if (isRight) {
+                if (isBoth) {
+                    enterCondition = dualEdge.expanded;
+                    exitCondition = !dualEdge.expanded;
+                } else if (isRight) {
                     float rightThreshold = width * enterFactor;
                     float exitThreshold = width * exitFactor;
                     if (sDragStartX >= rightThreshold) {
@@ -1147,18 +1158,18 @@ public final class PortalSystemModule {
                     newState = sCurrentState;
                 }
 
-                if (Math.abs(target - sTargetProgress) > 0.01f) {
+                if (edgeChanged || Math.abs(target - sTargetProgress) > 0.01f) {
                     sTargetProgress = target;
                     startTicker();
                 }
 
-                if (newState != sCurrentState) {
+                if (newState != sCurrentState || edgeChanged) {
                     sCurrentState = newState;
                     notifyPortalState(newState, x, y);
                     sLastNotifiedX = x;
                     sLastNotifiedY = y;
                 } else if (newState == 1) {
-                    float dist = isRight ? Math.abs(x - sLastNotifiedX) : Math.abs(y - sLastNotifiedY);
+                    float dist = (isRight || isLeft) ? Math.abs(x - sLastNotifiedX) : Math.abs(y - sLastNotifiedY);
                     if (dist > 25.0f) {
                         sLastNotifiedX = x;
                         sLastNotifiedY = y;
@@ -1181,6 +1192,8 @@ public final class PortalSystemModule {
         sDragActive = false;
         sDragStartX = -1f;
         sDragStartY = -1f;
+        sDualEdgeTrigger.reset();
+        // Retain the physical side through the return-to-flat animation.
         sCurrentState = 0;
         sTargetProgress = 0f;
         startTicker();
@@ -1190,6 +1203,7 @@ public final class PortalSystemModule {
                 sProgress = 0f;
                 sTargetProgress = 0f;
                 applyTaskProgress(0f);
+                sActiveTriggerPosition = null;
                 if (sWallpaperSurface != null) {
                     removeSurface(sWallpaperSurface);
                     sWallpaperSurface = null;
@@ -2182,6 +2196,9 @@ public final class PortalSystemModule {
             return;
         }
         final Context context = sSystemContext;
+        final String triggerPosition = sTriggerPosition;
+        final boolean dualEdge = "both".equals(triggerPosition);
+        final String activeEdge = dualEdge ? sActiveTriggerPosition : null;
         sNotifyExecutor.execute(() -> {
             try {
                 // Send drag state to SystemUI Overlay only (no need to wake HyperPortal app)
@@ -2197,7 +2214,10 @@ public final class PortalSystemModule {
                         b.putExtra("state", state);
                         b.putExtra("x", x);
                         b.putExtra("y", y);
-                        b.putExtra("position", sTriggerPosition);
+                        b.putExtra("position", triggerPosition);
+                        if (dualEdge) {
+                            b.putExtra("active_edge", activeEdge == null ? "" : activeEdge);
+                        }
                         b.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                         if (Build.VERSION.SDK_INT >= 29) {
                             b.addFlags(0x01000000); // Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND
@@ -2215,7 +2235,10 @@ public final class PortalSystemModule {
                 shadowBroadcast.putExtra("state", state);
                 shadowBroadcast.putExtra("x", x);
                 shadowBroadcast.putExtra("y", y);
-                shadowBroadcast.putExtra("position", sTriggerPosition);
+                shadowBroadcast.putExtra("position", dualEdge && activeEdge != null ? activeEdge : triggerPosition);
+                if (dualEdge) {
+                    shadowBroadcast.putExtra("active_edge", activeEdge == null ? "" : activeEdge);
+                }
                 shadowBroadcast.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 if (Build.VERSION.SDK_INT >= 29) {
                     shadowBroadcast.addFlags(0x01000000);
@@ -2350,6 +2373,10 @@ public final class PortalSystemModule {
                         }
                         String pos = intent.getStringExtra("trigger_position");
                         if (pos != null) {
+                            if (!pos.equals(sTriggerPosition)) {
+                                sActiveTriggerPosition = null;
+                                sDualEdgeTrigger.reset();
+                            }
                             sTriggerPosition = pos;
                             log(PortalLog.INFO, TAG, "trigger position updated: " + sTriggerPosition);
                         }
@@ -2413,6 +2440,10 @@ public final class PortalSystemModule {
                     }
                     String pos = res.getString("trigger_position");
                     if (pos != null) {
+                        if (!pos.equals(sTriggerPosition)) {
+                            sActiveTriggerPosition = null;
+                            sDualEdgeTrigger.reset();
+                        }
                         sTriggerPosition = pos;
                         log(PortalLog.INFO, TAG, "trigger position queried: " + sTriggerPosition);
                     }
@@ -2631,11 +2662,14 @@ public final class PortalSystemModule {
         // 2. 2D scale and position:
         // Subtle 5% scale down, floating like a card
         float scale = 1.0f - 0.05f * progress;
-        boolean isRight = "right".equals(sTriggerPosition);
+        boolean isRight = "right".equals(sTriggerPosition)
+                || ("both".equals(sTriggerPosition) && "right".equals(sActiveTriggerPosition));
+        boolean isLeft = "both".equals(sTriggerPosition) && "left".equals(sActiveTriggerPosition);
+        boolean isSide = isRight || isLeft;
         float x;
         float y;
-        if (isRight) {
-            x = -dp(14) * progress;
+        if (isSide) {
+            x = (isLeft ? dp(14) : -dp(14)) * progress;
             y = (height - height * scale) / 2.0f;
         } else {
             x = (width - width * scale) / 2.0f;
@@ -2656,10 +2690,10 @@ public final class PortalSystemModule {
         try {
             float[] rotDegrees;
             float[] centerOffsets;
-            if (isRight) {
-                float yawRad = (float) Math.toRadians(12.5f * progress);
+            if (isSide) {
+                float yawRad = (float) Math.toRadians((isLeft ? -12.5f : 12.5f) * progress);
                 rotDegrees = new float[]{0f, yawRad, 0f};
-                centerOffsets = new float[]{-width / 2.0f, 0f};
+                centerOffsets = new float[]{(isLeft ? width / 2.0f : -width / 2.0f), 0f};
             } else {
                 float pitchRad = (float) Math.toRadians(-12.5f * progress);
                 rotDegrees = new float[]{pitchRad, 0f, 0f};

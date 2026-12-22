@@ -321,19 +321,22 @@ fun SettingsPage(bottomPadding: Dp) {
                         HyperPortalPreferences.setEdgeScrollMargin(context, rounded)
                     },
                 )
-                val positionItems = listOf("下侧（底部）", "右侧（边缘）", "顶部（超级岛）")
+                val positionItems = listOf("下侧（底部）", "右侧（边缘）", "双侧（边缘）", "顶部（超级岛）")
                 val selectedPositionIndex = when (triggerPosition) {
                     HyperPortalPreferences.POSITION_RIGHT -> 1
-                    HyperPortalPreferences.POSITION_TOP -> 2
+                    HyperPortalPreferences.POSITION_BOTH -> 2
+                    HyperPortalPreferences.POSITION_TOP -> 3
                     else -> 0
                 }
                 val isRight = triggerPosition == HyperPortalPreferences.POSITION_RIGHT
+                val isBoth = triggerPosition == HyperPortalPreferences.POSITION_BOTH
                 val isTop = triggerPosition == HyperPortalPreferences.POSITION_TOP
 
                 OverlayDropdownPreference(
                     title = "触发位置",
                     summary = when {
                         isTop -> "拖到超级岛并稍作停留展开应用条，停在两端可滚动；需要系统原生超级岛支持"
+                        isBoth -> "拖至左侧或右侧边缘展开应用列表，同一次拖拽可左右切换"
                         isRight -> "手指拖至屏幕右侧边缘触发倾斜与应用列表"
                         else -> "手指拖至屏幕底部触发倾斜与应用列表"
                     },
@@ -343,7 +346,8 @@ fun SettingsPage(bottomPadding: Dp) {
                     onSelectedIndexChange = { index ->
                         val newPos = when (index) {
                             1 -> HyperPortalPreferences.POSITION_RIGHT
-                            2 -> HyperPortalPreferences.POSITION_TOP
+                            2 -> HyperPortalPreferences.POSITION_BOTH
+                            3 -> HyperPortalPreferences.POSITION_TOP
                             else -> HyperPortalPreferences.POSITION_BOTTOM
                         }
                         triggerPosition = newPos
@@ -373,11 +377,15 @@ fun SettingsPage(bottomPadding: Dp) {
                     },
                 )
                 if (!isTop) SliderPreference(
-                    title = if (isRight) "右侧触发阈值" else "下侧触发阈值",
-                    summary = if (isRight) {
-                        "$triggerThreshold% 屏幕宽度 (手指拖至屏幕右侧 $triggerThreshold% 时触发倾斜与应用列表)"
-                    } else {
-                        "$triggerThreshold% 屏幕高度 (手指拖至屏幕下方 $triggerThreshold% 时触发倾斜与应用列表)"
+                    title = when {
+                        isRight -> "右侧触发阈值"
+                        isBoth -> "双侧触发阈值"
+                        else -> "下侧触发阈值"
+                    },
+                    summary = when {
+                        isRight -> "$triggerThreshold% 屏幕宽度 (手指拖至屏幕右侧 $triggerThreshold% 时触发倾斜与应用列表)"
+                        isBoth -> "$triggerThreshold% 屏幕宽度 (左、右边缘各约 ${100 - triggerThreshold}% 屏宽为触发区)"
+                        else -> "$triggerThreshold% 屏幕高度 (手指拖至屏幕下方 $triggerThreshold% 时触发倾斜与应用列表)"
                     },
                     value = triggerThreshold.toFloat(),
                     valueRange = 50f..95f,

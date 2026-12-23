@@ -113,7 +113,8 @@ final class ScreenRecViewCollector {
     private static final String[] IMAGE_HARD_BLACKLIST = {
             "avatar", "portrait", "head_img", "headimg", "user_head", "userhead",
             "wallpaper", "chat_bg", "chatbg", "status_bar", "nav_bar",
-            "lottie", "pagview", "svga"
+            "lottie", "pagview", "svga",
+            "pendantanim", "sgcover", "hotcover", "flowavatar", "danmaku"
     };
 
     /** Small-icon blacklist applied only when the view is smaller than SMALL_ICON_THRESHOLD_PX. */
@@ -129,7 +130,11 @@ final class ScreenRecViewCollector {
             "ScaleImageView", "TouchImageView", "GifImageView", "PhotoImageView",
             "AIOImageView", "BubbleImageView", "RoundImageView", "RoundedImageView",
             "AsyncImageView", "NetworkImageView", "GlideImageView", "CoolapkImageView",
-            "MatrixImageView", "ShapeableImageView"
+            "MatrixImageView", "ShapeableImageView",
+            // From ColorOS 17 DirectService.db liveExtraction / extractImageRuleV4
+            "NoteXYImageView", "CommentSinglePictureView", "SmartImageView",
+            "CoverImageView", "RemoteImageView", "ImEmojiImageView",
+            "KwaiImageView", "XYImageView", "FeedItemPicView", "RoundCornerGifView"
     };
 
     private static final String[] VIEWER_CLASSES = {

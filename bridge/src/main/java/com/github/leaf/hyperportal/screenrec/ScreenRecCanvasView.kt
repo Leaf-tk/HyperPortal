@@ -7,12 +7,14 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.BlurMaskFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -20,7 +22,6 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
@@ -46,6 +47,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     enum class Mode { TEXT, CROP }
 
     interface Listener {
+        fun onSelectionStarted()
         fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean)
         fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF)
         fun onImageTapped(imageRect: RectF, screenRect: RectF)
@@ -70,14 +72,21 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private var blurAlpha: Float = 0f
     private var blurAnimator: ValueAnimator? = null
 
-    // Base matrix maps screenshot pixels -> view pixels at 1x zoom; viewMatrix adds pinch/pan.
+    // Base matrix maps screenshot pixels -> view pixels; userMatrix applies vertical lift-up avoidance.
     private val baseMatrix = Matrix()
     private val userMatrix = Matrix()
     private val totalMatrix = Matrix()
     private val inverseMatrix = Matrix()
-    private var currentScale = 1f
-    private val minScale = 1f
-    private val maxScale = 4f
+    private var liftOffsetY = 0f
+    private var maxLiftOffsetY = 0f
+    private var liftAnimator: ValueAnimator? = null
+    private var isLiftingCanvas = false
+    private var liftStartOffset = 0f
+    private val cardClipPath = Path()
+    private val liftBackdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(20, 22, 28)
+        style = Paint.Style.FILL
+    }
 
     // Hardware outer blur (Breeno SuperTextView style)
     private var blurNode: RenderNode? = null
@@ -157,51 +166,61 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = dp(2f)
     }
-    private val cropCornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    private val cropGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(95, 120, 175, 255)
         style = Paint.Style.STROKE
-        strokeWidth = dp(4f)
+        strokeWidth = dp(7f)
+        maskFilter = BlurMaskFilter(dp(4f), BlurMaskFilter.Blur.NORMAL)
+    }
+    private val cropHandleDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 32, 36, 46)
+        style = Paint.Style.FILL
+    }
+    private val cropHandleBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 255, 255, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.2f)
+    }
+    private val lassoHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(110, 125, 211, 252)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(12f)
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        maskFilter = BlurMaskFilter(dp(7f), BlurMaskFilter.Blur.NORMAL)
+    }
+    private val lassoCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(242, 255, 255, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(4.5f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
     private val tmpRect = RectF()
     private val tmpPts = FloatArray(2)
 
-    // Crop state (in screenshot pixel coordinates)
+    // Circle-to-select (freehand lasso + auto-snap box) state in screenshot coordinates
     private var cropRect: RectF? = null
-    private enum class CropDrag { NONE, NEW, MOVE, TL, TR, BL, BR }
+    private enum class CropDrag { NONE, LASSO, LEFT, RIGHT, TOP, BOTTOM }
     private var cropDragMode = CropDrag.NONE
-    private var cropStartX = 0f
-    private var cropStartY = 0f
     private var cropInitialRect = RectF()
+    private val lassoPath = Path()
+    private val lassoPoints = ArrayList<PointF>()
+    private var lastLassoX = 0f
+    private var lastLassoY = 0f
+    private var isDrawingLasso = false
+    private var lassoFadeAlpha = 0f
+    private var lassoSnapAnimator: ValueAnimator? = null
 
     // Touch / gesture state
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downViewX = 0f
     private var downViewY = 0f
     private var downTime = 0L
-    private var lastPanX = 0f
-    private var lastPanY = 0f
-    private var isPanning = false
-    private var multiTouchActive = false
     private var magnifier: Magnifier? = null
-    private val scaleDetector = ScaleGestureDetector(
-        context,
-        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val factor = detector.scaleFactor
-                val next = (currentScale * factor).coerceIn(minScale, maxScale)
-                val applied = next / currentScale
-                currentScale = next
-                userMatrix.postScale(applied, applied, detector.focusX, detector.focusY)
-                clampPan()
-                rebuildTotalMatrix()
-                invalidate()
-                return true
-            }
-        },
-    )
 
     init {
+        maxLiftOffsetY = dp(96f)
         setLayerType(LAYER_TYPE_HARDWARE, null)
         initScanShader()
         try {
@@ -309,22 +328,49 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
     }
 
+    fun setMaxLiftOffset(px: Float) {
+        maxLiftOffsetY = px.coerceAtLeast(dp(64f))
+        if (liftOffsetY > maxLiftOffsetY) {
+            setLiftOffset(maxLiftOffsetY)
+        }
+    }
+
+    private fun setLiftOffset(value: Float) {
+        liftOffsetY = value.coerceIn(0f, maxLiftOffsetY)
+        userMatrix.setTranslate(0f, -liftOffsetY)
+        rebuildTotalMatrix()
+        invalidate()
+    }
+
+    private fun animateLiftTo(target: Float) {
+        val clamped = target.coerceIn(0f, maxLiftOffsetY)
+        liftAnimator?.cancel()
+        if (abs(liftOffsetY - clamped) < 0.5f) {
+            setLiftOffset(clamped)
+            return
+        }
+        liftAnimator = ValueAnimator.ofFloat(liftOffsetY, clamped).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { setLiftOffset(it.animatedValue as Float) }
+            start()
+        }
+    }
+
     fun setMode(newMode: Mode) {
         if (mode == newMode) return
         mode = newMode
-        if (mode == Mode.TEXT) {
-            cropRect = null
-            listener?.onCropChanged(null, null)
-        } else {
-            // Default to a centered helpful crop box when switching to Crop mode.
-            val bmp = screenshot
-            if (bmp != null && cropRect == null) {
-                val w = bmp.width.toFloat()
-                val h = bmp.height.toFloat()
-                cropRect = RectF(w * 0.14f, h * 0.24f, w * 0.86f, h * 0.72f)
-                notifyCropChanged()
-            }
+        cropRect = null
+        lassoPath.reset()
+        lassoPoints.clear()
+        isDrawingLasso = false
+        lassoFadeAlpha = 0f
+        lassoSnapAnimator?.cancel()
+        cropDragMode = CropDrag.NONE
+        if (mode == Mode.CROP) {
+            animateLiftTo(0f)
         }
+        listener?.onCropChanged(null, null)
         contentPathDirty = true
         invalidate()
     }
@@ -395,6 +441,10 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         launchWaveAnimator = null
         blurAnimator?.cancel()
         blurAnimator = null
+        liftAnimator?.cancel()
+        liftAnimator = null
+        lassoSnapAnimator?.cancel()
+        lassoSnapAnimator = null
         try {
             magnifier?.dismiss()
         } catch (_: Throwable) {
@@ -436,27 +486,6 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         totalMatrix.set(baseMatrix)
         totalMatrix.postConcat(userMatrix)
         totalMatrix.invert(inverseMatrix)
-    }
-
-    private fun clampPan() {
-        val bmp = screenshot ?: return
-        if (currentScale <= 1.001f) {
-            userMatrix.reset()
-            currentScale = 1f
-            return
-        }
-        val mapped = RectF(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
-        baseMatrix.mapRect(mapped)
-        userMatrix.mapRect(mapped)
-        var fixX = 0f
-        var fixY = 0f
-        if (mapped.left > 0f) fixX = -mapped.left
-        else if (mapped.right < width) fixX = width - mapped.right
-        if (mapped.top > 0f) fixY = -mapped.top
-        else if (mapped.bottom < height) fixY = height - mapped.bottom
-        if (fixX != 0f || fixY != 0f) {
-            userMatrix.postTranslate(fixX, fixY)
-        }
     }
 
     private fun rebuildBlurNode() {
@@ -559,18 +588,40 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         val bmp = screenshot ?: return
         if (bmp.isRecycled) return
 
-        // 1. Frozen screenshot
+        // 1. Dark backdrop visible when canvas is lifted upward to clear bottom dock
+        if (liftOffsetY > 0.5f) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), liftBackdropPaint)
+        }
+
+        // Frozen screenshot (clipped with rounded corners while lifted)
         canvas.save()
         canvas.concat(totalMatrix)
+        if (liftOffsetY > 0.5f) {
+            val cr = dp(22f)
+            cardClipPath.reset()
+            cardClipPath.addRoundRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), cr, cr, Path.Direction.CW)
+            canvas.clipPath(cardClipPath)
+        }
         canvas.drawBitmap(bmp, 0f, 0f, null)
 
-        // 2. Breeno-style outer light blur outside recognized text/QR or crop box
+        // 2. Breeno-style outer light blur outside recognized text/QR or circled box
         val shouldShowBlur = (mode == Mode.CROP && cropRect != null) || (blurAlpha > 0.01f && !contentPath.isEmpty)
         rebuildContentPathIfNeeded()
-        if (shouldShowBlur && !contentPath.isEmpty) {
+        if (mode == Mode.CROP) {
+            if (cropRect != null && !contentPath.isEmpty) {
+                canvas.save()
+                canvas.clipOutPath(contentPath)
+                outerDimPaint.alpha = if (isNightMode) 96 else 64
+                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+                canvas.restore()
+            } else {
+                outerDimPaint.alpha = if (isNightMode) 84 else 52
+                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+            }
+        } else if (shouldShowBlur && !contentPath.isEmpty) {
             canvas.save()
             // Synchronize outer blur reveal radially behind the Flyme expanding wavefront.
-            if (mode == Mode.TEXT && launchWaveActive && launchWaveProgress < 0.999f) {
+            if (launchWaveActive && launchWaveProgress < 0.999f) {
                 val rNorm = 0.05f + 1.43f * launchWaveProgress
                 val cx = bmp.width * 0.5f
                 val cy = bmp.height * 0.5f
@@ -582,21 +633,13 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
             canvas.clipOutPath(contentPath)
             val node = blurNode
-            val alpha = if (mode == Mode.CROP) 1f else blurAlpha
             if (node != null && canvas.isHardwareAccelerated) {
-                node.alpha = alpha
+                node.alpha = blurAlpha
                 canvas.drawRenderNode(node)
             }
-            outerDimPaint.alpha = if (mode == Mode.CROP) {
-                if (isNightMode) 96 else 72
-            } else {
-                ((if (isNightMode) 48 else 26) * alpha).toInt()
-            }
+            outerDimPaint.alpha = ((if (isNightMode) 48 else 26) * blurAlpha).toInt()
             canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
             canvas.restore()
-        } else if (mode == Mode.CROP) {
-            outerDimPaint.alpha = if (isNightMode) 92 else 68
-            canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
         }
 
         // 3. Detected images, merged text highlights & entities (TEXT mode)
@@ -650,8 +693,15 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 drawQrCornerFrame(canvas, hit.bounds)
             }
         } else {
-            // 5. Crop frame
+            // 5. Snapped circle-to-select frame + freehand glowing lasso stroke
             cropRect?.let { drawCropFrame(canvas, it) }
+            if ((isDrawingLasso || lassoFadeAlpha > 0.01f) && !lassoPath.isEmpty) {
+                val a = if (isDrawingLasso) 1f else lassoFadeAlpha
+                lassoHaloPaint.alpha = (110 * a).toInt()
+                lassoCorePaint.alpha = (242 * a).toInt()
+                canvas.drawPath(lassoPath, lassoHaloPaint)
+                canvas.drawPath(lassoPath, lassoCorePaint)
+            }
         }
         canvas.restore()
 
@@ -723,57 +773,34 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     }
 
     private fun drawCropFrame(canvas: Canvas, r: RectF) {
-        val radius = dp(12f)
+        val radius = dp(14f)
+        canvas.drawRoundRect(r, radius, radius, cropGlowPaint)
         canvas.drawRoundRect(r, radius, radius, cropStrokePaint)
-        val len = dp(20f).coerceAtMost(min(r.width(), r.height()) * 0.4f)
-        // TL
-        canvas.drawLine(r.left, r.top + len, r.left, r.top, cropCornerPaint)
-        canvas.drawLine(r.left, r.top, r.left + len, r.top, cropCornerPaint)
-        // TR
-        canvas.drawLine(r.right - len, r.top, r.right, r.top, cropCornerPaint)
-        canvas.drawLine(r.right, r.top, r.right, r.top + len, cropCornerPaint)
-        // BL
-        canvas.drawLine(r.left, r.bottom - len, r.left, r.bottom, cropCornerPaint)
-        canvas.drawLine(r.left, r.bottom, r.left + len, r.bottom, cropCornerPaint)
-        // BR
-        canvas.drawLine(r.right - len, r.bottom, r.right, r.bottom, cropCornerPaint)
-        canvas.drawLine(r.right, r.bottom, r.right, r.bottom - len, cropCornerPaint)
+
+        // Subtle ColorOS 17 midpoint pill handles on all 4 edges
+        val halfLen = dp(7f)
+        val halfThick = dp(2.2f)
+        val pillR = halfThick
+        val cx = r.centerX()
+        val cy = r.centerY()
+        // Left & Right
+        tmpRect.set(r.left - halfThick, cy - halfLen, r.left + halfThick, cy + halfLen)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleDotPaint)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleBorderPaint)
+        tmpRect.set(r.right - halfThick, cy - halfLen, r.right + halfThick, cy + halfLen)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleDotPaint)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleBorderPaint)
+        // Top & Bottom
+        tmpRect.set(cx - halfLen, r.top - halfThick, cx + halfLen, r.top + halfThick)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleDotPaint)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleBorderPaint)
+        tmpRect.set(cx - halfLen, r.bottom - halfThick, cx + halfLen, r.bottom + halfThick)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleDotPaint)
+        canvas.drawRoundRect(tmpRect, pillR, pillR, cropHandleBorderPaint)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
-
-        if (event.pointerCount >= 2) {
-            if (!multiTouchActive) {
-                multiTouchActive = true
-                if (selectionEngine.isCapturing) {
-                    selectionEngine.cancelGesture(restoreSnapshot = true)
-                    hideMagnifier()
-                    invalidate()
-                }
-                lastPanX = focusX(event)
-                lastPanY = focusY(event)
-            } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                val fx = focusX(event)
-                val fy = focusY(event)
-                userMatrix.postTranslate(fx - lastPanX, fy - lastPanY)
-                lastPanX = fx
-                lastPanY = fy
-                clampPan()
-                rebuildTotalMatrix()
-                invalidate()
-            }
-            return true
-        }
-
-        if (multiTouchActive) {
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                multiTouchActive = false
-            }
-            return true
-        }
-
         return if (mode == Mode.TEXT) handleTextTouch(event) else handleCropTouch(event)
     }
 
@@ -785,10 +812,9 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 downViewX = event.x
                 downViewY = event.y
-                lastPanX = event.x
-                lastPanY = event.y
                 downTime = event.eventTime
-                isPanning = false
+                liftStartOffset = liftOffsetY
+                isLiftingCanvas = false
 
                 // Direct swipe-to-select (no long press)
                 if (selectionEngine.onDown(ix, iy)) {
@@ -796,6 +822,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                         selectedImageIndex = -1
                         contentPathDirty = true
                     }
+                    listener?.onSelectionStarted()
                     showMagnifier(event.x, event.y)
                     invalidate()
                     return true
@@ -811,17 +838,13 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     showMagnifier(event.x, event.y)
                     return true
                 }
-                if (currentScale > 1.01f) {
-                    val dist = hypot(event.x - downViewX, event.y - downViewY)
-                    if (isPanning || dist > touchSlop) {
-                        isPanning = true
-                        userMatrix.postTranslate(event.x - lastPanX, event.y - lastPanY)
-                        lastPanX = event.x
-                        lastPanY = event.y
-                        clampPan()
-                        rebuildTotalMatrix()
-                        invalidate()
-                    }
+                val dx = abs(event.x - downViewX)
+                val dy = abs(event.y - downViewY)
+                if (isLiftingCanvas || (dy > touchSlop && dy >= dx * 0.8f)) {
+                    isLiftingCanvas = true
+                    liftAnimator?.cancel()
+                    setLiftOffset(liftStartOffset + (downViewY - event.y))
+                    return true
                 }
                 return true
             }
@@ -834,6 +857,11 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     return true
                 }
                 hideMagnifier()
+                if (isLiftingCanvas) {
+                    isLiftingCanvas = false
+                    animateLiftTo(if (liftOffsetY >= maxLiftOffsetY * 0.30f) maxLiftOffsetY else 0f)
+                    return true
+                }
                 val duration = event.eventTime - downTime
                 val moved = hypot(event.x - downViewX, event.y - downViewY)
                 if (event.actionMasked == MotionEvent.ACTION_UP && duration < 220L && moved < touchSlop * 1.4f) {
@@ -848,7 +876,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                         invalidate()
                         return true
                     }
-                    // Check detected image tap next (pops image menu without switching to Crop mode)
+                    // Check detected image tap next (pops image menu without switching to Circle mode)
                     val imgIdx = detectedImages.indexOfFirst { it.contains(ix, iy) }
                     if (imgIdx >= 0) {
                         if (selectionEngine.hasSelection()) {
@@ -885,98 +913,211 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private fun handleCropTouch(event: MotionEvent): Boolean {
         val bmp = screenshot ?: return false
         val imgPt = mapToImage(event.x, event.y)
-        val ix = imgPt[0].coerceIn(0f, bmp.width.toFloat())
-        val iy = imgPt[1].coerceIn(0f, bmp.height.toFloat())
-        val handleRadius = dp(28f) / max(0.25f, totalMatrixScale())
+        val maxW = bmp.width.toFloat()
+        val maxH = bmp.height.toFloat()
+        val ix = imgPt[0].coerceIn(0f, maxW)
+        val iy = imgPt[1].coerceIn(0f, maxH)
+        val handleRadius = dp(22f) / max(0.25f, totalMatrixScale())
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                cropStartX = ix
-                cropStartY = iy
-                val r = cropRect
-                cropDragMode = if (r != null) {
-                    cropInitialRect.set(r)
-                    when {
-                        hypot(ix - r.left, iy - r.top) <= handleRadius -> CropDrag.TL
-                        hypot(ix - r.right, iy - r.top) <= handleRadius -> CropDrag.TR
-                        hypot(ix - r.left, iy - r.bottom) <= handleRadius -> CropDrag.BL
-                        hypot(ix - r.right, iy - r.bottom) <= handleRadius -> CropDrag.BR
-                        r.contains(ix, iy) -> CropDrag.MOVE
-                        else -> CropDrag.NEW
+                lassoSnapAnimator?.cancel()
+                val existing = cropRect
+                if (existing != null) {
+                    cropInitialRect.set(existing)
+                    val edgeMode = when {
+                        hypot(ix - existing.left, iy - existing.centerY()) <= handleRadius -> CropDrag.LEFT
+                        hypot(ix - existing.right, iy - existing.centerY()) <= handleRadius -> CropDrag.RIGHT
+                        hypot(ix - existing.centerX(), iy - existing.top) <= handleRadius -> CropDrag.TOP
+                        hypot(ix - existing.centerX(), iy - existing.bottom) <= handleRadius -> CropDrag.BOTTOM
+                        else -> CropDrag.NONE
                     }
-                } else {
-                    CropDrag.NEW
+                    if (edgeMode != CropDrag.NONE) {
+                        cropDragMode = edgeMode
+                        return true
+                    }
                 }
-                if (cropDragMode == CropDrag.NEW) {
-                    cropRect = RectF(ix, iy, ix, iy)
-                    contentPathDirty = true
-                }
+                // Start a fresh freehand circle-to-select lasso
+                cropDragMode = CropDrag.LASSO
+                isDrawingLasso = true
+                cropRect = null
+                lassoPath.reset()
+                lassoPath.moveTo(ix, iy)
+                lassoPoints.clear()
+                lassoPoints.add(PointF(ix, iy))
+                lastLassoX = ix
+                lastLassoY = iy
+                lassoFadeAlpha = 1f
+                contentPathDirty = true
+                listener?.onCropChanged(null, null)
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val r = cropRect ?: RectF().also { cropRect = it }
-                val dx = ix - cropStartX
-                val dy = iy - cropStartY
-                val maxW = bmp.width.toFloat()
-                val maxH = bmp.height.toFloat()
                 when (cropDragMode) {
-                    CropDrag.NEW -> r.set(
-                        min(cropStartX, ix),
-                        min(cropStartY, iy),
-                        max(cropStartX, ix),
-                        max(cropStartY, iy),
-                    )
-                    CropDrag.MOVE -> {
-                        val w = cropInitialRect.width()
-                        val h = cropInitialRect.height()
-                        val nl = (cropInitialRect.left + dx).coerceIn(0f, max(0f, maxW - w))
-                        val nt = (cropInitialRect.top + dy).coerceIn(0f, max(0f, maxH - h))
-                        r.set(nl, nt, nl + w, nt + h)
+                    CropDrag.LASSO -> {
+                        val midX = (lastLassoX + ix) * 0.5f
+                        val midY = (lastLassoY + iy) * 0.5f
+                        lassoPath.quadTo(lastLassoX, lastLassoY, midX, midY)
+                        lastLassoX = ix
+                        lastLassoY = iy
+                        lassoPoints.add(PointF(ix, iy))
+                        invalidate()
                     }
-                    CropDrag.TL -> r.set(
-                        min(ix, cropInitialRect.right - 24f),
-                        min(iy, cropInitialRect.bottom - 24f),
-                        cropInitialRect.right,
-                        cropInitialRect.bottom,
-                    )
-                    CropDrag.TR -> r.set(
-                        cropInitialRect.left,
-                        min(iy, cropInitialRect.bottom - 24f),
-                        max(ix, cropInitialRect.left + 24f),
-                        cropInitialRect.bottom,
-                    )
-                    CropDrag.BL -> r.set(
-                        min(ix, cropInitialRect.right - 24f),
-                        cropInitialRect.top,
-                        cropInitialRect.right,
-                        max(iy, cropInitialRect.top + 24f),
-                    )
-                    CropDrag.BR -> r.set(
-                        cropInitialRect.left,
-                        cropInitialRect.top,
-                        max(ix, cropInitialRect.left + 24f),
-                        max(iy, cropInitialRect.top + 24f),
-                    )
+                    CropDrag.LEFT -> {
+                        cropRect?.left = ix.coerceIn(0f, cropInitialRect.right - dp(48f))
+                        contentPathDirty = true
+                        invalidate()
+                    }
+                    CropDrag.RIGHT -> {
+                        cropRect?.right = ix.coerceIn(cropInitialRect.left + dp(48f), maxW)
+                        contentPathDirty = true
+                        invalidate()
+                    }
+                    CropDrag.TOP -> {
+                        cropRect?.top = iy.coerceIn(0f, cropInitialRect.bottom - dp(48f))
+                        contentPathDirty = true
+                        invalidate()
+                    }
+                    CropDrag.BOTTOM -> {
+                        cropRect?.bottom = iy.coerceIn(cropInitialRect.top + dp(48f), maxH)
+                        contentPathDirty = true
+                        invalidate()
+                    }
                     CropDrag.NONE -> return false
                 }
-                contentPathDirty = true
-                invalidate()
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                cropDragMode = CropDrag.NONE
-                val r = cropRect
-                if (r != null && (r.width() < 24f || r.height() < 24f)) {
-                    cropRect = null
+                if (cropDragMode == CropDrag.LASSO) {
+                    isDrawingLasso = false
+                    cropDragMode = CropDrag.NONE
+                    if (lassoPoints.size <= 1) {
+                        lassoFadeAlpha = 0f
+                        contentPathDirty = true
+                        listener?.onCropChanged(null, null)
+                        invalidate()
+                        return true
+                    }
+                    var minX = Float.MAX_VALUE
+                    var minY = Float.MAX_VALUE
+                    var maxX = -Float.MAX_VALUE
+                    var maxY = -Float.MAX_VALUE
+                    for (pt in lassoPoints) {
+                        if (pt.x < minX) minX = pt.x
+                        if (pt.y < minY) minY = pt.y
+                        if (pt.x > maxX) maxX = pt.x
+                        if (pt.y > maxY) maxY = pt.y
+                    }
+                    val rawBox = RectF(minX, minY, maxX, maxY)
+                    val snapped: RectF? = if (rawBox.width() < dp(20f) && rawBox.height() < dp(20f)) {
+                        // Short tap in circle mode: auto-box tapped detected image or text line
+                        val hitImg = detectedImages.firstOrNull { it.contains(ix, iy) }
+                        if (hitImg != null) {
+                            RectF(hitImg)
+                        } else {
+                            val hitLine = document.lines.firstOrNull { it.bounds.contains(ix, iy, dp(8f), dp(8f)) }
+                            hitLine?.let {
+                                val pad = dp(8f)
+                                RectF(
+                                    (it.bounds.left - pad).coerceAtLeast(0f),
+                                    (it.bounds.top - pad).coerceAtLeast(0f),
+                                    (it.bounds.right + pad).coerceAtMost(maxW),
+                                    (it.bounds.bottom + pad).coerceAtMost(maxH),
+                                )
+                            }
+                        }
+                    } else {
+                        snapLassoBox(rawBox, maxW, maxH)
+                    }
+                    cropRect = snapped
+                    contentPathDirty = true
+                    if (snapped != null) {
+                        lassoSnapAnimator?.cancel()
+                        lassoSnapAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
+                            duration = 220L
+                            interpolator = DecelerateInterpolator()
+                            addUpdateListener {
+                                lassoFadeAlpha = it.animatedValue as Float
+                                invalidate()
+                            }
+                            start()
+                        }
+                    } else {
+                        lassoFadeAlpha = 0f
+                    }
+                    notifyCropChanged()
+                    invalidate()
+                    return true
                 }
-                contentPathDirty = true
-                notifyCropChanged()
-                invalidate()
-                return true
+                if (cropDragMode != CropDrag.NONE) {
+                    cropDragMode = CropDrag.NONE
+                    contentPathDirty = true
+                    notifyCropChanged()
+                    invalidate()
+                    return true
+                }
+                return false
             }
         }
         return false
+    }
+
+    private fun snapLassoBox(raw: RectF, maxW: Float, maxH: Float): RectF {
+        val rawArea = (raw.width() * raw.height()).coerceAtLeast(1f)
+        // 1. Prefer snapping cleanly to an enclosed detected image.
+        var bestImg: RectF? = null
+        var bestScore = 0f
+        for (img in detectedImages) {
+            val l = max(raw.left, img.left)
+            val t = max(raw.top, img.top)
+            val r = min(raw.right, img.right)
+            val b = min(raw.bottom, img.bottom)
+            if (r <= l || b <= t) continue
+            val interArea = (r - l) * (b - t)
+            val imgArea = (img.width() * img.height()).coerceAtLeast(1f)
+            val ratio = interArea / min(imgArea, rawArea)
+            if (ratio >= 0.55f && imgArea <= rawArea * 2.2f && ratio > bestScore) {
+                bestScore = ratio
+                bestImg = img
+            }
+        }
+        if (bestImg != null) {
+            return RectF(bestImg)
+        }
+
+        // 2. Otherwise pad slightly and snap to enclosed text lines without ballooning.
+        val pad = dp(6f)
+        val out = RectF(raw.left - pad, raw.top - pad, raw.right + pad, raw.bottom + pad)
+        val maxExpandW = raw.width().coerceAtLeast(dp(44f)) * 1.6f
+        val maxExpandH = raw.height().coerceAtLeast(dp(44f)) * 1.6f
+        for (line in document.lines) {
+            if (out.contains(line.bounds.centerX, line.bounds.centerY)) {
+                val candL = min(out.left, line.bounds.left - pad)
+                val candT = min(out.top, line.bounds.top - pad)
+                val candR = max(out.right, line.bounds.right + pad)
+                val candB = max(out.bottom, line.bounds.bottom + pad)
+                if ((candR - candL) <= maxExpandW && (candB - candT) <= maxExpandH) {
+                    out.set(candL, candT, candR, candB)
+                }
+            }
+        }
+        val minSize = dp(44f)
+        if (out.width() < minSize) {
+            val cx = out.centerX()
+            out.left = cx - minSize * 0.5f
+            out.right = cx + minSize * 0.5f
+        }
+        if (out.height() < minSize) {
+            val cy = out.centerY()
+            out.top = cy - minSize * 0.5f
+            out.bottom = cy + minSize * 0.5f
+        }
+        out.left = out.left.coerceIn(0f, max(0f, maxW - minSize))
+        out.top = out.top.coerceIn(0f, max(0f, maxH - minSize))
+        out.right = out.right.coerceIn(out.left + minSize, maxW)
+        out.bottom = out.bottom.coerceIn(out.top + minSize, maxH)
+        return out
     }
 
     private fun showMagnifier(viewX: Float, viewY: Float) {
@@ -1027,18 +1168,6 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         val vals = FloatArray(9)
         totalMatrix.getValues(vals)
         return abs(vals[Matrix.MSCALE_X]).coerceAtLeast(0.1f)
-    }
-
-    private fun focusX(e: MotionEvent): Float {
-        var sum = 0f
-        for (i in 0 until e.pointerCount) sum += e.getX(i)
-        return sum / e.pointerCount
-    }
-
-    private fun focusY(e: MotionEvent): Float {
-        var sum = 0f
-        for (i in 0 until e.pointerCount) sum += e.getY(i)
-        return sum / e.pointerCount
     }
 
     companion object {

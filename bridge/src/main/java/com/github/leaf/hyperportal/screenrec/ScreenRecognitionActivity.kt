@@ -98,9 +98,15 @@ class ScreenRecognitionActivity : Activity() {
             setRecognizing(true)
             startLaunchExpandAnimation()
             listener = object : ScreenRecCanvasView.Listener {
+                override fun onSelectionStarted() {
+                    activeImageRect = null
+                    menuOverlay.setTextSelectionActive(true)
+                }
+
                 override fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean) {
                     activeImageRect = null
                     lastAnchor = screenAnchor
+                    menuOverlay.setTextSelectionActive(selectedText.isNotEmpty())
                     val match = resolveSmartMatch(selectedText)
                     menuOverlay.showTextMenu(selectedText, screenAnchor, allSelected, match)
                 }
@@ -108,12 +114,14 @@ class ScreenRecognitionActivity : Activity() {
                 override fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF) {
                     activeImageRect = null
                     activeQrHit = hit
+                    menuOverlay.setTextSelectionActive(false)
                     menuOverlay.showQrCard(hit)
                 }
 
                 override fun onImageTapped(imageRect: RectF, screenRect: RectF) {
                     activeQrHit = null
                     activeImageRect = imageRect
+                    menuOverlay.setTextSelectionActive(false)
                     menuOverlay.showImageMenu(screenRect)
                 }
 
@@ -124,6 +132,7 @@ class ScreenRecognitionActivity : Activity() {
 
                 override fun onBlankTap() {
                     activeImageRect = null
+                    menuOverlay.setTextSelectionActive(false)
                     menuOverlay.hideQrCard()
                     menuOverlay.hideFloatingMenu()
                 }
@@ -154,6 +163,7 @@ class ScreenRecognitionActivity : Activity() {
                 safeBottomPx = bmp.height - bars.bottom.coerceAtLeast(0)
             }
             menuOverlay.applySafeInsets(bars.top, bars.bottom)
+            canvasView.setMaxLiftOffset(bars.bottom + resources.displayMetrics.density * 78f)
             insets
         }
         setContentView(root)
@@ -296,15 +306,15 @@ class ScreenRecognitionActivity : Activity() {
         override fun onSwitchMode(mode: ScreenRecCanvasView.Mode) {
             canvasView.setMode(mode)
             menuOverlay.updateModeTabs(mode)
-            if (mode == ScreenRecCanvasView.Mode.CROP) {
-                menuOverlay.setStatus("框图模式 · 拖动调整区域")
-            } else {
-                menuOverlay.setStatus(null)
+            menuOverlay.setStatus(null)
+            if (mode == ScreenRecCanvasView.Mode.TEXT) {
+                val sel = canvasView.getSelectedText()
+                menuOverlay.setTextSelectionActive(sel.isNotEmpty())
                 menuOverlay.showTextMenu(
-                    canvasView.getSelectedText(),
+                    sel,
                     lastAnchor,
                     canvasView.isAllSelected(),
-                    resolveSmartMatch(canvasView.getSelectedText()),
+                    resolveSmartMatch(sel),
                 )
             }
         }

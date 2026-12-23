@@ -21,13 +21,13 @@ import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import com.github.leaf.hyperportal.util.QrCodeScanner
 
 /**
- * Minimalist ColorOS 17 + Flyme Aicy overlay controls for full-screen recognition:
- * - Top-right ONLY: single circular close (×) icon button.
- * - Bottom floating pill dock: circular crop toggle + [分词文本] [提取文字] [识图] [保存截图] [翻译].
- * - Transient status pill above bottom dock (hidden automatically once recognition finishes).
- * - Context-sensitive swap to Flyme multi-segment text preview bar when text is selected,
- *   or QR result card when a QR badge is tapped.
- * - Floating capsule anchored near selected text / tapped image / crop box.
+ * ColorOS 17 + Flyme Aicy minimalist overlay controls for full-screen recognition:
+ * - Idle TEXT mode: single top-right circular close (×) button + bottom floating pill dock
+ *   (circular lasso toggle + [分词文本] [提取文字] [识图] [保存截图] [翻译]).
+ * - Active text selection focus mode: hides dock, status pill, and preview bar — keeps ONLY
+ *   the top-right circular (×) button + pure-icon floating action capsule (+ smart chip if matched).
+ * - Circle-to-select (CROP) mode: hides top-right (×) and bottom dock — keeps ONLY a bottom-left
+ *   [× 关闭圈选] pill + pure-icon floating action capsule once a circle/snap box is formed.
  */
 class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
@@ -67,7 +67,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val stroke: Int,
         val textPrimary: Int,
         val textSecondary: Int,
-        val divider: Int,
         val accent: Int,
         val accentText: Int,
         val secondaryBtnBg: Int,
@@ -79,13 +78,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         return if (isNight) {
             Palette(
                 isNight = true,
-                surface = Color.argb(235, 32, 36, 46),
-                closeSurface = Color.argb(204, 36, 40, 51),
+                surface = Color.argb(236, 32, 36, 46),
+                closeSurface = Color.argb(208, 36, 40, 51),
                 statusSurface = Color.argb(214, 28, 32, 42),
                 stroke = Color.argb(40, 255, 255, 255),
                 textPrimary = Color.WHITE,
                 textSecondary = Color.argb(186, 218, 224, 238),
-                divider = Color.argb(38, 255, 255, 255),
                 accent = Color.argb(255, 56, 130, 246),
                 accentText = Color.WHITE,
                 secondaryBtnBg = Color.argb(42, 255, 255, 255),
@@ -93,13 +91,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         } else {
             Palette(
                 isNight = false,
-                surface = Color.argb(245, 255, 255, 255),
+                surface = Color.argb(246, 255, 255, 255),
                 closeSurface = Color.argb(242, 255, 255, 255),
                 statusSurface = Color.argb(232, 255, 255, 255),
                 stroke = Color.argb(26, 0, 0, 0),
                 textPrimary = Color.argb(255, 24, 28, 36),
                 textSecondary = Color.argb(255, 92, 100, 114),
-                divider = Color.argb(26, 0, 0, 0),
                 accent = Color.argb(255, 41, 121, 255),
                 accentText = Color.WHITE,
                 secondaryBtnBg = Color.argb(20, 0, 0, 0),
@@ -114,7 +111,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private var insetTop = 0
     private var insetBottom = 0
 
-    // Top-right ONLY close button
+    // Top-right ONLY close button (hidden in circle-to-select mode)
     private val closeIconBtn: ImageView
 
     // Transient status pill above bottom dock
@@ -127,17 +124,16 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private val dockPills = ArrayList<DockPill>()
     private val dockExtractLabel: TextView
 
-    // Floating menu group (smart chip + capsule)
+    // Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
+    private val closeCirclePill: LinearLayout
+    private val closeCircleIcon: ImageView
+    private val closeCircleLabel: TextView
+
+    // Floating pure-icon capsule menu group (smart chip + icon row)
     private val floatingGroup: LinearLayout
     private val smartChip: TextView
     private val menuScroll: HorizontalScrollView
     private val menuRow: LinearLayout
-
-    // Bottom Flyme-style multi-segment preview bar
-    private val previewBar: LinearLayout
-    private val previewText: TextView
-    private val previewCount: TextView
-    private val clearBtn: TextView
 
     // QR card
     private val qrCard: LinearLayout
@@ -151,7 +147,9 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var activeSmartMatch: SmartActionMatcher.MatchResult? = null
     private var isAllSelected: Boolean = false
+    private var textSelectionActive: Boolean = false
     private var currentMode: ScreenRecCanvasView.Mode = ScreenRecCanvasView.Mode.TEXT
+    private var lastStatusMessage: String? = "识屏中…"
 
     private data class DockPill(
         val container: LinearLayout,
@@ -163,13 +161,14 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
 
-        // 1. Single top-right circular close button (ColorOS 17 reference)
+        // 1. Single top-right circular close button
         closeIconBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_close)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
             elevation = dp(6f).toFloat()
             contentDescription = "关闭"
+            tooltipText = "关闭"
             setOnClickListener { callbacks?.onClose() }
         }
         addView(
@@ -187,7 +186,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             elevation = dp(4f).toFloat()
-            text = "识屏中…"
+            text = lastStatusMessage
         }
         addView(
             statusPill,
@@ -210,19 +209,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
 
         dockCropBtn = ImageView(context).apply {
-            setImageResource(R.drawable.ic_screenrec_crop)
+            setImageResource(R.drawable.ic_screenrec_lasso)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
             elevation = dp(6f).toFloat()
-            contentDescription = "框图"
-            setOnClickListener {
-                val target = if (currentMode == ScreenRecCanvasView.Mode.CROP) {
-                    ScreenRecCanvasView.Mode.TEXT
-                } else {
-                    ScreenRecCanvasView.Mode.CROP
-                }
-                callbacks?.onSwitchMode(target)
-            }
+            contentDescription = "圈选"
+            tooltipText = "圈选"
+            setOnClickListener { callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.CROP) }
         }
         bottomDockRow.addView(
             dockCropBtn,
@@ -256,7 +249,45 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             },
         )
 
-        // 4. Floating capsule menu
+        // 4. Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
+        closeCirclePill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), 0, dp(16f), 0)
+            elevation = dp(6f).toFloat()
+            visibility = GONE
+            setOnClickListener { callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.TEXT) }
+        }
+        closeCircleIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_screenrec_close)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        closeCircleLabel = TextView(context).apply {
+            text = "关闭圈选"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        closeCirclePill.addView(closeCircleIcon, LinearLayout.LayoutParams(dp(16f), dp(16f)))
+        closeCirclePill.addView(
+            closeCircleLabel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { leftMargin = dp(6f) },
+        )
+        addView(
+            closeCirclePill,
+            LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(42f),
+                Gravity.BOTTOM or Gravity.START,
+            ).apply {
+                leftMargin = dp(16f)
+                bottomMargin = dp(14f)
+            },
+        )
+
+        // 5. Floating pure-icon capsule menu
         floatingGroup = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -304,62 +335,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START,
             ),
-        )
-
-        // 5. Bottom multi-segment preview bar (Flyme style)
-        previewBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            elevation = dp(10f).toFloat()
-            setPadding(dp(14f), dp(10f), dp(10f), dp(10f))
-            visibility = GONE
-        }
-        val textCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        previewText = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        previewCount = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(0, dp(2f), 0, 0)
-        }
-        textCol.addView(previewText)
-        textCol.addView(previewCount)
-        previewBar.addView(
-            textCol,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-
-        clearBtn = TextView(context).apply {
-            text = "清空"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
-            setOnClickListener { callbacks?.onClearSelection() }
-        }
-        previewBar.addView(
-            clearBtn,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                leftMargin = dp(8f)
-            },
-        )
-        addView(
-            previewBar,
-            LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM,
-            ).apply {
-                leftMargin = dp(14f)
-                rightMargin = dp(14f)
-                bottomMargin = dp(14f)
-            },
         )
 
         // 6. QR code popup card
@@ -473,18 +448,17 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             pill.icon.setColorFilter(p.textPrimary)
             pill.label.setTextColor(p.textPrimary)
         }
-        styleCropToggle()
+        dockCropBtn.background = circleBg(p.surface, p.stroke)
+        dockCropBtn.setColorFilter(p.textPrimary)
+
+        closeCirclePill.background = pillBg(p.surface, dp(21f).toFloat(), p.stroke)
+        closeCircleIcon.setColorFilter(p.textPrimary)
+        closeCircleLabel.setTextColor(p.textPrimary)
 
         smartChip.background = pillBg(p.accent, dp(18f).toFloat(), Color.argb(55, 255, 255, 255))
         smartChip.setTextColor(p.accentText)
 
-        menuScroll.background = pillBg(p.surface, dp(22f).toFloat(), p.stroke)
-
-        previewBar.background = pillBg(p.surface, dp(18f).toFloat(), p.stroke)
-        previewText.setTextColor(p.textPrimary)
-        previewCount.setTextColor(p.textSecondary)
-        clearBtn.background = pillBg(p.secondaryBtnBg, dp(16f).toFloat(), Color.TRANSPARENT)
-        clearBtn.setTextColor(p.textPrimary)
+        menuScroll.background = pillBg(p.surface, dp(24f).toFloat(), p.stroke)
 
         qrCard.background = pillBg(p.surface, dp(18f).toFloat(), p.stroke)
         qrTitle.setTextColor(p.textSecondary)
@@ -497,46 +471,37 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun styleCropToggle() {
-        val p = palette
-        if (currentMode == ScreenRecCanvasView.Mode.CROP) {
-            dockCropBtn.background = circleBg(p.accent, Color.TRANSPARENT)
-            dockCropBtn.setColorFilter(p.accentText)
-        } else {
-            dockCropBtn.background = circleBg(p.surface, p.stroke)
-            dockCropBtn.setColorFilter(p.textPrimary)
-        }
-    }
-
     fun applySafeInsets(top: Int, bottom: Int) {
         insetTop = top
         insetBottom = bottom
         (closeIconBtn.layoutParams as LayoutParams).topMargin = top + dp(10f)
         (bottomDockScroll.layoutParams as LayoutParams).bottomMargin = bottom + dp(10f)
+        (closeCirclePill.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
         (statusPill.layoutParams as LayoutParams).bottomMargin = bottom + dp(68f)
-        (previewBar.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
         (qrCard.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
         requestLayout()
     }
 
     fun setStatus(message: String?) {
-        if (message.isNullOrBlank()) {
-            statusPill.visibility = GONE
-        } else {
-            statusPill.text = message
-            statusPill.visibility = VISIBLE
-        }
+        lastStatusMessage = message
+        updateChromeVisibility()
+    }
+
+    fun setTextSelectionActive(active: Boolean) {
+        if (textSelectionActive == active) return
+        textSelectionActive = active
+        updateChromeVisibility()
     }
 
     fun updateModeTabs(mode: ScreenRecCanvasView.Mode) {
         currentMode = mode
-        styleCropToggle()
         if (mode == ScreenRecCanvasView.Mode.CROP) {
-            previewBar.visibility = GONE
+            textSelectionActive = false
             qrCard.visibility = GONE
             smartChip.visibility = GONE
+            floatingGroup.visibility = GONE
         }
-        updateBottomBarVisibility()
+        updateChromeVisibility()
     }
 
     fun showTextMenu(
@@ -549,12 +514,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         dockExtractLabel.text = if (allSelected) "取消全选" else "提取文字"
         if (selectedText.isEmpty() || currentMode != ScreenRecCanvasView.Mode.TEXT) {
             floatingGroup.visibility = GONE
-            previewBar.visibility = GONE
             smartChip.visibility = GONE
             activeSmartMatch = null
-            updateBottomBarVisibility()
+            textSelectionActive = false
+            updateChromeVisibility()
             return
         }
+        textSelectionActive = true
         qrCard.visibility = GONE
         activeSmartMatch = smartMatch
         if (smartMatch != null) {
@@ -563,50 +529,50 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         } else {
             smartChip.visibility = GONE
         }
-        populateRow(
+        populateIconRow(
             listOf(
-                MenuItem("复制") { callbacks?.onCopyText() },
-                MenuItem("分词") { callbacks?.onBigBang() },
-                MenuItem(if (allSelected) "全不选" else "全选") { callbacks?.onToggleSelectAll() },
-                MenuItem("搜索") { callbacks?.onSearchText() },
-                MenuItem("分享") { callbacks?.onShareText() },
-                MenuItem("翻译") { callbacks?.onTranslateText() },
+                IconMenuItem(R.drawable.ic_screenrec_copy, "复制") { callbacks?.onCopyText() },
+                IconMenuItem(R.drawable.ic_screenrec_bigbang, "分词") { callbacks?.onBigBang() },
+                IconMenuItem(
+                    R.drawable.ic_screenrec_select_all,
+                    if (allSelected) "取消全选" else "全选",
+                    tintedAccent = allSelected,
+                ) { callbacks?.onToggleSelectAll() },
+                IconMenuItem(R.drawable.ic_screenrec_translate, "翻译") { callbacks?.onTranslateText() },
+                IconMenuItem(R.drawable.ic_screenrec_search_img, "搜索") { callbacks?.onSearchText() },
+                IconMenuItem(R.drawable.ic_screenrec_share, "分享") { callbacks?.onShareText() },
             ),
         )
-        previewText.text = selectedText
-        previewCount.text = "已选 ${selectedText.length} 字 · 可继续滑动多段拼接"
-        previewBar.visibility = VISIBLE
-        updateBottomBarVisibility()
-        positionFloatingGroup(anchor, reserveBottomBar = true)
+        updateChromeVisibility()
+        positionFloatingGroup(anchor, preferBelow = false)
     }
 
-    /** Shows the independent image action capsule for either a tapped detected image or a crop box. */
+    /** Shows the pure-icon action capsule for either a tapped image or a circled crop box. */
     fun showImageMenu(screenRect: RectF?) {
         if (screenRect == null) {
             floatingGroup.visibility = GONE
-            updateBottomBarVisibility()
+            updateChromeVisibility()
             return
         }
         smartChip.visibility = GONE
-        previewBar.visibility = GONE
         qrCard.visibility = GONE
-        updateBottomBarVisibility()
-        populateRow(
+        populateIconRow(
             listOf(
-                MenuItem("保存") { callbacks?.onSaveCrop() },
-                MenuItem("复制图片") { callbacks?.onCopyCrop() },
-                MenuItem("分享") { callbacks?.onShareCrop() },
-                MenuItem("识图") { callbacks?.onVisualSearchCrop() },
-                MenuItem("识字") { callbacks?.onOcrCrop() },
+                IconMenuItem(R.drawable.ic_screenrec_save, "保存") { callbacks?.onSaveCrop() },
+                IconMenuItem(R.drawable.ic_screenrec_copy, "复制图片") { callbacks?.onCopyCrop() },
+                IconMenuItem(R.drawable.ic_screenrec_text, "提取文字") { callbacks?.onOcrCrop() },
+                IconMenuItem(R.drawable.ic_screenrec_search_img, "识图") { callbacks?.onVisualSearchCrop() },
+                IconMenuItem(R.drawable.ic_screenrec_share, "分享") { callbacks?.onShareCrop() },
             ),
         )
-        positionFloatingGroup(screenRect, reserveBottomBar = false)
+        updateChromeVisibility()
+        positionFloatingGroup(screenRect, preferBelow = (currentMode == ScreenRecCanvasView.Mode.CROP))
     }
 
     fun showCropMenu(screenRect: RectF?) {
         if (currentMode != ScreenRecCanvasView.Mode.CROP) {
             floatingGroup.visibility = GONE
-            updateBottomBarVisibility()
+            updateChromeVisibility()
             return
         }
         showImageMenu(screenRect)
@@ -617,91 +583,98 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         qrContentView.text = hit.text
         qrOpenBtn.text = if (ScreenRecActionExecutor.isLikelyOpenableUri(hit.text)) "打开链接" else "搜索"
         floatingGroup.visibility = GONE
-        previewBar.visibility = GONE
         qrCard.visibility = VISIBLE
-        updateBottomBarVisibility()
+        updateChromeVisibility()
     }
 
     fun hideQrCard() {
         activeQrHit = null
         qrCard.visibility = GONE
-        updateBottomBarVisibility()
+        updateChromeVisibility()
     }
 
     fun hideFloatingMenu() {
         floatingGroup.visibility = GONE
         smartChip.visibility = GONE
-        updateBottomBarVisibility()
+        updateChromeVisibility()
     }
 
     fun hideAllFloating() {
         floatingGroup.visibility = GONE
-        previewBar.visibility = GONE
+        smartChip.visibility = GONE
         qrCard.visibility = GONE
-        updateBottomBarVisibility()
+        textSelectionActive = false
+        updateChromeVisibility()
     }
 
-    private fun updateBottomBarVisibility() {
-        when {
-            qrCard.visibility == VISIBLE -> {
-                bottomDockScroll.visibility = GONE
-                previewBar.visibility = GONE
-            }
-            previewBar.visibility == VISIBLE -> {
-                bottomDockScroll.visibility = GONE
-            }
-            else -> {
-                bottomDockScroll.visibility = VISIBLE
-            }
+    private fun updateChromeVisibility() {
+        val inCrop = currentMode == ScreenRecCanvasView.Mode.CROP
+        closeIconBtn.visibility = if (inCrop) GONE else VISIBLE
+        closeCirclePill.visibility = if (inCrop) VISIBLE else GONE
+
+        val hideDock = inCrop || textSelectionActive || qrCard.visibility == VISIBLE
+        bottomDockScroll.visibility = if (hideDock) GONE else VISIBLE
+
+        val msg = lastStatusMessage
+        if (hideDock || msg.isNullOrBlank()) {
+            statusPill.visibility = GONE
+        } else {
+            statusPill.text = msg
+            statusPill.visibility = VISIBLE
         }
     }
 
-    private data class MenuItem(val label: String, val onClick: () -> Unit)
+    private data class IconMenuItem(
+        val iconRes: Int,
+        val description: String,
+        val tintedAccent: Boolean = false,
+        val onClick: () -> Unit,
+    )
 
-    private fun populateRow(items: List<MenuItem>) {
+    private fun populateIconRow(items: List<IconMenuItem>) {
         val p = palette
         menuRow.removeAllViews()
-        items.forEachIndexed { index, item ->
-            val tv = TextView(context).apply {
-                text = item.label
-                setTextColor(p.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+        for (item in items) {
+            val btn = ImageView(context).apply {
+                setImageResource(item.iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+                setColorFilter(if (item.tintedAccent) p.accent else p.textPrimary)
+                contentDescription = item.description
+                tooltipText = item.description
                 setOnClickListener { item.onClick() }
             }
-            menuRow.addView(tv)
-            if (index != items.lastIndex) {
-                val divider = View(context).apply {
-                    setBackgroundColor(p.divider)
-                }
-                menuRow.addView(
-                    divider,
-                    LinearLayout.LayoutParams(dp(1f), dp(14f)),
-                )
-            }
+            menuRow.addView(btn, LinearLayout.LayoutParams(dp(44f), dp(40f)))
         }
     }
 
-    private fun positionFloatingGroup(anchor: RectF?, reserveBottomBar: Boolean) {
+    private fun positionFloatingGroup(anchor: RectF?, preferBelow: Boolean) {
         floatingGroup.visibility = VISIBLE
         floatingGroup.post {
-            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(280f)
+            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(264f)
             val fh = floatingGroup.measuredHeight.takeIf { it > 0 } ?: dp(48f)
             val maxW = (width - dp(24f)).coerceAtLeast(1)
             val clampedW = fw.coerceAtMost(maxW)
             val centerX = anchor?.centerX() ?: (width * 0.5f)
             val targetX = (centerX - clampedW * 0.5f)
                 .coerceIn(dp(12f).toFloat(), (width - clampedW - dp(12f)).coerceAtLeast(dp(12f)).toFloat())
-            val minTop = insetTop + dp(60f)
-            val maxBottom = height - insetBottom - (if (reserveBottomBar) dp(92f) else dp(72f))
+            val minTop = insetTop + dp(56f)
+            val maxBottom = height - insetBottom - dp(68f)
             val targetY = if (anchor != null) {
                 val above = anchor.top - fh - dp(12f)
                 val below = anchor.bottom + dp(12f)
-                when {
-                    above >= minTop -> above
-                    below + fh <= maxBottom -> below
-                    else -> (maxBottom - fh).coerceAtLeast(minTop).toFloat()
+                if (preferBelow) {
+                    when {
+                        below + fh <= maxBottom -> below
+                        above >= minTop -> above
+                        else -> (maxBottom - fh).coerceAtLeast(minTop).toFloat()
+                    }
+                } else {
+                    when {
+                        above >= minTop -> above
+                        below + fh <= maxBottom -> below
+                        else -> (maxBottom - fh).coerceAtLeast(minTop).toFloat()
+                    }
                 }
             } else {
                 (maxBottom - fh).coerceAtLeast(minTop).toFloat()

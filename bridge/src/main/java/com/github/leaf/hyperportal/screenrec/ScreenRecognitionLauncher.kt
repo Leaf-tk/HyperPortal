@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.screenrec
 
+import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -36,8 +37,10 @@ object ScreenRecognitionLauncher {
                 .setPackage("android")
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra(ScreenRecognitionContract.EXTRA_SESSION_TOKEN, token)
+            // Required on Android 14+ so system_server's BroadcastReceiver.getSentFromUid() sees our UID.
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             PortalLog.i(TAG, "sending capture broadcast token=$token")
-            appCtx.sendBroadcast(intent)
+            appCtx.sendBroadcast(intent, null, options)
         }, safeDelay)
     }
 }

@@ -106,10 +106,6 @@ class TextSegmentationActivity : ComponentActivity() {
             HyperPortalPreferences.BIGBANG_STYLE_GLASS
 
         if (useGlassStyle) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.attributes = window.attributes.apply {
-                blurBehindRadius = (20 * resources.displayMetrics.density).toInt()
-            }
             setContent {
                 BigBangGlassContent(
                     tokens = glassTokens,
@@ -120,6 +116,7 @@ class TextSegmentationActivity : ComponentActivity() {
                     transferDockMode = transferDockItemId != null,
                     selectedIds = glassSelectedIds,
                     onSelectedIdsChange = { glassSelectedIds = it },
+                    onBlurProgressChanged = ::updateWindowBlurProgress,
                     onDismissFinished = { finish() },
                     onToggleEdit = { sourceText ->
                         if (isEditing) {
@@ -338,6 +335,22 @@ class TextSegmentationActivity : ComponentActivity() {
         currentSegment = result
         if (fromSavedState) {
             // The chip core restores the serialised selection during its first layout pass.
+        }
+    }
+
+    private fun updateWindowBlurProgress(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val maxRadius = (20f * resources.displayMetrics.density).toInt()
+        val radius = (maxRadius * clamped).toInt()
+        val lp = window.attributes
+        if (lp.blurBehindRadius != radius) {
+            lp.blurBehindRadius = radius
+            if (radius > 0) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            }
+            window.attributes = lp
         }
     }
 

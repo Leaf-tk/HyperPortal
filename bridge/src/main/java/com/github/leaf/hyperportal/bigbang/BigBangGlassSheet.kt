@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.bigbang
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -41,6 +38,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,8 +47,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -62,13 +63,14 @@ import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Book
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Cut
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
 import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.icon.symbol.Translate
 import top.yukonga.miuix.kmp.squircle.squircleSurface
@@ -94,6 +96,7 @@ internal fun BigBangGlassContent(
     transferDockMode: Boolean,
     selectedIds: Set<Int>,
     onSelectedIdsChange: (Set<Int>) -> Unit,
+    onBlurProgressChanged: (Float) -> Unit,
     onDismissFinished: () -> Unit,
     onToggleEdit: (String) -> Unit,
     onCommitEdit: (String) -> Unit,
@@ -112,6 +115,18 @@ internal fun BigBangGlassContent(
         val requestDismiss = { sheetVisible = false }
 
         LaunchedEffect(Unit) { sheetVisible = true }
+
+        val blurProgress by animateFloatAsState(
+            targetValue = if (sheetVisible) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (sheetVisible) 240 else 190,
+                easing = FastOutSlowInEasing,
+            ),
+            label = "sheet_window_blur",
+        )
+        LaunchedEffect(blurProgress) {
+            onBlurProgressChanged(blurProgress)
+        }
 
         val selectedText = remember(tokens, selectedIds, originalText) {
             BigBangGlassModel.extractSelectedText(tokens, selectedIds, originalText)
@@ -140,7 +155,10 @@ internal fun BigBangGlassContent(
             GlassBottomSheet(
                 show = sheetVisible,
                 onDismissRequest = requestDismiss,
-                onDismissFinished = onDismissFinished,
+                onDismissFinished = {
+                    onBlurProgressChanged(0f)
+                    onDismissFinished()
+                },
                 backdrop = null,
                 progressiveBlur = true,
                 scrollOffset = { scrollState.value.toFloat() },
@@ -165,58 +183,51 @@ internal fun BigBangGlassContent(
                                 modifier = Modifier.size(28.dp),
                             )
                         }
-                    } else if (transferDockMode) {
-                        GlassIconButton(
-                            onClick = { onDone(originalText) },
-                        ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
-                                contentDescription = "保存",
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
                     } else {
-                        GlassIconButton(
-                            onClick = { onToggleEdit(originalText) },
-                        ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                                contentDescription = "编辑",
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                    }
-                },
-                headerBottomContent = {
-                    if (!isEditing && !isLoading && tokens.isNotEmpty()) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = if (selectedIds.isNotEmpty()) {
-                                    "已选 ${selectedText.length} 字 · 点击或滑动继续选词"
-                                } else {
-                                    "点击或滑动选词 · 共 ${tokens.size} 词"
+                            GlassIconButton(
+                                onClick = {
+                                    if (allSelected) {
+                                        onSelectedIdsChange(emptySet())
+                                    } else {
+                                        onSelectedIdsChange(tokens.map { it.id }.toSet())
+                                    }
                                 },
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selectedIds.isNotEmpty()) {
-                                Text(
-                                    text = "清空",
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clickable { onSelectedIdsChange(emptySet()) }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.SelectAll),
+                                    contentDescription = if (allSelected) "取消全选" else "全选",
+                                    tint = if (allSelected) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(28.dp),
                                 )
+                            }
+                            if (transferDockMode) {
+                                GlassIconButton(
+                                    onClick = { onDone(originalText) },
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                        contentDescription = "保存",
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
+                            } else {
+                                GlassIconButton(
+                                    onClick = { onToggleEdit(originalText) },
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                                        contentDescription = "编辑",
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -291,34 +302,11 @@ internal fun BigBangGlassContent(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        AnimatedVisibility(
-                            visible = selectedIds.isNotEmpty() && selectedText.isNotBlank(),
-                            enter = expandVertically(
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            ) + fadeIn(),
-                            exit = shrinkVertically(
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            ) + fadeOut(),
-                        ) {
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 10.dp),
-                                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = selectedText,
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
                         GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            insideMargin = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -327,75 +315,47 @@ internal fun BigBangGlassContent(
                             ) {
                                 SheetActionItem(
                                     symbol = MiuixIcons.Symbol.Copy,
-                                    label = "复制",
+                                    contentDescription = "复制",
                                     enabled = activeText.isNotBlank(),
                                     onClick = { onCopy(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
                                     symbol = MiuixIcons.Symbol.Cut,
-                                    label = "拆字",
+                                    contentDescription = "拆字",
                                     enabled = canSplit,
                                     onClick = onSplitSelected,
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
                                     symbol = MiuixIcons.Symbol.Search,
-                                    label = "搜索",
+                                    contentDescription = "搜索",
                                     enabled = activeText.isNotBlank(),
                                     onClick = { onSearchWeb(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
-                                    symbol = MiuixIcons.Symbol.Book,
-                                    label = "词典",
+                                    symbol = MiuixIcons.Symbol.Notes,
+                                    contentDescription = "词典",
                                     enabled = activeText.isNotBlank(),
                                     onClick = { onSearchDict(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
                                     symbol = MiuixIcons.Symbol.Translate,
-                                    label = "翻译",
+                                    contentDescription = "翻译",
                                     enabled = activeText.isNotBlank(),
                                     onClick = { onTranslate(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
                                     symbol = MiuixIcons.Symbol.Share,
-                                    label = "分享",
+                                    contentDescription = "分享",
                                     enabled = activeText.isNotBlank(),
                                     onClick = { onShare(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            TextButton(
-                                text = if (allSelected) "取消全选" else "全选",
-                                onClick = {
-                                    if (allSelected) {
-                                        onSelectedIdsChange(emptySet())
-                                    } else {
-                                        onSelectedIdsChange(tokens.map { it.id }.toSet())
-                                    }
-                                },
-                                colors = ButtonDefaults.textButtonColors(),
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                text = if (selectedIds.isNotEmpty()) "复制选中" else "复制全文",
-                                onClick = { onCopy(activeText) },
-                                colors = ButtonDefaults.textButtonColorsPrimary(),
-                                modifier = Modifier.weight(1f),
-                            )
                         }
                     }
                 }
@@ -403,6 +363,8 @@ internal fun BigBangGlassContent(
         }
     }
 }
+
+private enum class ChipGestureMode { UNDECIDED, SWIPE_SELECT }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -417,11 +379,34 @@ private fun TokenChipCloud(
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val haptic = LocalHapticFeedback.current
 
-    fun findTokenAt(pos: androidx.compose.ui.geometry.Offset): Int? {
+    fun findTokenAt(pos: Offset, snapRowEnd: Boolean): Int? {
         for ((id, rect) in chipBounds) {
             if (rect.contains(pos)) return id
         }
-        return null
+        if (!snapRowEnd) return null
+        // Mirror SwipeSelectView.findChip(..., isSwiping = true): snap to the rightmost
+        // chip before pointer X on the same row when dragging across gaps or row ends.
+        var bestId: Int? = null
+        var bestLeft = -Float.MAX_VALUE
+        for ((id, rect) in chipBounds) {
+            if (pos.y >= rect.top - 4f && pos.y <= rect.bottom + 4f && pos.x >= rect.left) {
+                if (rect.left > bestLeft) {
+                    bestLeft = rect.left
+                    bestId = id
+                }
+            }
+        }
+        return bestId
+    }
+
+    fun applyRange(baseSelected: Set<Int>, startId: Int, endId: Int, selectMode: Boolean): Set<Int> {
+        val lo = min(startId, endId)
+        val hi = max(startId, endId)
+        val next = baseSelected.toMutableSet()
+        for (id in lo..hi) {
+            if (selectMode) next.add(id) else next.remove(id)
+        }
+        return next
     }
 
     GlassCard(
@@ -435,30 +420,56 @@ private fun TokenChipCloud(
                 .pointerInput(tokens) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val startId = findTokenAt(down.position) ?: return@awaitEachGesture
-                        val startSelected = startId in getCurrentSelectedIds()
-                        val selectMode = !startSelected
-                        var working = getCurrentSelectedIds().toMutableSet()
+                        val startId = findTokenAt(down.position, snapRowEnd = false)
+                            ?: return@awaitEachGesture
+                        val downPos = down.position
+                        val baseSelected = getCurrentSelectedIds()
+                        val selectMode = startId !in baseSelected
+                        val touchSlop = viewConfiguration.touchSlop
+                        var mode = ChipGestureMode.UNDECIDED
                         var lastHitId = startId
-                        if (selectMode) working.add(startId) else working.remove(startId)
-                        onSelectedIdsChange(working.toSet())
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
                         val pointerId = down.id
+
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                            if (!change.pressed) break
-                            val hitId = findTokenAt(change.position)
-                            if (hitId != null && hitId != lastHitId) {
-                                lastHitId = hitId
-                                val next = getCurrentSelectedIds().toMutableSet()
-                                val changed = if (selectMode) next.add(hitId) else next.remove(hitId)
-                                if (changed) {
-                                    onSelectedIdsChange(next.toSet())
+                            if (!change.pressed) {
+                                if (mode == ChipGestureMode.UNDECIDED && !change.isConsumed) {
+                                    // Clean single tap toggles the chip.
+                                    val next = if (selectMode) baseSelected + startId else baseSelected - startId
+                                    onSelectedIdsChange(next)
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
+                                break
+                            }
+                            if (mode == ChipGestureMode.UNDECIDED) {
+                                if (change.isConsumed) {
+                                    // Parent scroll or sheet drag claimed this gesture.
+                                    return@awaitEachGesture
+                                }
+                                val dx = change.position.x - downPos.x
+                                val dy = change.position.y - downPos.y
+                                if (hypot(dx, dy) >= touchSlop) {
+                                    if (abs(dy) > abs(dx) * 1.15f) {
+                                        // Vertical drag: yield to Lazy/verticalScroll and sheet dismiss.
+                                        return@awaitEachGesture
+                                    }
+                                    // Horizontal drag: lock into continuous range selection.
+                                    mode = ChipGestureMode.SWIPE_SELECT
+                                    change.consume()
+                                    val hitId = findTokenAt(change.position, snapRowEnd = true) ?: startId
+                                    lastHitId = hitId
+                                    onSelectedIdsChange(applyRange(baseSelected, startId, hitId, selectMode))
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            } else {
                                 change.consume()
+                                val hitId = findTokenAt(change.position, snapRowEnd = true)
+                                if (hitId != null && hitId != lastHitId) {
+                                    lastHitId = hitId
+                                    onSelectedIdsChange(applyRange(baseSelected, startId, hitId, selectMode))
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             }
                         }
                     }
@@ -500,7 +511,7 @@ private fun WordChip(
 ) {
     val bgTarget = when {
         selected -> MiuixTheme.colorScheme.primary
-        token.isPunctuation -> MiuixTheme.colorScheme.surfaceVariant
+        token.isPunctuation -> MiuixTheme.colorScheme.onSurface.copy(alpha = 0.048f)
         else -> MiuixTheme.colorScheme.secondaryContainer
     }
     val fgTarget = when {
@@ -554,32 +565,25 @@ private fun WordChip(
 @Composable
 private fun SheetActionItem(
     symbol: VariableSymbol,
-    label: String,
+    contentDescription: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val alpha = if (enabled) 1f else 0.38f
     val tint = MiuixTheme.colorScheme.onSurface.copy(alpha = alpha)
-    Column(
+    Box(
         modifier = modifier
             .squircleSurface(color = Color.Transparent, cornerRadius = 12.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = rememberSymbolPainter(symbol),
-            contentDescription = label,
+            contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.footnote2,
-            color = tint,
-            maxLines = 1,
+            modifier = Modifier.size(24.dp),
         )
     }
 }

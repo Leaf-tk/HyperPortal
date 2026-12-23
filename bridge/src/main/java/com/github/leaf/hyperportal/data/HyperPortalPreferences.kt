@@ -99,6 +99,11 @@ object HyperPortalPreferences {
     const val DEFAULT_ENABLE_SMART_RECOGNIZE = true
     const val KEY_TARGET_USAGE_PREFIX = "target_usage_"
 
+    const val KEY_SCREENREC_SHORTCUT_DELAY_MS = "screenrec_shortcut_delay_ms"
+    const val DEFAULT_SCREENREC_SHORTCUT_DELAY_MS = 350
+    const val KEY_SCREENREC_TILE_DELAY_MS = "screenrec_tile_delay_ms"
+    const val DEFAULT_SCREENREC_TILE_DELAY_MS = 450
+
     private const val KEY_PREFS_VERSION = "prefs_schema_version"
     private const val CURRENT_PREFS_VERSION = 3
 
@@ -458,6 +463,30 @@ object HyperPortalPreferences {
     fun setDeduplicateAppTargets(context: Context, enabled: Boolean) {
         getPrefs(context).edit { putBoolean(KEY_DEDUPLICATE_APP_TARGETS, enabled) }
         notifyChanged(context)
+    }
+
+    fun getScreenRecShortcutDelayMs(context: Context): Long =
+        getPrefs(context)
+            .getInt(KEY_SCREENREC_SHORTCUT_DELAY_MS, DEFAULT_SCREENREC_SHORTCUT_DELAY_MS)
+            .coerceIn(0, 1000)
+            .toLong()
+
+    fun setScreenRecShortcutDelayMs(context: Context, delayMs: Int) {
+        getPrefs(context).edit {
+            putInt(KEY_SCREENREC_SHORTCUT_DELAY_MS, delayMs.coerceIn(0, 1000))
+        }
+    }
+
+    fun getScreenRecTileDelayMs(context: Context): Long =
+        getPrefs(context)
+            .getInt(KEY_SCREENREC_TILE_DELAY_MS, DEFAULT_SCREENREC_TILE_DELAY_MS)
+            .coerceIn(100, 1200)
+            .toLong()
+
+    fun setScreenRecTileDelayMs(context: Context, delayMs: Int) {
+        getPrefs(context).edit {
+            putInt(KEY_SCREENREC_TILE_DELAY_MS, delayMs.coerceIn(100, 1200))
+        }
     }
 
     fun toggleBlacklistPackage(context: Context, packageName: String): Boolean {

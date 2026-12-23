@@ -159,6 +159,109 @@ class ScreenRecDocument(
             return ScreenRecDocument(lines, entities)
         }
 
+        /** Stage 1 (Flyme-style instant View-tree text): builds selectable lines immediately. */
+        fun buildFromViewLines(
+            viewLines: List<ScreenCaptureSessionStore.ViewTextLine>,
+            smartMatcher: (String) -> SmartActionMatcher.MatchResult?,
+        ): ScreenRecDocument {
+            if (viewLines.isEmpty()) return empty()
+            val sorted = viewLines
+                .filter { it.text.isNotBlank() && it.bounds.isValid() }
+                .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+            if (sorted.isEmpty()) return empty()
+
+            val lines = ArrayList<RecLine>(sorted.size)
+            val entities = ArrayList<RecEntity>()
+            val seenEntities = HashSet<String>()
+            for (i in sorted.indices) {
+                val vl = sorted[i]
+                val text = vl.text.trim()
+                if (text.isEmpty()) continue
+                val nextPara = if (i + 1 < sorted.size) sorted[i + 1].paragraphIndex else -1
+                val isParaEnd = (i == sorted.lastIndex) || (nextPara != vl.paragraphIndex)
+                val step = vl.bounds.width / text.length.toFloat()
+                val chars = ArrayList<RecChar>(text.length)
+                for (ci in text.indices) {
+                    val cl = vl.bounds.left + ci * step
+                    val cr = if (ci == text.lastIndex) vl.bounds.right else cl + step
+                    chars.add(
+                        RecChar(
+                            lineIndex = lines.size,
+                            charIndex = ci,
+                            text = text[ci].toString(),
+                            bounds = FRect(cl, vl.bounds.top, cr, vl.bounds.bottom),
+                        ),
+                    )
+                }
+                val lineIdx = lines.size
+                lines.add(RecLine(lineIdx, vl.paragraphIndex, text, vl.bounds, chars, isParaEnd))
+                if (text.length >= 4) {
+                    val match = smartMatcher(text)
+                    if (match != null) {
+                        val key = "$text@${vl.bounds.left.toInt() / 8},${vl.bounds.top.toInt() / 8}"
+                        if (seenEntities.add(key)) {
+                            entities.add(RecEntity(text, vl.bounds, lineIdx, 0, text.length, match))
+                        }
+                    }
+                }
+            }
+            return ScreenRecDocument(lines, entities)
+        }
+
+        /**
+         * Stage 2 merge: keeps high-precision AICR OCR lines (with per-char boxes & NER)
+         * and appends any non-overlapping text lines found only in the View tree.
+         */
+        fun mergeViewAndOcr(
+            viewDoc: ScreenRecDocument,
+            ocrDoc: ScreenRecDocument,
+        ): ScreenRecDocument {
+            if (viewDoc.lines.isEmpty()) return ocrDoc
+            if (ocrDoc.lines.isEmpty()) return viewDoc
+
+            val extraViewLines = ArrayList<RecLine>()
+            for (vl in viewDoc.lines) {
+                val overlapsOcr = ocrDoc.lines.any { ol ->
+                    val l = max(vl.bounds.left, ol.bounds.left)
+                    val t = max(vl.bounds.top, ol.bounds.top)
+                    val r = min(vl.bounds.right, ol.bounds.right)
+                    val b = min(vl.bounds.bottom, ol.bounds.bottom)
+                    if (r <= l || b <= t) {
+                        false
+                    } else {
+                        val inter = (r - l) * (b - t)
+                        val minArea = min(vl.bounds.width * vl.bounds.height, ol.bounds.width * ol.bounds.height)
+                            .coerceAtLeast(1f)
+                        inter / minArea >= 0.28f
+                    }
+                }
+                if (!overlapsOcr) {
+                    extraViewLines.add(vl)
+                }
+            }
+            if (extraViewLines.isEmpty()) return ocrDoc
+
+            val combined = (ocrDoc.lines + extraViewLines)
+                .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+            val reindexed = combined.mapIndexed { li, line ->
+                line.copy(
+                    lineIndex = li,
+                    chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = li, charIndex = ci) },
+                )
+            }
+            val mergedEntities = ArrayList<RecEntity>(ocrDoc.entities)
+            val seen = ocrDoc.entities.mapTo(HashSet()) {
+                "${it.text}@${it.bounds.left.toInt() / 8},${it.bounds.top.toInt() / 8}"
+            }
+            for (ve in viewDoc.entities) {
+                val key = "${ve.text}@${ve.bounds.left.toInt() / 8},${ve.bounds.top.toInt() / 8}"
+                if (seen.add(key)) {
+                    mergedEntities.add(ve)
+                }
+            }
+            return ScreenRecDocument(reindexed, mergedEntities)
+        }
+
         private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? {
             if (box != null && box.size >= 4) {
                 val l = min(box[0], box[2])

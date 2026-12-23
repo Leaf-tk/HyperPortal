@@ -20,6 +20,7 @@ import android.widget.Toast;
 
 import com.github.leaf.hyperportal.data.HyperPortalPreferences;
 import com.github.leaf.hyperportal.data.PortalStatusStore;
+import com.github.leaf.hyperportal.screenrec.FRect;
 import com.github.leaf.hyperportal.screenrec.ScreenCaptureSessionStore;
 import com.github.leaf.hyperportal.screenrec.ScreenRecognitionContract;
 import com.github.leaf.hyperportal.util.PortalLog;
@@ -51,6 +52,9 @@ public class PortalFileProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_CAPTURE.equals(method)) {
             return handleDeliverScreenCapture(arg, extras);
+        }
+        if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_VIEW_SNAPSHOT.equals(method)) {
+            return handleDeliverViewSnapshot(arg, extras);
         }
         if ("getLogConfig".equals(method)) {
             Context ctx = getContext();
@@ -168,6 +172,54 @@ public class PortalFileProvider extends ContentProvider {
             }
         }
         throw new FileNotFoundException("PortalFileProvider no longer hosts files");
+    }
+
+    private Bundle handleDeliverViewSnapshot(String token, Bundle extras) {
+        Bundle result = new Bundle();
+        result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, false);
+        // Only accept snapshots for an active user-initiated session token; never record as AES handshake.
+        if (extras == null || !ScreenCaptureSessionStore.isValidSessionToken(token)) {
+            return result;
+        }
+        String srcPkg = extras.getString(ScreenRecognitionContract.EXTRA_VIEW_SOURCE_PKG, "");
+        ArrayList<String> rawLines = extras.getStringArrayList(ScreenRecognitionContract.EXTRA_VIEW_TEXT_LINES);
+        float[] rawTextRects = extras.getFloatArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_RECTS);
+        int[] rawParas = extras.getIntArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_PARAS);
+        ArrayList<ScreenCaptureSessionStore.ViewTextLine> textLines = new ArrayList<>();
+        if (rawLines != null && rawTextRects != null) {
+            int n = Math.min(rawLines.size(), rawTextRects.length / 4);
+            for (int i = 0; i < n; i++) {
+                String line = rawLines.get(i);
+                if (line == null || line.isEmpty()) continue;
+                float l = rawTextRects[i * 4];
+                float t = rawTextRects[i * 4 + 1];
+                float r = rawTextRects[i * 4 + 2];
+                float b = rawTextRects[i * 4 + 3];
+                if (r > l && b > t) {
+                    int para = (rawParas != null && i < rawParas.length) ? rawParas[i] : i;
+                    textLines.add(new ScreenCaptureSessionStore.ViewTextLine(line, new FRect(l, t, r, b), para));
+                }
+            }
+        }
+        int[] rawImgRects = extras.getIntArray(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_RECTS);
+        ArrayList<FRect> imageRects = new ArrayList<>();
+        if (rawImgRects != null) {
+            int m = rawImgRects.length / 4;
+            for (int i = 0; i < m; i++) {
+                float l = rawImgRects[i * 4];
+                float t = rawImgRects[i * 4 + 1];
+                float r = rawImgRects[i * 4 + 2];
+                float b = rawImgRects[i * 4 + 3];
+                if (r > l && b > t) {
+                    imageRects.add(new FRect(l, t, r, b));
+                }
+            }
+        }
+        ScreenCaptureSessionStore.putViewSnapshot(
+                token,
+                new ScreenCaptureSessionStore.ViewSnapshot(srcPkg, textLines, imageRects));
+        result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
+        return result;
     }
 
     private Bundle handleDeliverScreenCapture(String token, Bundle extras) {

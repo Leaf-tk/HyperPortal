@@ -147,4 +147,25 @@ class FlymeSelectionEngineTest {
         assertFalse(engine.isAllSelected())
         assertEquals("", engine.getSelectedText())
     }
+
+    @Test
+    fun buildFromViewLinesAndMergeWithOcrDeduplicatesOverlap() {
+        val viewDoc = ScreenRecDocument.buildFromViewLines(
+            listOf(
+                ScreenCaptureSessionStore.ViewTextLine("我在写网页", FRect(10f, 100f, 160f, 140f), 0),
+                ScreenCaptureSessionStore.ViewTextLine("仅View文本", FRect(10f, 200f, 180f, 240f), 1),
+            ),
+        ) { null }
+        assertEquals(2, viewDoc.lines.size)
+        assertEquals(5, viewDoc.lines[0].chars.size)
+
+        val ocrDoc = ScreenRecDocument(
+            lines = listOf(makeLine(0, 0, "我在写网页", 102f, 138f, true, charWidth = 30f)),
+            entities = emptyList(),
+        )
+        val merged = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
+        assertEquals(2, merged.lines.size)
+        assertEquals("我在写网页", merged.lines[0].text)
+        assertEquals("仅View文本", merged.lines[1].text)
+    }
 }

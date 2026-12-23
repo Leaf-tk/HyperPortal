@@ -83,6 +83,8 @@ public final class PortalSystemModule {
     private static final ExecutorService sScreenRecExecutor = Executors.newSingleThreadExecutor();
     private static final String ACTION_CAPTURE_SCREEN_FOR_RECOGNITION =
             "com.github.leaf.hyperportal.ACTION_CAPTURE_SCREEN_FOR_RECOGNITION";
+    private static final String ACTION_COLLECT_VIEW_SNAPSHOT =
+            "com.github.leaf.hyperportal.ACTION_COLLECT_VIEW_SNAPSHOT";
     private static final String SCREENREC_ACTIVITY_CLASS =
             "com.github.leaf.hyperportal.screenrec.ScreenRecognitionActivity";
     private static volatile BroadcastReceiver sConfigReceiver;
@@ -2422,10 +2424,62 @@ public final class PortalSystemModule {
         return null;
     }
 
+    private static String resolveForegroundPackage(Context ctx) {
+        try {
+            android.app.ActivityManager am = ctx.getSystemService(android.app.ActivityManager.class);
+            if (am != null) {
+                @SuppressWarnings("deprecation")
+                List<android.app.ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
+                if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
+                    String pkg = tasks.get(0).topActivity.getPackageName();
+                    if (pkg != null && !pkg.isEmpty() && !"com.github.leaf.hyperportal".equals(pkg)) {
+                        return pkg;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void dispatchViewSnapshotRequest(Context ctx, String token, String fgPkg, int senderUid) {
+        if (fgPkg == null || fgPkg.isEmpty()) {
+            return;
+        }
+        try {
+            Intent req = new Intent(ACTION_COLLECT_VIEW_SNAPSHOT)
+                    .setPackage(fgPkg)
+                    .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra("session_token", token)
+                    .putExtra("target_package", fgPkg);
+            long identity = android.os.Binder.clearCallingIdentity();
+            try {
+                int userId = senderUid >= 0 ? PortalUserRouting.userId(senderUid) : 0;
+                android.os.UserHandle handle = android.os.UserHandle.getUserHandleForUid(userId * 100000);
+                try {
+                    Method m = Context.class.getMethod(
+                            "sendBroadcastAsUser", Intent.class, android.os.UserHandle.class);
+                    m.invoke(ctx, req, handle);
+                } catch (Throwable ignored) {
+                    ctx.sendBroadcast(req);
+                }
+                log(PortalLog.INFO, TAG, "dispatched view snapshot request pkg=" + fgPkg + " token=" + token);
+            } finally {
+                android.os.Binder.restoreCallingIdentity(identity);
+            }
+        } catch (Throwable t) {
+            log(PortalLog.WARN, TAG, "dispatchViewSnapshotRequest failed: " + t);
+        }
+    }
+
     private static void handleScreenRecCapture(Context ctx, String token, int senderUid) {
         Uri providerUri = Uri.parse("content://com.github.leaf.hyperportal.files");
         android.hardware.HardwareBuffer hwBuf = null;
         try {
+            // Fire Flyme-style lightweight View-tree snapshot in parallel with screen capture.
+            String fgPkg = resolveForegroundPackage(ctx);
+            dispatchViewSnapshotRequest(ctx, token, fgPkg, senderUid);
+
             Object wms = resolveWindowManagerService();
             if (wms == null) {
                 deliverScreenRecError(ctx, providerUri, token, "error", "系统窗口服务暂不可用");

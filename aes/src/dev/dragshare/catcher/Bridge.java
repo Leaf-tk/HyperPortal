@@ -144,6 +144,8 @@ public final class Bridge {
 
     private static final String ACTION_CONFIG_CHANGED =
             "com.github.leaf.hyperportal.ACTION_CONFIG_CHANGED";
+    private static final String ACTION_COLLECT_VIEW_SNAPSHOT =
+            "com.github.leaf.hyperportal.ACTION_COLLECT_VIEW_SNAPSHOT";
     /**
      * Pushed by the system_server module, which is the only component that can
      * always read the portal settings: the HyperPortal process is a normal
@@ -205,6 +207,10 @@ public final class Bridge {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
+            if (ACTION_COLLECT_VIEW_SNAPSHOT.equals(intent.getAction())) {
+                ScreenRecViewCollector.handleBroadcast(context, intent);
+                return;
+            }
             sConfigRevision.incrementAndGet();
             sLastConfigFailTime = 0;
             applyPushedConfig(intent);
@@ -289,6 +295,7 @@ public final class Bridge {
             try {
                 IntentFilter filter = new IntentFilter(ACTION_CONFIG_CHANGED);
                 filter.addAction(ACTION_CONFIG_SNAPSHOT);
+                filter.addAction(ACTION_COLLECT_VIEW_SNAPSHOT);
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     context.registerReceiver(sConfigReceiver, filter, Context.RECEIVER_EXPORTED);
                 } else {

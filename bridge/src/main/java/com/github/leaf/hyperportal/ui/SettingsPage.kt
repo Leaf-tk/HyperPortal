@@ -102,6 +102,12 @@ fun SettingsPage(bottomPadding: Dp) {
     var preloadTextSegmenter by remember {
         mutableStateOf(HyperPortalPreferences.getConfig(context).preloadTextSegmenter)
     }
+    var screenRecShortcutDelayMs by remember {
+        mutableIntStateOf(HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt())
+    }
+    var screenRecTileDelayMs by remember {
+        mutableIntStateOf(HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt())
+    }
 
     // Refresh state when resuming from BlacklistActivity / TargetSettingsActivity
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -127,6 +133,8 @@ fun SettingsPage(bottomPadding: Dp) {
                 islandHoverDuration = config.islandHoverDuration
                 blacklist = config.blacklist
                 preloadTextSegmenter = config.preloadTextSegmenter
+                screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
+                screenRecTileDelayMs = HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -448,6 +456,34 @@ fun SettingsPage(bottomPadding: Dp) {
                                 Uri.fromParts("package", context.packageName, null),
                             ),
                         )
+                    },
+                )
+                SliderPreference(
+                    title = "快捷方式 / 外部触发延时",
+                    summary = "$screenRecShortcutDelayMs 毫秒（等待桌面菜单或悬浮触发 UI 淡出后再截屏）",
+                    value = screenRecShortcutDelayMs.toFloat(),
+                    valueRange = 0f..1000f,
+                    steps = 19,
+                    onValueChange = { raw ->
+                        val rounded = ((Math.round(raw) + 25) / 50 * 50).coerceIn(0, 1000)
+                        if (rounded != screenRecShortcutDelayMs) {
+                            screenRecShortcutDelayMs = rounded
+                            HyperPortalPreferences.setScreenRecShortcutDelayMs(context, rounded)
+                        }
+                    },
+                )
+                SliderPreference(
+                    title = "控制中心磁贴延时",
+                    summary = "$screenRecTileDelayMs 毫秒（等待控制中心完全收起后再截屏）",
+                    value = screenRecTileDelayMs.toFloat(),
+                    valueRange = 100f..1200f,
+                    steps = 21,
+                    onValueChange = { raw ->
+                        val rounded = ((Math.round(raw) + 25) / 50 * 50).coerceIn(100, 1200)
+                        if (rounded != screenRecTileDelayMs) {
+                            screenRecTileDelayMs = rounded
+                            HyperPortalPreferences.setScreenRecTileDelayMs(context, rounded)
+                        }
                     },
                 )
             }

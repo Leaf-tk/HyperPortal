@@ -39,14 +39,16 @@ class ScreenRecognitionActivity : Activity() {
     private lateinit var canvasView: ScreenRecCanvasView
     private lateinit var menuOverlay: ScreenRecMenuOverlay
 
+    private var sessionToken: String? = null
     private var frozenBitmap: Bitmap? = null
     private var ocrRequest: AicrOcrClient.Request? = null
     private var lastAnchor: RectF? = null
     private var activeImageRect: RectF? = null
     private var activeQrHit: QrCodeScanner.QrHit? = null
+    private var viewDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var ocrFinished = false
     private var qrFinished = false
-    private var imgFinished = false
+    private var viewSnapReceived = false
     private var ocrLineCount = 0
     private var imgCount = 0
     private var qrCount = 0
@@ -73,6 +75,7 @@ class ScreenRecognitionActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
 
         val token = intent?.getStringExtra(ScreenRecognitionContract.EXTRA_SESSION_TOKEN)
+        sessionToken = token
         val bitmap = ScreenCaptureSessionStore.take(token)
         if (bitmap == null || bitmap.isRecycled) {
             Toast.makeText(this, "未获取到屏幕截图，请重试", Toast.LENGTH_SHORT).show()
@@ -160,7 +163,42 @@ class ScreenRecognitionActivity : Activity() {
 
     private fun startRecognition(bitmap: Bitmap) {
         menuOverlay.setStatus("识屏中…")
-        // 1. Parallel AICR V2 OCR (downsampled to <= 1920px long edge, coords mapped back 1:1)
+
+        // Stage 1 (Flyme-style View-tree fast path): render real View text & strict-filtered image boxes immediately.
+        ScreenCaptureSessionStore.observeViewSnapshot(sessionToken) { snapshot ->
+            if (isDestroyed || isFinishing) return@observeViewSnapshot
+            bgExecutor.execute {
+                val filteredLines = snapshot.textLines.filter { line ->
+                    line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx
+                }
+                val doc = ScreenRecDocument.buildFromViewLines(filteredLines) { text ->
+                    SmartActionMatcher.match(text, smartRules, packageProbe)
+                }
+                val imgs = snapshot.imageRects
+                    .filter { it.centerY > safeTopPx && it.centerY < safeBottomPx }
+                    .map { RectF(it.left, it.top, it.right, it.bottom) }
+                mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
+                    viewSnapReceived = true
+                    viewDoc = doc
+                    if (!ocrFinished && !canvasView.hasSelection() && doc.lines.isNotEmpty()) {
+                        ocrLineCount = doc.lines.size
+                        canvasView.setDocument(doc)
+                    }
+                    if (imgs.isNotEmpty()) {
+                        imgCount = imgs.size
+                        canvasView.setDetectedImages(imgs)
+                    }
+                    // Dismiss scan aurora immediately once real View content is ready (Flyme instant feel).
+                    if (doc.lines.isNotEmpty() || imgs.isNotEmpty()) {
+                        canvasView.setRecognizing(false)
+                    }
+                    updateRecognitionDoneState()
+                }
+            }
+        }
+
+        // Stage 2: Parallel AICR V2 OCR (downsampled to <= 1920px long edge, coords mapped back 1:1)
         ocrRequest = AicrOcrClient.recognizeForScreenRec(
             applicationContext,
             bitmap,
@@ -169,7 +207,7 @@ class ScreenRecognitionActivity : Activity() {
             if (isDestroyed || isFinishing) return@recognizeForScreenRec
             ocrFinished = true
             bgExecutor.execute {
-                val doc = if (result != null && result.lines.isNotEmpty()) {
+                val ocrDoc = if (result != null && result.lines.isNotEmpty()) {
                     val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
                         SmartActionMatcher.match(text, smartRules, packageProbe)
                     }
@@ -189,28 +227,22 @@ class ScreenRecognitionActivity : Activity() {
                     }
                     ScreenRecDocument.empty()
                 }
-                val textBounds = doc.lines.map { it.bounds }
-                val minImgSize = resources.displayMetrics.density * 72f
-                val images = ScreenRecImageDetector.detect(
-                    bitmap = bitmap,
-                    ocrTextRects = textBounds,
-                    safeTopPx = safeTopPx,
-                    safeBottomPx = safeBottomPx,
-                    minSizePx = minImgSize,
-                )
+                val mergedDoc = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
-                    ocrLineCount = doc.lines.size
-                    imgCount = images.size
-                    imgFinished = true
-                    canvasView.setDocument(doc)
-                    canvasView.setDetectedImages(images)
+                    // Never clobber an active Stage-1 user selection mid-swipe.
+                    if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
+                        ocrLineCount = mergedDoc.lines.size
+                        canvasView.setDocument(mergedDoc)
+                    } else if (ocrLineCount == 0) {
+                        ocrLineCount = mergedDoc.lines.size
+                    }
                     updateRecognitionDoneState()
                 }
             }
         }
 
-        // 2. Parallel ZXing multi-QR scan
+        // Stage 2b: Parallel ZXing multi-QR scan
         bgExecutor.execute {
             val hits = QrCodeScanner.scanWithBounds(bitmap)
             mainHandler.post {
@@ -226,19 +258,23 @@ class ScreenRecognitionActivity : Activity() {
     }
 
     private fun updateRecognitionDoneState() {
-        if (ocrFinished && qrFinished && imgFinished) {
+        val readyNow = (viewSnapReceived && (ocrLineCount > 0 || imgCount > 0)) || (ocrFinished && qrFinished)
+        if (ocrFinished && qrFinished) {
             canvasView.setRecognizing(false)
-            val parts = ArrayList<String>()
-            if (ocrLineCount > 0) parts.add("直接划字")
-            if (imgCount > 0) parts.add("${imgCount} 张图可点选")
-            if (qrCount > 0) parts.add("${qrCount} 个二维码")
-            val status = if (parts.isEmpty()) {
-                "未识别到文字，可切「框图」自由裁剪"
-            } else {
-                parts.joinToString(" · ")
-            }
-            menuOverlay.setStatus(status)
         }
+        if (!readyNow) {
+            return
+        }
+        val parts = ArrayList<String>()
+        if (ocrLineCount > 0) parts.add(if (ocrFinished) "直接划字" else "秒出划字·补全中")
+        if (imgCount > 0) parts.add("${imgCount} 张图可点选")
+        if (qrCount > 0) parts.add("${qrCount} 个二维码")
+        val status = if (parts.isEmpty()) {
+            "未识别到文字，可切「框图」自由裁剪"
+        } else {
+            parts.joinToString(" · ")
+        }
+        menuOverlay.setStatus(status)
     }
 
     private fun resolveSystemBarHeight(name: String, fallback: Int): Int {
@@ -386,6 +422,7 @@ class ScreenRecognitionActivity : Activity() {
         }
         ocrRequest?.cancel()
         ocrRequest = null
+        ScreenCaptureSessionStore.clearObserver(sessionToken)
         bgExecutor.shutdownNow()
         canvasView.release()
         frozenBitmap?.let {

@@ -145,16 +145,21 @@ class ScreenRecDocument(
                 }
             }
 
-            // 2. Per-line SmartActionMatcher check (links/phone/email/address)
+            // 2. Per-line SmartActionMatcher check (links/phone/email/address/schedule)
             for (line in lines) {
                 val trimmed = line.text.trim()
-                if (trimmed.length < 4) continue
-                val match = smartMatcher(trimmed) ?: continue
+                if (trimmed.length < 2) continue
+                val match = if (trimmed.length >= 4) {
+                    smartMatcher(trimmed)
+                } else {
+                    SmartActionMatcher.matchSchedule(trimmed)
+                } ?: continue
                 val key = "$trimmed@${line.bounds.left.toInt() / 8},${line.bounds.top.toInt() / 8}"
                 if (seen.add(key)) {
                     entities.add(RecEntity(trimmed, line.bounds, line.lineIndex, 0, trimmed.length, match))
                 }
             }
+            collectAdjacentScheduleEntities(lines, entities, seen)
 
             return ScreenRecDocument(lines, entities)
         }
@@ -195,8 +200,12 @@ class ScreenRecDocument(
                 }
                 val lineIdx = lines.size
                 lines.add(RecLine(lineIdx, vl.paragraphIndex, text, vl.bounds, chars, isParaEnd))
-                if (text.length >= 4) {
-                    val match = smartMatcher(text)
+                if (text.length >= 2) {
+                    val match = if (text.length >= 4) {
+                        smartMatcher(text)
+                    } else {
+                        SmartActionMatcher.matchSchedule(text)
+                    }
                     if (match != null) {
                         val key = "$text@${vl.bounds.left.toInt() / 8},${vl.bounds.top.toInt() / 8}"
                         if (seenEntities.add(key)) {
@@ -205,6 +214,7 @@ class ScreenRecDocument(
                     }
                 }
             }
+            collectAdjacentScheduleEntities(lines, entities, seenEntities)
             return ScreenRecDocument(lines, entities)
         }
 
@@ -259,7 +269,51 @@ class ScreenRecDocument(
                     mergedEntities.add(ve)
                 }
             }
+            collectAdjacentScheduleEntities(reindexed, mergedEntities, seen)
             return ScreenRecDocument(reindexed, mergedEntities)
+        }
+
+        /**
+         * Pairs adjacent date + time lines (e.g. "今天" directly above "01:43") into a single
+         * SmartActionMatcher schedule entity matching ColorOS 17's "智能日程" detection.
+         */
+        private fun collectAdjacentScheduleEntities(
+            lines: List<RecLine>,
+            entities: MutableList<RecEntity>,
+            seen: MutableSet<String>,
+        ) {
+            if (lines.size < 2) return
+            for (i in 0 until lines.lastIndex) {
+                val first = lines[i]
+                val t1 = first.text.trim()
+                if (t1.isEmpty() || t1.length > 24) continue
+                val h1 = first.bounds.height.coerceAtLeast(1f)
+                for (j in i + 1 until min(lines.size, i + 4)) {
+                    val second = lines[j]
+                    val gapY = second.bounds.top - first.bounds.bottom
+                    if (gapY > h1 * 2.4f) break
+                    if (gapY < -h1 * 0.5f) continue
+                    val horizOverlap = min(first.bounds.right, second.bounds.right) -
+                        max(first.bounds.left, second.bounds.left)
+                    val horizGap = max(first.bounds.left - second.bounds.right, second.bounds.left - first.bounds.right)
+                    if (horizOverlap < -h1 && horizGap > h1 * 2.5f) continue
+                    val t2 = second.text.trim()
+                    if (t2.isEmpty() || t2.length > 16) continue
+                    val combined = "$t1 $t2"
+                    val match = SmartActionMatcher.matchSchedule(combined) ?: continue
+                    val rect = FRect(
+                        min(first.bounds.left, second.bounds.left),
+                        min(first.bounds.top, second.bounds.top),
+                        max(first.bounds.right, second.bounds.right),
+                        max(first.bounds.bottom, second.bounds.bottom),
+                    )
+                    val key = "$combined@${rect.left.toInt() / 8},${rect.top.toInt() / 8}"
+                    if (seen.add(key)) {
+                        entities.add(RecEntity(combined, rect, first.lineIndex, 0, t1.length, match))
+                    }
+                    break
+                }
+            }
         }
 
         private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? =

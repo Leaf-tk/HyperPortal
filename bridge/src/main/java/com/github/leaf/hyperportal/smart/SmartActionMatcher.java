@@ -4,6 +4,7 @@ package com.github.leaf.hyperportal.smart;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,6 +30,7 @@ public final class SmartActionMatcher {
     public static final String TYPE_PKG = "pkg";
     public static final String TYPE_DIAL = "dial";
     public static final String TYPE_MAIL = "mail";
+    public static final String TYPE_SCHEDULE = "schedule";
 
     private static final String EXTRACTION_TOKEN = "Extractioncode:";
     private static final String CODE_DELIMITER = " 提取码:";
@@ -46,6 +48,16 @@ public final class SmartActionMatcher {
     private static final Pattern ADDRESS_ROAD = Pattern.compile("[路街道镇乡村]");
     private static final Pattern ADDRESS_NUMBER = Pattern.compile("[号弄栋楼室]");
     private static final Pattern ADDRESS_BUILDING = Pattern.compile("[大厦广场小区园区花园公寓中心]");
+    private static final Pattern SCHEDULE_FULL_DATE = Pattern.compile(
+            "(?:(\\d{4})\\s*[年\\-/\\.]\\s*)?(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*[日号]?");
+    private static final Pattern SCHEDULE_SLASH_DATE = Pattern.compile(
+            "(?:(\\d{4})\\s*[\\-/\\.]\\s*)?(\\d{1,2})\\s*[\\-/]\\s*(\\d{1,2})(?!\\d)");
+    private static final Pattern SCHEDULE_REL_DAY = Pattern.compile(
+            "(今天|今日|明天|明日|后天|大后天|(?:下|本)?(?:周|星期|礼拜)[一二三四五六日天])");
+    private static final Pattern SCHEDULE_TIME_COLON = Pattern.compile(
+            "(上午|早上|凌晨|中午|下午|晚上|傍晚)?\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)");
+    private static final Pattern SCHEDULE_TIME_CN = Pattern.compile(
+            "(上午|早上|凌晨|中午|下午|晚上|傍晚)?\\s*(\\d{1,2})\\s*[点时](?:\\s*(\\d{1,2})\\s*分?|\\s*(半))?");
 
     private static final String[][] MAP_FALLBACKS = new String[][]{
             {"com.autonavi.minimap", "amapuri://search/general?sourceApplication=hyperportal&keyword="},
@@ -451,7 +463,193 @@ public final class SmartActionMatcher {
             return new MatchResult(TYPE_URL, "address", "搜索地址", null,
                     null, "geo:0,0?q=" + encoded, null, "address");
         }
-        return null;
+
+        return matchSchedule(trimmed);
+    }
+
+    /**
+     * Detects Chinese / ISO date-time expressions (including relative words like "今天 01:43",
+     * "明天下午3点", "周五 19:00", "12月25日", "2026-12-25 18:00") and builds a calendar schedule match.
+     * Bare times without a date anchor (e.g. just "01:43") intentionally return null.
+     */
+    public static MatchResult matchSchedule(String input) {
+        if (input == null) return null;
+        String trimmed = input.trim();
+        if (trimmed.length() < 2 || trimmed.length() > 160) return null;
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        boolean hasExplicitDate = false;
+        boolean hasDate = false;
+        boolean hasTime = false;
+
+        Matcher fullDate = SCHEDULE_FULL_DATE.matcher(trimmed);
+        if (fullDate.find()) {
+            int month = safeParseInt(fullDate.group(2), -1);
+            int day = safeParseInt(fullDate.group(3), -1);
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                String yearStr = fullDate.group(1);
+                if (yearStr != null) {
+                    int year = safeParseInt(yearStr, -1);
+                    if (year >= 2000 && year <= 2100) {
+                        cal.set(Calendar.YEAR, year);
+                    }
+                }
+                cal.set(Calendar.MONTH, month - 1);
+                cal.set(Calendar.DAY_OF_MONTH, day);
+                hasExplicitDate = true;
+                hasDate = true;
+            }
+        }
+
+        if (!hasDate) {
+            Matcher slashDate = SCHEDULE_SLASH_DATE.matcher(trimmed);
+            if (slashDate.find()) {
+                int month = safeParseInt(slashDate.group(2), -1);
+                int day = safeParseInt(slashDate.group(3), -1);
+                if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                    String yearStr = slashDate.group(1);
+                    if (yearStr != null) {
+                        int year = safeParseInt(yearStr, -1);
+                        if (year >= 2000 && year <= 2100) {
+                            cal.set(Calendar.YEAR, year);
+                        }
+                    }
+                    cal.set(Calendar.MONTH, month - 1);
+                    cal.set(Calendar.DAY_OF_MONTH, day);
+                    hasExplicitDate = true;
+                    hasDate = true;
+                }
+            }
+        }
+
+        if (!hasDate) {
+            Matcher relMatcher = SCHEDULE_REL_DAY.matcher(trimmed);
+            if (relMatcher.find()) {
+                String token = relMatcher.group(1);
+                if ("明天".equals(token) || "明日".equals(token)) {
+                    cal.add(Calendar.DAY_OF_MONTH, 1);
+                    hasDate = true;
+                } else if ("后天".equals(token)) {
+                    cal.add(Calendar.DAY_OF_MONTH, 2);
+                    hasDate = true;
+                } else if ("大后天".equals(token)) {
+                    cal.add(Calendar.DAY_OF_MONTH, 3);
+                    hasDate = true;
+                } else if ("今天".equals(token) || "今日".equals(token)) {
+                    hasDate = true;
+                } else {
+                    int targetDow = parseChineseWeekday(token);
+                    if (targetDow > 0) {
+                        int currentDow = cal.get(Calendar.DAY_OF_WEEK);
+                        int diff = (targetDow - currentDow + 7) % 7;
+                        if (token.startsWith("下")) {
+                            diff += 7;
+                        }
+                        cal.add(Calendar.DAY_OF_MONTH, diff);
+                        hasDate = true;
+                    }
+                }
+            }
+        }
+
+        if (!hasDate) {
+            return null;
+        }
+
+        Matcher colonTime = SCHEDULE_TIME_COLON.matcher(trimmed);
+        if (colonTime.find()) {
+            String meridiem = colonTime.group(1);
+            int hour = safeParseInt(colonTime.group(2), -1);
+            int minute = safeParseInt(colonTime.group(3), -1);
+            if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+                hour = applyMeridiem(hour, meridiem);
+                cal.set(Calendar.HOUR_OF_DAY, hour);
+                cal.set(Calendar.MINUTE, minute);
+                hasTime = true;
+            }
+        } else {
+            Matcher cnTime = SCHEDULE_TIME_CN.matcher(trimmed);
+            if (cnTime.find()) {
+                String meridiem = cnTime.group(1);
+                int hour = safeParseInt(cnTime.group(2), -1);
+                int minute = 0;
+                if (cnTime.group(3) != null) {
+                    minute = safeParseInt(cnTime.group(3), 0);
+                } else if (cnTime.group(4) != null) {
+                    minute = 30;
+                }
+                if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+                    hour = applyMeridiem(hour, meridiem);
+                    cal.set(Calendar.HOUR_OF_DAY, hour);
+                    cal.set(Calendar.MINUTE, minute);
+                    hasTime = true;
+                }
+            }
+        }
+
+        if (!hasTime) {
+            // Avoid false positives on casual sentences like "我今天差点迟到了":
+            // a relative day word alone requires either an explicit time or an explicit calendar date.
+            if (!hasExplicitDate) {
+                return null;
+            }
+            cal.set(Calendar.HOUR_OF_DAY, 9);
+            cal.set(Calendar.MINUTE, 0);
+        }
+
+        long beginMillis = cal.getTimeInMillis();
+        String title = trimmed.replace('\n', ' ').trim();
+        if (title.length() > 48) {
+            title = title.substring(0, 48);
+        }
+        String encodedTitle = URLEncoder.encode(title, StandardCharsets.UTF_8);
+        return new MatchResult(
+                TYPE_SCHEDULE,
+                "schedule",
+                "智能日程",
+                null,
+                null,
+                "schedule://" + beginMillis + "?title=" + encodedTitle,
+                null,
+                "schedule"
+        );
+    }
+
+    private static int applyMeridiem(int hour, String meridiem) {
+        if (meridiem == null || meridiem.isEmpty()) return hour;
+        if (("下午".equals(meridiem) || "晚上".equals(meridiem) || "傍晚".equals(meridiem)) && hour < 12) {
+            return hour + 12;
+        }
+        if ("中午".equals(meridiem) && hour >= 1 && hour <= 3) {
+            return hour + 12;
+        }
+        return hour;
+    }
+
+    private static int parseChineseWeekday(String token) {
+        char last = token.charAt(token.length() - 1);
+        switch (last) {
+            case '一': return Calendar.MONDAY;
+            case '二': return Calendar.TUESDAY;
+            case '三': return Calendar.WEDNESDAY;
+            case '四': return Calendar.THURSDAY;
+            case '五': return Calendar.FRIDAY;
+            case '六': return Calendar.SATURDAY;
+            case '日':
+            case '天': return Calendar.SUNDAY;
+            default: return -1;
+        }
+    }
+
+    private static int safeParseInt(String s, int fallback) {
+        if (s == null || s.isEmpty()) return fallback;
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static boolean isAddressLike(String value) {

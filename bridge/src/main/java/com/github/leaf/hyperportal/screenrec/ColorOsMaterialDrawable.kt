@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.screenrec
 
-import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -14,23 +13,20 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.RippleDrawable
-import android.graphics.drawable.ShapeDrawable
-import android.graphics.drawable.shapes.OvalShape
-import android.graphics.drawable.shapes.RoundRectShape
 import android.os.Build
 import androidx.annotation.RequiresApi
 import kotlin.math.min
 
 /**
- * ColorOS 17 liquid-glass button/pill surface derived directly from `dexsql` inspection of
- * `小布识屏-17.8.2(1708002).apk`:
- * - Base fill matches `color/material_bg_color`: `#CCFFFFFF` (light) / `#CC424242` (dark),
- *   with zero flat grey border stroke.
- * - Hardware-accelerated API 33+ draws a static AGSL `RuntimeShader` port of
- *   `COUIShadowEdgeDrawable` / `ShadowEdgeShader` using `GradientStrokeStylePresets`
- *   (`EDGE_STYLE_LIGHT_0`/`DARK_0`) and `InnerShadowStylePresets` (`SHADOW_STYLE_LIGHT_0`/`DARK_0`).
- * - Overrides [getOutline] so RenderThread casts true circular/rounded ambient & spot shadows.
+ * ColorOS 17 liquid-glass button/pill surface derived from `dexsql` inspection of
+ * `小布识屏-17.8.2(1708002).apk` (`COUIShadowEdgeDrawable` / `ShadowEdgeShader`):
+ * - Uses frosted base fills (`#E8F0F3F8` light / `#D6343842` dark) so pure-white directional
+ *   specular edges and top inner sheen visibly pop without a flat grey border ring.
+ * - API 33+ hardware-accelerated canvas draws a static AGSL `RuntimeShader` with wider
+ *   specular rim + soft top inner highlight + whisper-fine refractive hairline.
+ * - Sets `outline.setAlpha(1.0f)` in [getOutline] so RenderThread casts full-strength shadows
+ *   even for translucent fills.
+ * - Intentionally ripple-free per ColorOS 17 button interaction design.
  */
 class ColorOsMaterialDrawable(
     private val density: Float,
@@ -48,7 +44,7 @@ class ColorOsMaterialDrawable(
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fallbackStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = (1f * density).coerceAtLeast(1f)
+        strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
     }
     private var alphaValue = 255
 
@@ -91,35 +87,40 @@ class ColorOsMaterialDrawable(
         shader.setFloatUniform("u_resolution", w, h)
         shader.setFloatUniform("u_corner", radius)
 
-        // Inner luminous sheen (SHADOW_STYLE_LIGHT_0 / SHADOW_STYLE_DARK_0)
+        // Subtle top-glass inner luminous sheen (SHADOW_STYLE_LIGHT_0 / DARK_0)
         shader.setFloatUniform("u_fadeColor", 1.0f, 1.0f, 1.0f)
-        shader.setFloatUniform("u_fadeAlpha", if (isNight) 0.12f else 0.34f, 0.0f, 0.0f)
-        shader.setFloatUniform("u_fadeOffset", 0.0f, 6.0f * density)
+        shader.setFloatUniform("u_fadeAlpha", if (isNight) 0.18f else 0.38f, 0.0f, 0.0f)
+        shader.setFloatUniform("u_fadeOffset", 0.0f, 8.0f * density)
         shader.setFloatUniform("u_fadeScale", 1.30f, 1.15f)
         shader.setFloatUniform("u_fadeIn", min(w, h) * 0.65f)
         shader.setFloatUniform("u_fadeInPara1", 4.0f)
         shader.setFloatUniform("u_fadeInPara2", 0.90f)
 
-        // Directional pure-white specular rim (EDGE_STYLE_LIGHT_0 / EDGE_STYLE_DARK_0)
+        // Wider, higher-contrast directional pure-white specular rim (EDGE_STYLE_LIGHT_0 / DARK_0)
         shader.setFloatUniform("u_edgeColor", 1.0f, 1.0f, 1.0f)
-        shader.setFloatUniform("u_edgeNear", 0.5f * scale, 3.2f * scale)
-        shader.setFloatUniform("u_edgeFar", 0.5f * scale, 2.0f * scale)
         if (isNight) {
-            shader.setFloatUniform("u_edgeAlpha", 0.24f, 0.38f)
+            shader.setFloatUniform("u_edgeNear", 0.4f * scale, 4.8f * scale)
+            shader.setFloatUniform("u_edgeFar", 0.4f * scale, 3.4f * scale)
+            shader.setFloatUniform("u_edgeAlpha", 0.55f, 0.72f)
         } else {
-            shader.setFloatUniform("u_edgeAlpha", 0.72f, 0.96f)
+            shader.setFloatUniform("u_edgeNear", 0.4f * scale, 5.2f * scale)
+            shader.setFloatUniform("u_edgeFar", 0.4f * scale, 3.6f * scale)
+            shader.setFloatUniform("u_edgeAlpha", 0.95f, 1.0f)
         }
         shader.setFloatUniform("u_edgeFade", 0.20f, 0.40f, 0.15f, 0.35f)
         shader.setFloatUniform("u_edgeAngle", 0.0f)
-        shader.setFloatUniform("u_edgePara1", 4.0f)
-        shader.setFloatUniform("u_edgePara2", 0.80f)
+        shader.setFloatUniform("u_edgePara1", 2.4f)
+        shader.setFloatUniform("u_edgePara2", 0.72f)
+
+        // Whisper-fine refractive hairline along non-specular perimeter segments
+        shader.setFloatUniform("u_hairline", scale, if (isNight) 0.28f else 0.09f)
         shaderPaint.shader = shader
     }
 
     private fun updateFallbackStroke(bounds: Rect, w: Float, h: Float) {
-        val startColor = if (isNight) Color.argb(92, 255, 255, 255) else Color.argb(230, 255, 255, 255)
-        val midColor = if (isNight) Color.argb(26, 255, 255, 255) else Color.argb(96, 255, 255, 255)
-        val endColor = if (isNight) Color.argb(60, 255, 255, 255) else Color.argb(190, 255, 255, 255)
+        val startColor = if (isNight) Color.argb(148, 255, 255, 255) else Color.argb(245, 255, 255, 255)
+        val midColor = if (isNight) Color.argb(46, 255, 255, 255) else Color.argb(120, 255, 255, 255)
+        val endColor = if (isNight) Color.argb(96, 255, 255, 255) else Color.argb(215, 255, 255, 255)
         fallbackStrokePaint.shader = LinearGradient(
             bounds.left.toFloat(),
             bounds.top.toFloat(),
@@ -191,6 +192,8 @@ class ColorOsMaterialDrawable(
         } else {
             outline.setRoundRect(b, radius)
         }
+        // Force full-strength RenderThread shadow casting even though fillColor is translucent.
+        outline.alpha = 1.0f
     }
 
     override fun setAlpha(alpha: Int) {
@@ -218,47 +221,9 @@ class ColorOsMaterialDrawable(
     }
 
     companion object {
-        // Exact ColorOS 17 `color/material_bg_color` (0x7f060c7a)
-        val DEFAULT_LIGHT_FILL: Int = Color.argb(204, 255, 255, 255) // #CCFFFFFF
-        val DEFAULT_DARK_FILL: Int = Color.argb(204, 66, 66, 66) // #CC424242
-
-        fun withRipple(
-            density: Float,
-            isNight: Boolean,
-            isOval: Boolean = false,
-            cornerRadiusPx: Float = 0f,
-            fillColor: Int = if (isNight) DEFAULT_DARK_FILL else DEFAULT_LIGHT_FILL,
-        ): Drawable {
-            val content = ColorOsMaterialDrawable(density, isNight, isOval, cornerRadiusPx, fillColor)
-            val rippleColor = if (isNight) {
-                Color.argb(38, 255, 255, 255)
-            } else {
-                Color.argb(26, 0, 0, 0)
-            }
-            val maskShape = if (isOval) {
-                OvalShape()
-            } else {
-                val r = FloatArray(8) { cornerRadiusPx }
-                RoundRectShape(r, null, null)
-            }
-            val mask = ShapeDrawable(maskShape).apply {
-                paint.color = Color.WHITE
-            }
-            return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
-        }
-
-        fun iconRipple(isNight: Boolean, cornerRadiusPx: Float): Drawable {
-            val rippleColor = if (isNight) {
-                Color.argb(40, 255, 255, 255)
-            } else {
-                Color.argb(28, 0, 0, 0)
-            }
-            val r = FloatArray(8) { cornerRadiusPx }
-            val mask = ShapeDrawable(RoundRectShape(r, null, null)).apply {
-                paint.color = Color.WHITE
-            }
-            return RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask)
-        }
+        // Frosted alabaster (light) & smoked glass (dark) for crisp white specular contrast.
+        val DEFAULT_LIGHT_FILL: Int = Color.argb(232, 240, 243, 248) // #E8F0F3F8
+        val DEFAULT_DARK_FILL: Int = Color.argb(214, 52, 56, 66) // #D6343842
 
         // Static AGSL port of ColorOS 17 `com.coui.appcompat.shadowedge.ShadowEdgeShader`.
         // No time uniform is needed (pure view-space SDF geometry).
@@ -283,6 +248,7 @@ class ColorOsMaterialDrawable(
             uniform float u_edgeAngle;
             uniform float u_edgePara1;
             uniform float u_edgePara2;
+            uniform float2 u_hairline;
 
             const float THRESHOLD = 0.001;
 
@@ -337,8 +303,9 @@ class ColorOsMaterialDrawable(
                 return reColor;
             }
 
-            vec4 blendEdge(vec2 pos, vec2 halfSize, vec4 color, float d) {
-                if (d < -max(u_edgeNear.y, u_edgeFar.y)) {
+            vec4 blendEdgeAndHairline(vec2 pos, vec2 halfSize, vec4 color, float d) {
+                float edgeBand = max(max(u_edgeNear.y, u_edgeFar.y), 1.6 * u_hairline.x);
+                if (d < -edgeBand) {
                     return color;
                 }
                 float distanceAll = max((halfSize.x + halfSize.y) * 2.0, THRESHOLD);
@@ -365,14 +332,23 @@ class ColorOsMaterialDrawable(
                 }
                 lineNearAlpha *= lineNearSdf;
                 lineFarAlpha *= lineFarSdf;
-
                 float lineAlpha = clamp(lineNearAlpha + lineFarAlpha, 0.0, 1.0);
+
+                // Subtle cool outer hairline along non-specular perimeter segments.
+                float rimMask = smoothstep(-1.6 * u_hairline.x, 0.0, d) * (1.0 - lineAlpha * 0.85);
+                float hairAlpha = clamp(rimMask * u_hairline.y, 0.0, 1.0);
+                vec4 hairColor = vec4(0.06, 0.09, 0.16, hairAlpha);
+                hairColor.rgb *= hairColor.a;
+                vec4 reColor = vec4(
+                    color.rgb * (1.0 - hairColor.a) + hairColor.rgb,
+                    color.a * (1.0 - hairColor.a) + hairColor.a
+                );
+
+                // Pure-white directional specular rim on top of the hairline.
                 vec4 rectLineColor = vec4(u_edgeColor, lineAlpha);
                 rectLineColor.rgb *= rectLineColor.a;
-
-                vec4 reColor = vec4(0.0);
-                reColor.rgb = color.rgb * (1.0 - rectLineColor.a) + rectLineColor.rgb;
-                reColor.a = color.a * (1.0 - rectLineColor.a) + rectLineColor.a;
+                reColor.rgb = reColor.rgb * (1.0 - rectLineColor.a) + rectLineColor.rgb;
+                reColor.a = reColor.a * (1.0 - rectLineColor.a) + rectLineColor.a;
                 return reColor;
             }
 
@@ -390,7 +366,7 @@ class ColorOsMaterialDrawable(
 
                 vec4 color = vec4(0.0);
                 color = blendShadowColor(pos, halfSize, coner, color, localCoord);
-                color = blendEdge(pos, halfSize, color, d);
+                color = blendEdgeAndHairline(pos, halfSize, color, d);
                 return half4(color * shape);
             }
         """

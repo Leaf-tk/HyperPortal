@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Environment
+import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.widget.Toast
 import com.github.leaf.hyperportal.bigbang.BigBangContract
@@ -285,6 +286,19 @@ object ScreenRecActionExecutor {
         val uriStr = match.targetUri
         if (uriStr.isNullOrEmpty()) return
         val uri = Uri.parse(uriStr)
+        if (match.type == SmartActionMatcher.TYPE_SCHEDULE) {
+            val beginTime = uri.host?.toLongOrNull() ?: System.currentTimeMillis()
+            val title = uri.getQueryParameter("title")?.takeIf { it.isNotBlank() } ?: "日程提醒"
+            val calIntent = Intent(Intent.ACTION_INSERT).apply {
+                data = CalendarContract.Events.CONTENT_URI
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginTime)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, beginTime + 3600_000L)
+                putExtra(CalendarContract.Events.TITLE, title)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            safeStart(context, calIntent, "无法打开日历")
+            return
+        }
         val intent = when (match.type) {
             SmartActionMatcher.TYPE_DIAL -> Intent(Intent.ACTION_DIAL, uri)
             SmartActionMatcher.TYPE_MAIL -> Intent(Intent.ACTION_SENDTO, uri)

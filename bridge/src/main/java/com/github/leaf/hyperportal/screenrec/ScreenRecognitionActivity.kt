@@ -107,7 +107,7 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageRect = null
                     activeImageIndex = -1
                     activeMenuScreenRect = null
-                    menuOverlay.setTextSelectionActive(true)
+                    menuOverlay.onSelectionGestureStart()
                 }
 
                 override fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean) {
@@ -115,6 +115,7 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageIndex = -1
                     activeMenuScreenRect = null
                     lastAnchor = screenAnchor
+                    menuOverlay.setImageSelectionActive(false)
                     menuOverlay.setTextSelectionActive(selectedText.isNotEmpty())
                     val match = resolveSmartMatch(selectedText)
                     menuOverlay.showTextMenu(selectedText, screenAnchor, allSelected, match)
@@ -125,6 +126,7 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageIndex = -1
                     activeMenuScreenRect = null
                     activeQrHit = hit
+                    menuOverlay.setImageSelectionActive(false)
                     menuOverlay.setTextSelectionActive(false)
                     menuOverlay.showQrCard(hit)
                 }
@@ -135,6 +137,7 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageRect = imageRect
                     activeMenuScreenRect = screenRect
                     menuOverlay.setTextSelectionActive(false)
+                    menuOverlay.setImageSelectionActive(true)
                     menuOverlay.showImageMenu(screenRect)
                 }
 
@@ -149,9 +152,9 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageRect = null
                     activeImageIndex = -1
                     activeMenuScreenRect = null
+                    menuOverlay.setImageSelectionActive(false)
                     menuOverlay.setTextSelectionActive(false)
-                    menuOverlay.hideQrCard()
-                    menuOverlay.hideFloatingMenu()
+                    menuOverlay.hideAllFloating()
                 }
             }
         }
@@ -185,6 +188,7 @@ class ScreenRecognitionActivity : Activity() {
         }
         setContentView(root)
         root.requestApplyInsets()
+        menuOverlay.playDockEnterAnimation()
 
         startRecognition(bitmap)
     }
@@ -225,6 +229,7 @@ class ScreenRecognitionActivity : Activity() {
                     if (!ocrFinished && !canvasView.hasSelection() && doc.lines.isNotEmpty()) {
                         ocrLineCount = doc.lines.size
                         canvasView.setDocument(doc)
+                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(doc))
                     }
                     if (imgs.isNotEmpty()) {
                         imgCount = imgs.size
@@ -277,8 +282,10 @@ class ScreenRecognitionActivity : Activity() {
                     if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
                         ocrLineCount = mergedDoc.lines.size
                         canvasView.setDocument(mergedDoc)
+                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
                     } else if (ocrLineCount == 0) {
                         ocrLineCount = mergedDoc.lines.size
+                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
                     }
                     updateRecognitionDoneState()
                 }
@@ -321,6 +328,33 @@ class ScreenRecognitionActivity : Activity() {
     private fun resolveSystemBarHeight(name: String, fallback: Int): Int {
         val id = resources.getIdentifier(name, "dimen", "android")
         return if (id > 0) resources.getDimensionPixelSize(id) else fallback
+    }
+
+    private fun extractScreenSmartSuggestions(doc: ScreenRecDocument): List<SmartActionMatcher.MatchResult> {
+        val out = ArrayList<SmartActionMatcher.MatchResult>()
+        val seen = HashSet<String>()
+        val candidates = doc.entities
+            .filter { e -> e.matchResult != null && e.bounds.centerY > safeTopPx && e.bounds.centerY < safeBottomPx }
+            .sortedBy { e ->
+                when (e.matchResult?.scenario) {
+                    "schedule" -> 0
+                    "app_link" -> 1
+                    "url" -> 2
+                    "phone" -> 3
+                    "email" -> 4
+                    "address" -> 5
+                    else -> 6
+                }
+            }
+        for (e in candidates) {
+            val m = e.matchResult ?: continue
+            val key = "${m.type}:${m.label}"
+            if (seen.add(key)) {
+                out.add(m)
+                if (out.size >= 3) break
+            }
+        }
+        return out
     }
 
     private fun resolveSmartMatch(selectedText: String): SmartActionMatcher.MatchResult? {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -13,7 +14,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -25,12 +27,13 @@ import com.github.leaf.hyperportal.util.QrCodeScanner
 
 /**
  * ColorOS 17 + Flyme Aicy minimalist overlay controls for full-screen recognition:
- * - Idle TEXT mode: single top-right circular close (×) button + bottom floating pill dock
- *   (circular lasso toggle + [分词文本] [提取文字] [识图] [保存截图] [翻译]).
- * - Active text selection focus mode: hides dock, status pill, and preview bar — keeps ONLY
- *   the top-right circular (×) button + pure-icon floating action capsule (+ smart chip if matched).
- * - Circle-to-select (CROP) mode: hides top-right (×) and bottom dock — keeps ONLY a bottom-left
- *   [× 关闭圈选] pill + pure-icon floating action capsule once a circle/snap box is formed.
+ * - Proportions aligned to ColorOS 17 (`46dp` dock pills, `23dp` radius, `15sp` medium label,
+ *   `20dp` icon, `44dp` close button).
+ * - Frosted liquid-glass surfaces via [ColorOsMaterialDrawable] (no grey stroke, no ripples).
+ * - Smart AI popup stack above the bottom-left AI button when semantic entities (e.g. 智能日程)
+ *   are detected on screen.
+ * - Staggered per-button right-expand on enter, left slide-out on text/image selection, and
+ *   spring pop-in on floating selection menu.
  */
 class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
@@ -85,14 +88,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         return if (isNight) {
             Palette(
                 isNight = true,
-                // ColorOS 17 `color/material_bg_color` night (#CC424242)
                 surface = ColorOsMaterialDrawable.DEFAULT_DARK_FILL,
                 closeSurface = ColorOsMaterialDrawable.DEFAULT_DARK_FILL,
-                statusSurface = Color.argb(198, 56, 56, 56),
-                spotShadow = Color.argb(128, 0, 0, 0),
-                ambientShadow = Color.argb(72, 0, 0, 0),
+                statusSurface = Color.argb(214, 48, 52, 62),
+                spotShadow = Color.argb(255, 0, 0, 0),
+                ambientShadow = Color.argb(220, 0, 0, 0),
                 textPrimary = Color.WHITE,
-                textSecondary = Color.argb(200, 224, 228, 236),
+                textSecondary = Color.argb(205, 224, 228, 236),
                 accent = Color.argb(255, 56, 130, 246),
                 accentText = Color.WHITE,
                 secondaryBtnBg = Color.argb(42, 255, 255, 255),
@@ -100,13 +102,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         } else {
             Palette(
                 isNight = false,
-                // ColorOS 17 `color/material_bg_color` light (#CCFFFFFF)
                 surface = ColorOsMaterialDrawable.DEFAULT_LIGHT_FILL,
                 closeSurface = ColorOsMaterialDrawable.DEFAULT_LIGHT_FILL,
-                statusSurface = Color.argb(198, 255, 255, 255),
-                spotShadow = Color.argb(46, 15, 23, 42),
-                ambientShadow = Color.argb(28, 15, 23, 42),
-                textPrimary = Color.argb(255, 24, 28, 36),
+                statusSurface = Color.argb(226, 242, 245, 250),
+                spotShadow = Color.argb(230, 15, 23, 42),
+                ambientShadow = Color.argb(180, 15, 23, 42),
+                textPrimary = Color.argb(255, 22, 25, 34),
                 textSecondary = Color.argb(255, 92, 100, 114),
                 accent = Color.argb(255, 41, 121, 255),
                 accentText = Color.WHITE,
@@ -115,11 +116,19 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
     }
 
-    private val pressInterpolator = DecelerateInterpolator()
+    private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    // ColorOS `Li0` ease curve for press & exit transitions.
+    private val colorOsEase = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+    private val dockInInterpolator = PathInterpolator(0.18f, 0.88f, 0.24f, 1.0f)
+    private val dockEnterInterpolator = OvershootInterpolator(0.72f)
+    private val popupInterpolator = OvershootInterpolator(0.75f)
+    private val floatingInterpolator = OvershootInterpolator(0.70f)
+    private val followInterpolator = OvershootInterpolator(0.65f)
 
     private var palette = readPalette()
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Int = (v * density + 0.5f).toInt()
+    private fun dpf(v: Float): Float = v * density
 
     private var insetTop = 0
     private var insetBottom = 0
@@ -130,6 +139,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     // Transient status pill above bottom dock
     private val statusPill: TextView
 
+    // Smart AI popup stack rising above bottom-left AI button
+    private val aiPopupStack: LinearLayout
+    private var screenSmartSuggestions: List<SmartActionMatcher.MatchResult> = emptyList()
+    private var aiPopupExpanded: Boolean = false
+
     // Bottom ColorOS 17 + Flyme floating pill dock
     private val hasAskAi = ScreenRecActionExecutor.isAskXiaoAiAvailable(context)
     private val bottomDockScroll: HorizontalScrollView
@@ -138,6 +152,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private val dockCropBtn: ImageView
     private val dockPills = ArrayList<DockPill>()
     private val dockExtractLabel: TextView
+    private var dockHidden: Boolean = false
 
     // Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
     private val closeCirclePill: LinearLayout
@@ -165,6 +180,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private var activeSmartMatch: SmartActionMatcher.MatchResult? = null
     private var isAllSelected: Boolean = false
     private var textSelectionActive: Boolean = false
+    private var imageSelectionActive: Boolean = false
     private var currentMode: ScreenRecCanvasView.Mode = ScreenRecCanvasView.Mode.TEXT
     private var lastStatusMessage: String? = "识屏中…"
 
@@ -178,12 +194,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
 
-        // 1. Single top-right circular close button
+        // 1. Single top-right circular close button (ColorOS 44dp)
         closeIconBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_close)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
-            elevation = dp(8f).toFloat()
+            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            elevation = dp(12f).toFloat()
             contentDescription = "关闭"
             tooltipText = "关闭"
             setOnClickListener { callbacks?.onClose() }
@@ -191,19 +207,19 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         addView(
             closeIconBtn,
-            LayoutParams(dp(40f), dp(40f), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(10f)
+            LayoutParams(dp(44f), dp(44f), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(12f)
                 rightMargin = dp(16f)
             },
         )
 
         // 2. Transient status pill right above bottom dock
         statusPill = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            elevation = dp(8f).toFloat()
+            elevation = dp(12f).toFloat()
             text = lastStatusMessage
         }
         addView(
@@ -213,58 +229,102 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
             ).apply {
-                bottomMargin = dp(68f)
+                bottomMargin = dp(76f)
             },
         )
 
-        // 3. Bottom floating pill dock
+        // 3. Smart AI suggestion stack above bottom-left AI button
+        aiPopupStack = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            clipChildren = false
+            clipToPadding = false
+            visibility = GONE
+        }
+        addView(
+            aiPopupStack,
+            LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.START,
+            ).apply {
+                leftMargin = dp(14f)
+                bottomMargin = dp(72f)
+            },
+        )
+
+        // 4. Bottom floating pill dock (ColorOS 46dp height, generous shadow padding)
         bottomDockRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
         }
 
         // Standalone circular "问小爱" button (keep untinted so multi-color swirl renders intact)
         dockAskAiBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_ask_ai)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
-            elevation = dp(8f).toFloat()
+            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
+            elevation = dp(12f).toFloat()
             contentDescription = "问小爱"
             tooltipText = "问小爱"
-            visibility = if (hasAskAi) VISIBLE else GONE
-            setOnClickListener { callbacks?.onDockAskAi() }
+            visibility = if (hasAskAi || screenSmartSuggestions.isNotEmpty()) VISIBLE else GONE
+            setOnClickListener {
+                if (screenSmartSuggestions.isEmpty()) {
+                    callbacks?.onDockAskAi()
+                } else {
+                    if (aiPopupExpanded) hideAiPopupStack() else showAiPopupStack()
+                }
+            }
             attachPressFeedback(this)
         }
         bottomDockRow.addView(
             dockAskAiBtn,
-            LinearLayout.LayoutParams(dp(42f), dp(42f)),
+            LinearLayout.LayoutParams(dp(46f), dp(46f)),
         )
 
         dockCropBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_lasso)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
-            elevation = dp(8f).toFloat()
+            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            elevation = dp(12f).toFloat()
             contentDescription = "圈选"
             tooltipText = "圈选"
-            setOnClickListener { callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.CROP) }
+            setOnClickListener {
+                hideAiPopupStack(animated = false)
+                callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.CROP)
+            }
             attachPressFeedback(this)
         }
         bottomDockRow.addView(
             dockCropBtn,
-            LinearLayout.LayoutParams(dp(42f), dp(42f)).apply {
-                if (hasAskAi) leftMargin = dp(8f)
+            LinearLayout.LayoutParams(dp(46f), dp(46f)).apply {
+                leftMargin = dp(10f)
             },
         )
 
-        addDockPill(R.drawable.ic_screenrec_bigbang, "分词文本") { callbacks?.onDockBigBang() }
-        dockExtractLabel = addDockPill(R.drawable.ic_screenrec_text, "提取文字") { callbacks?.onToggleSelectAll() }
-        addDockPill(R.drawable.ic_screenrec_search_img, "识图") { callbacks?.onDockVisualSearch() }
-        addDockPill(R.drawable.ic_screenrec_save, "保存截图") { callbacks?.onDockSaveScreenshot() }
-        addDockPill(R.drawable.ic_screenrec_translate, "翻译") { callbacks?.onDockTranslate() }
+        addDockPill(R.drawable.ic_screenrec_bigbang, "分词文本") {
+            hideAiPopupStack(animated = false)
+            callbacks?.onDockBigBang()
+        }
+        dockExtractLabel = addDockPill(R.drawable.ic_screenrec_text, "提取文字") {
+            hideAiPopupStack(animated = false)
+            callbacks?.onToggleSelectAll()
+        }
+        addDockPill(R.drawable.ic_screenrec_search_img, "识图") {
+            hideAiPopupStack(animated = false)
+            callbacks?.onDockVisualSearch()
+        }
+        addDockPill(R.drawable.ic_screenrec_save, "保存截图") {
+            hideAiPopupStack(animated = false)
+            callbacks?.onDockSaveScreenshot()
+        }
+        addDockPill(R.drawable.ic_screenrec_translate, "翻译") {
+            hideAiPopupStack(animated = false)
+            callbacks?.onDockTranslate()
+        }
 
         bottomDockScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -287,12 +347,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             },
         )
 
-        // 4. Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
+        // 5. Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
         closeCirclePill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), 0, dp(16f), 0)
-            elevation = dp(8f).toFloat()
+            setPadding(dp(14f), 0, dp(18f), 0)
+            elevation = dp(12f).toFloat()
             visibility = GONE
             setOnClickListener { callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.TEXT) }
             attachPressFeedback(this)
@@ -303,30 +363,30 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         closeCircleLabel = TextView(context).apply {
             text = "关闭圈选"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = mediumTypeface
         }
-        closeCirclePill.addView(closeCircleIcon, LinearLayout.LayoutParams(dp(16f), dp(16f)))
+        closeCirclePill.addView(closeCircleIcon, LinearLayout.LayoutParams(dp(18f), dp(18f)))
         closeCirclePill.addView(
             closeCircleLabel,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { leftMargin = dp(6f) },
+            ).apply { leftMargin = dp(7f) },
         )
         addView(
             closeCirclePill,
             LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(42f),
+                dp(46f),
                 Gravity.BOTTOM or Gravity.START,
             ).apply {
                 leftMargin = dp(16f)
-                bottomMargin = dp(14f)
+                bottomMargin = dp(16f)
             },
         )
 
-        // 5. Floating pure-icon capsule menu (standalone circular AI button + pill bar)
+        // 6. Floating pure-icon capsule menu (standalone circular AI button + pill bar)
         floatingGroup = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -335,12 +395,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             visibility = GONE
         }
         smartChip = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = mediumTypeface
             setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
-            elevation = dp(8f).toFloat()
+            elevation = dp(12f).toFloat()
             visibility = GONE
             setOnClickListener { activeSmartMatch?.let { callbacks?.onSmartAction(it) } }
+            attachPressFeedback(this)
         }
         floatingGroup.addView(
             smartChip,
@@ -357,14 +418,14 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+            setPadding(dp(12f), dp(14f), dp(12f), dp(14f))
         }
         // Standalone circular "问小爱" button (never tinted)
         floatingAskAiBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_ask_ai)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
-            elevation = dp(10f).toFloat()
+            elevation = dp(14f).toFloat()
             contentDescription = "问小爱"
             tooltipText = "问小爱"
             visibility = if (hasAskAi) VISIBLE else GONE
@@ -372,7 +433,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         floatingBarRow.addView(
             floatingAskAiBtn,
-            LinearLayout.LayoutParams(dp(42f), dp(42f)).apply {
+            LinearLayout.LayoutParams(dp(44f), dp(44f)).apply {
                 rightMargin = dp(8f)
             },
         )
@@ -380,11 +441,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         menuRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
         }
         menuScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
-            elevation = dp(10f).toFloat()
+            elevation = dp(14f).toFloat()
             clipToOutline = true
             addView(menuRow)
         }
@@ -411,20 +472,20 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             ),
         )
 
-        // 6. QR code popup card
+        // 7. QR code popup card
         qrCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            elevation = dp(10f).toFloat()
+            elevation = dp(14f).toFloat()
             setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
             visibility = GONE
         }
         qrTitle = TextView(context).apply {
             text = "已识别二维码"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = mediumTypeface
         }
         qrContentView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4f), 0, dp(10f))
@@ -453,7 +514,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             ).apply {
                 leftMargin = dp(14f)
                 rightMargin = dp(14f)
-                bottomMargin = dp(14f)
+                bottomMargin = dp(16f)
             },
         )
 
@@ -465,8 +526,8 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), 0, dp(14f), 0)
-            elevation = dp(8f).toFloat()
+            setPadding(dp(16f), 0, dp(16f), 0)
+            elevation = dp(12f).toFloat()
             setOnClickListener { onClick() }
             attachPressFeedback(this)
         }
@@ -476,24 +537,24 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         val label = TextView(context).apply {
             text = title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = mediumTypeface
             maxLines = 1
         }
-        pill.addView(icon, LinearLayout.LayoutParams(dp(17f), dp(17f)))
+        pill.addView(icon, LinearLayout.LayoutParams(dp(20f), dp(20f)))
         pill.addView(
             label,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                leftMargin = dp(6f)
+                leftMargin = dp(7f)
             },
         )
         bottomDockRow.addView(
             pill,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42f)).apply {
-                leftMargin = dp(8f)
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)).apply {
+                leftMargin = dp(10f)
             },
         )
         dockPills.add(DockPill(pill, icon, label))
@@ -506,6 +567,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         if (next != palette) {
             palette = next
             applyPalette()
+            if (aiPopupExpanded) showAiPopupStack()
             updateModeTabs(currentMode)
         }
     }
@@ -514,7 +576,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val p = palette
         val d = density
 
-        closeIconBtn.background = ColorOsMaterialDrawable.withRipple(
+        closeIconBtn.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
             isOval = true,
@@ -533,17 +595,17 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         statusPill.setTextColor(p.textSecondary)
 
         for (pill in dockPills) {
-            pill.container.background = ColorOsMaterialDrawable.withRipple(
+            pill.container.background = ColorOsMaterialDrawable(
                 density = d,
                 isNight = p.isNight,
-                cornerRadiusPx = dp(21f).toFloat(),
+                cornerRadiusPx = dp(23f).toFloat(),
                 fillColor = p.surface,
             )
             applyShadowColors(pill.container, p)
             pill.icon.setColorFilter(p.textPrimary)
             pill.label.setTextColor(p.textPrimary)
         }
-        dockAskAiBtn.background = ColorOsMaterialDrawable.withRipple(
+        dockAskAiBtn.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
             isOval = true,
@@ -551,7 +613,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         )
         applyShadowColors(dockAskAiBtn, p)
 
-        dockCropBtn.background = ColorOsMaterialDrawable.withRipple(
+        dockCropBtn.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
             isOval = true,
@@ -560,7 +622,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         applyShadowColors(dockCropBtn, p)
         dockCropBtn.setColorFilter(p.textPrimary)
 
-        floatingAskAiBtn.background = ColorOsMaterialDrawable.withRipple(
+        floatingAskAiBtn.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
             isOval = true,
@@ -568,10 +630,10 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         )
         applyShadowColors(floatingAskAiBtn, p)
 
-        closeCirclePill.background = ColorOsMaterialDrawable.withRipple(
+        closeCirclePill.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
-            cornerRadiusPx = dp(21f).toFloat(),
+            cornerRadiusPx = dp(23f).toFloat(),
             fillColor = p.surface,
         )
         applyShadowColors(closeCirclePill, p)
@@ -585,7 +647,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         menuScroll.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
-            cornerRadiusPx = dp(24f).toFloat(),
+            cornerRadiusPx = dp(22f).toFloat(),
             fillColor = p.surface,
         )
         applyShadowColors(menuScroll, p)
@@ -613,31 +675,30 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * ColorOS `Lcb3;->p(Z)` + `COUIViewTouchAnimator` tactile feedback:
-     * subtle scale down and z-lift on press without consuming the event.
+     * ColorOS `Li0` + `Lcb3.p(Z)` tactile press feedback without ripples.
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachPressFeedback(view: View) {
-        val liftZ = dp(4f).toFloat()
+    private fun attachPressFeedback(view: View, withZLift: Boolean = true) {
+        val liftZ = if (withZLift) dp(4f).toFloat() else 0f
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate()
-                        .scaleX(0.94f)
-                        .scaleY(0.94f)
-                        .translationZ(liftZ)
-                        .setDuration(90L)
-                        .setInterpolator(pressInterpolator)
-                        .start()
+                    val anim = v.animate()
+                        .scaleX(0.92f)
+                        .scaleY(0.92f)
+                        .setDuration(110L)
+                        .setInterpolator(colorOsEase)
+                    if (withZLift) anim.translationZ(liftZ)
+                    anim.start()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate()
+                    val anim = v.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .translationZ(0f)
-                        .setDuration(160L)
-                        .setInterpolator(pressInterpolator)
-                        .start()
+                        .setDuration(180L)
+                        .setInterpolator(colorOsEase)
+                    if (withZLift) anim.translationZ(0f)
+                    anim.start()
                 }
             }
             false
@@ -647,22 +708,230 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     fun applySafeInsets(top: Int, bottom: Int) {
         insetTop = top
         insetBottom = bottom
-        (closeIconBtn.layoutParams as LayoutParams).topMargin = top + dp(10f)
+        (closeIconBtn.layoutParams as LayoutParams).topMargin = top + dp(12f)
         (bottomDockScroll.layoutParams as LayoutParams).bottomMargin = bottom + dp(2f)
-        (closeCirclePill.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
-        (statusPill.layoutParams as LayoutParams).bottomMargin = bottom + dp(68f)
-        (qrCard.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
+        (aiPopupStack.layoutParams as LayoutParams).bottomMargin = bottom + dp(72f)
+        (closeCirclePill.layoutParams as LayoutParams).bottomMargin = bottom + dp(16f)
+        (statusPill.layoutParams as LayoutParams).bottomMargin = bottom + dp(76f)
+        (qrCard.layoutParams as LayoutParams).bottomMargin = bottom + dp(16f)
         requestLayout()
     }
+
+    /** Staggered per-button right-expand entrance animation matching ColorOS 17. */
+    fun playDockEnterAnimation() {
+        bottomDockRow.post {
+            if (dockHidden || bottomDockScroll.visibility != VISIBLE) return@post
+            val visibleChildren = ArrayList<View>()
+            for (i in 0 until bottomDockRow.childCount) {
+                val child = bottomDockRow.getChildAt(i)
+                if (child.visibility == VISIBLE) {
+                    visibleChildren.add(child)
+                }
+            }
+            visibleChildren.forEachIndexed { idx, child ->
+                child.animate().cancel()
+                child.alpha = 0f
+                child.scaleX = 0.76f
+                child.scaleY = 0.76f
+                child.translationX = -dpf(26f + idx * 16f)
+                child.animate()
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(1f)
+                    .setStartDelay(idx * 34L)
+                    .setDuration(320L)
+                    .setInterpolator(dockEnterInterpolator)
+                    .start()
+            }
+        }
+    }
+
+    fun setScreenSmartSuggestions(items: List<SmartActionMatcher.MatchResult>) {
+        screenSmartSuggestions = items
+        dockAskAiBtn.visibility = if (hasAskAi || items.isNotEmpty()) VISIBLE else GONE
+        if (aiPopupExpanded) {
+            if (items.isEmpty()) {
+                hideAiPopupStack()
+            } else {
+                showAiPopupStack()
+            }
+        }
+    }
+
+    private fun showAiPopupStack() {
+        val p = palette
+        aiPopupExpanded = true
+        aiPopupStack.removeAllViews()
+
+        val rows = ArrayList<View>()
+        for (match in screenSmartSuggestions) {
+            val iconRes = when (match.scenario) {
+                "schedule" -> R.drawable.ic_screenrec_schedule
+                "app_link", "url" -> R.drawable.ic_screenrec_search_img
+                "phone", "email", "address" -> R.drawable.ic_screenrec_share
+                else -> R.drawable.ic_screenrec_share
+            }
+            val pill = buildPopupPill(
+                iconRes = iconRes,
+                tintIcon = true,
+                title = match.label,
+                p = p,
+            ) {
+                hideAiPopupStack(animated = true)
+                callbacks?.onSmartAction(match)
+            }
+            aiPopupStack.addView(pill, popupItemParams(bottomMarginPx = dp(10f)))
+            rows.add(pill)
+        }
+
+        if (hasAskAi) {
+            val askPill = buildPopupPill(
+                iconRes = R.drawable.ic_screenrec_ask_ai,
+                tintIcon = false,
+                title = "问小爱",
+                p = p,
+            ) {
+                hideAiPopupStack(animated = true)
+                callbacks?.onDockAskAi()
+            }
+            aiPopupStack.addView(askPill, popupItemParams(bottomMarginPx = 0))
+            rows.add(askPill)
+        }
+
+        if (rows.isEmpty()) {
+            aiPopupExpanded = false
+            aiPopupStack.visibility = GONE
+            return
+        }
+
+        aiPopupStack.visibility = VISIBLE
+        aiPopupStack.alpha = 1f
+        // Stagger bottom-most pill first rising from the circular AI button.
+        val lastIdx = rows.lastIndex
+        rows.forEachIndexed { i, view ->
+            val orderFromBottom = lastIdx - i
+            view.animate().cancel()
+            view.alpha = 0f
+            view.scaleX = 0.84f
+            view.scaleY = 0.84f
+            view.translationY = dpf(18f)
+            view.animate()
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setStartDelay(orderFromBottom * 35L)
+                .setDuration(240L)
+                .setInterpolator(popupInterpolator)
+                .start()
+        }
+    }
+
+    private fun hideAiPopupStack(animated: Boolean = true) {
+        if (!aiPopupExpanded && aiPopupStack.visibility != VISIBLE) return
+        aiPopupExpanded = false
+        if (!animated) {
+            aiPopupStack.animate().cancel()
+            aiPopupStack.visibility = GONE
+            aiPopupStack.alpha = 1f
+            aiPopupStack.translationY = 0f
+            return
+        }
+        aiPopupStack.animate().cancel()
+        aiPopupStack.animate()
+            .translationY(dpf(12f))
+            .alpha(0f)
+            .setDuration(140L)
+            .setInterpolator(colorOsEase)
+            .withEndAction {
+                if (!aiPopupExpanded) {
+                    aiPopupStack.visibility = GONE
+                    aiPopupStack.translationY = 0f
+                    aiPopupStack.alpha = 1f
+                }
+            }
+            .start()
+    }
+
+    private fun buildPopupPill(
+        iconRes: Int,
+        tintIcon: Boolean,
+        title: String,
+        p: Palette,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val pill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), 0, dp(18f), 0)
+            elevation = dp(14f).toFloat()
+            background = ColorOsMaterialDrawable(
+                density = density,
+                isNight = p.isNight,
+                cornerRadiusPx = dp(23f).toFloat(),
+                fillColor = p.surface,
+            )
+            setOnClickListener { onClick() }
+            attachPressFeedback(this)
+        }
+        applyShadowColors(pill, p)
+        val icon = ImageView(context).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            if (tintIcon) setColorFilter(p.textPrimary)
+        }
+        val label = TextView(context).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = mediumTypeface
+            setTextColor(p.textPrimary)
+            maxLines = 1
+        }
+        pill.addView(icon, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+        pill.addView(
+            label,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                leftMargin = dp(7f)
+            },
+        )
+        return pill
+    }
+
+    private fun popupItemParams(bottomMarginPx: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)).apply {
+            bottomMargin = bottomMarginPx
+        }
 
     fun setStatus(message: String?) {
         lastStatusMessage = message
         updateChromeVisibility()
     }
 
+    /** Called immediately on finger-down text swipe so the menu stays hidden until release. */
+    fun onSelectionGestureStart() {
+        hideAiPopupStack(animated = false)
+        floatingGroup.animate().cancel()
+        floatingGroup.visibility = GONE
+        smartChip.visibility = GONE
+        textSelectionActive = true
+        updateChromeVisibility()
+    }
+
     fun setTextSelectionActive(active: Boolean) {
         if (textSelectionActive == active) return
         textSelectionActive = active
+        if (active) hideAiPopupStack(animated = false)
+        updateChromeVisibility()
+    }
+
+    fun setImageSelectionActive(active: Boolean) {
+        if (imageSelectionActive == active) return
+        imageSelectionActive = active
+        if (active) hideAiPopupStack(animated = false)
         updateChromeVisibility()
     }
 
@@ -670,9 +939,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         currentMode = mode
         if (mode == ScreenRecCanvasView.Mode.CROP) {
             textSelectionActive = false
+            imageSelectionActive = false
             qrCard.visibility = GONE
             smartChip.visibility = GONE
             floatingGroup.visibility = GONE
+            hideAiPopupStack(animated = false)
         }
         updateChromeVisibility()
     }
@@ -693,7 +964,9 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             updateChromeVisibility()
             return
         }
+        hideAiPopupStack(animated = false)
         textSelectionActive = true
+        imageSelectionActive = false
         qrCard.visibility = GONE
         activeSmartMatch = smartMatch
         if (smartMatch != null) {
@@ -725,11 +998,16 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     fun showImageMenu(screenRect: RectF?) {
         if (screenRect == null) {
             floatingGroup.visibility = GONE
+            imageSelectionActive = false
             updateChromeVisibility()
             return
         }
+        hideAiPopupStack(animated = false)
         smartChip.visibility = GONE
         qrCard.visibility = GONE
+        if (currentMode == ScreenRecCanvasView.Mode.TEXT) {
+            imageSelectionActive = true
+        }
         floatingAskAiBtn.setOnClickListener { callbacks?.onAskAiCrop() }
         populateIconRow(
             listOf(
@@ -754,6 +1032,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     }
 
     fun showQrCard(hit: QrCodeScanner.QrHit) {
+        hideAiPopupStack(animated = false)
         activeQrHit = hit
         qrContentView.text = hit.text
         qrOpenBtn.text = if (ScreenRecActionExecutor.isLikelyOpenableUri(hit.text)) "打开链接" else "搜索"
@@ -775,10 +1054,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     }
 
     fun hideAllFloating() {
+        hideAiPopupStack(animated = true)
         floatingGroup.visibility = GONE
         smartChip.visibility = GONE
         qrCard.visibility = GONE
         textSelectionActive = false
+        imageSelectionActive = false
         updateChromeVisibility()
     }
 
@@ -787,8 +1068,8 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         closeIconBtn.visibility = if (inCrop) GONE else VISIBLE
         closeCirclePill.visibility = if (inCrop) VISIBLE else GONE
 
-        val hideDock = inCrop || textSelectionActive || qrCard.visibility == VISIBLE
-        bottomDockScroll.visibility = if (hideDock) GONE else VISIBLE
+        val hideDock = inCrop || textSelectionActive || imageSelectionActive || qrCard.visibility == VISIBLE
+        setDockHidden(hideDock)
 
         val msg = lastStatusMessage
         if (hideDock || msg.isNullOrBlank()) {
@@ -796,6 +1077,40 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         } else {
             statusPill.text = msg
             statusPill.visibility = VISIBLE
+        }
+    }
+
+    /** Slides the bottom dock out to the left on selection and smoothly back in on clear. */
+    private fun setDockHidden(hidden: Boolean) {
+        if (dockHidden == hidden) return
+        dockHidden = hidden
+        bottomDockScroll.animate().cancel()
+        if (hidden) {
+            hideAiPopupStack(animated = false)
+            if (bottomDockScroll.visibility != VISIBLE) return
+            bottomDockScroll.animate()
+                .translationX(-dpf(130f))
+                .alpha(0f)
+                .setDuration(200L)
+                .setInterpolator(colorOsEase)
+                .withEndAction {
+                    if (dockHidden) {
+                        bottomDockScroll.visibility = GONE
+                    }
+                }
+                .start()
+        } else {
+            if (bottomDockScroll.visibility != VISIBLE) {
+                bottomDockScroll.translationX = -dpf(68f)
+                bottomDockScroll.alpha = 0f
+                bottomDockScroll.visibility = VISIBLE
+            }
+            bottomDockScroll.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(260L)
+                .setInterpolator(dockInInterpolator)
+                .start()
         }
     }
 
@@ -813,48 +1128,64 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             val btn = ImageView(context).apply {
                 setImageResource(item.iconRes)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-                background = ColorOsMaterialDrawable.iconRipple(p.isNight, dp(18f).toFloat())
+                setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+                background = null
                 setColorFilter(if (item.tintedAccent) p.accent else p.textPrimary)
                 contentDescription = item.description
                 tooltipText = item.description
                 setOnClickListener { item.onClick() }
+                attachPressFeedback(this, withZLift = false)
             }
-            menuRow.addView(btn, LinearLayout.LayoutParams(dp(44f), dp(40f)))
+            menuRow.addView(btn, LinearLayout.LayoutParams(dp(44f), dp(44f)))
         }
     }
 
     private fun positionFloatingGroup(anchor: RectF?, preferBelow: Boolean) {
         val wasVisible = floatingGroup.visibility == VISIBLE
         if (!wasVisible) {
+            floatingGroup.animate().cancel()
+            menuScroll.animate().cancel()
             floatingGroup.alpha = 0f
-            floatingGroup.scaleX = 0.92f
-            floatingGroup.scaleY = 0.92f
+            floatingGroup.scaleX = 0.80f
+            floatingGroup.scaleY = 0.80f
         }
         floatingGroup.visibility = VISIBLE
         floatingGroup.post {
-            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(264f)
-            val fh = floatingGroup.measuredHeight.takeIf { it > 0 } ?: dp(48f)
-            val maxW = (width - dp(24f)).coerceAtLeast(1)
+            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(296f)
+            val fh = floatingGroup.measuredHeight.takeIf { it > 0 } ?: dp(72f)
+            val maxW = (width - dp(16f)).coerceAtLeast(1)
             val clampedW = fw.coerceAtMost(maxW)
             val centerX = anchor?.centerX() ?: (width * 0.5f)
             val targetX = (centerX - clampedW * 0.5f)
-                .coerceIn(dp(12f).toFloat(), (width - clampedW - dp(12f)).coerceAtLeast(dp(12f)).toFloat())
+                .coerceIn(dp(8f).toFloat(), (width - clampedW - dp(8f)).coerceAtLeast(dp(8f)).toFloat())
             val minTop = insetTop + dp(56f)
             val maxBottom = height - insetBottom - dp(68f)
+            var placedBelow = preferBelow
             val targetY = if (anchor != null) {
-                val above = anchor.top - fh - dp(12f)
-                val below = anchor.bottom + dp(12f)
+                val above = anchor.top - fh - dp(8f)
+                val below = anchor.bottom + dp(8f)
                 if (preferBelow) {
                     when {
-                        below + fh <= maxBottom -> below
-                        above >= minTop -> above
+                        below + fh <= maxBottom -> {
+                            placedBelow = true
+                            below
+                        }
+                        above >= minTop -> {
+                            placedBelow = false
+                            above
+                        }
                         else -> (maxBottom - fh).coerceAtLeast(minTop).toFloat()
                     }
                 } else {
                     when {
-                        above >= minTop -> above
-                        below + fh <= maxBottom -> below
+                        above >= minTop -> {
+                            placedBelow = false
+                            above
+                        }
+                        below + fh <= maxBottom -> {
+                            placedBelow = true
+                            below
+                        }
                         else -> (maxBottom - fh).coerceAtLeast(minTop).toFloat()
                     }
                 }
@@ -862,15 +1193,28 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
                 (maxBottom - fh).coerceAtLeast(minTop).toFloat()
             }
             floatingGroup.x = targetX
-            floatingGroup.y = targetY
             if (!wasVisible) {
+                // ColorOS `FocusMenuView.J` pop-in + follow-through stagger on the icon pill.
+                // Note: animate to targetY (NOT 0f), because setY() drives translationY when top==0.
+                val startOffsetY = if (placedBelow) -dpf(12f) else dpf(12f)
+                floatingGroup.y = targetY + startOffsetY
                 floatingGroup.animate()
                     .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setDuration(160L)
-                    .setInterpolator(pressInterpolator)
+                    .y(targetY)
+                    .setDuration(250L)
+                    .setInterpolator(floatingInterpolator)
                     .start()
+                menuScroll.translationX = -dpf(10f)
+                menuScroll.animate()
+                    .translationX(0f)
+                    .setStartDelay(24L)
+                    .setDuration(240L)
+                    .setInterpolator(followInterpolator)
+                    .start()
+            } else {
+                floatingGroup.y = targetY
             }
         }
     }
@@ -878,14 +1222,15 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private fun createActionBtn(label: String, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = mediumTypeface
             setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { leftMargin = dp(8f) }
             setOnClickListener { onClick() }
+            attachPressFeedback(this, withZLift = false)
         }
 
     private fun pillBg(fill: Int, radiusPx: Float, stroke: Int): GradientDrawable =

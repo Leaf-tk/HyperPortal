@@ -877,7 +877,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (selectionEngine.isCapturing) {
                     if (selectionEngine.onMove(ix, iy)) {
-                        notifySelectionChanged()
+                        // Defer notifySelectionChanged() until finger release (ACTION_UP/CANCEL).
                         invalidate()
                     }
                     showMagnifier(event.x, event.y)

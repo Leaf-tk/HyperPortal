@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -24,16 +25,32 @@ import android.widget.TextView
 import com.github.leaf.hyperportal.R
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import com.github.leaf.hyperportal.util.QrCodeScanner
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiScan
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Email
+import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
+import top.yukonga.miuix.kmp.icon.symbol.Schedule
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.icon.symbol.SuperXiaoai
+import top.yukonga.miuix.kmp.icon.symbol.Translate
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 
 /**
  * ColorOS 17 + Flyme Aicy minimalist overlay controls for full-screen recognition:
- * - Proportions aligned to ColorOS 17 (`46dp` dock pills, `23dp` radius, `15sp` medium label,
- *   `20dp` icon, `44dp` close button).
+ * - Compact ColorOS 17 sizing (`38dp` dock pills, `19dp` radius, `13.5dp` fixed-size medium label,
+ *   `17dp` icon, `38dp` close button) immune to system font scale inflation.
  * - Frosted liquid-glass surfaces via [ColorOsMaterialDrawable] (no grey stroke, no ripples).
- * - Smart AI popup stack above the bottom-left AI button when semantic entities (e.g. 智能日程)
- *   are detected on screen.
- * - Staggered per-button right-expand on enter, left slide-out on text/image selection, and
- *   spring pop-in on floating selection menu.
+ * - Official Miuix `VariableSymbol` icons wherever semantics match 100%, keeping purpose-built
+ *   drawables only for `圈选` (`ic_screenrec_lasso`), `分词文本` (`ic_screenrec_bigbang`),
+ *   and image OCR `提取文字` (`ic_screenrec_text`).
+ * - Bottom dock `翻译` triggers Xiaomi native full-screen overlay translation; floating text
+ *   menu `翻译` triggers the dictionary floating card.
  */
 class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
@@ -133,7 +150,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private var insetTop = 0
     private var insetBottom = 0
 
-    // Top-right ONLY close button (hidden in circle-to-select mode)
+    // Top-right ONLY close button (ColorOS 38dp)
     private val closeIconBtn: ImageView
 
     // Transient status pill above bottom dock
@@ -144,14 +161,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private var screenSmartSuggestions: List<SmartActionMatcher.MatchResult> = emptyList()
     private var aiPopupExpanded: Boolean = false
 
-    // Bottom ColorOS 17 + Flyme floating pill dock
+    // Bottom ColorOS 17 floating pill dock
     private val hasAskAi = ScreenRecActionExecutor.isAskXiaoAiAvailable(context)
     private val bottomDockScroll: HorizontalScrollView
     private val bottomDockRow: LinearLayout
     private val dockAskAiBtn: ImageView
     private val dockCropBtn: ImageView
     private val dockPills = ArrayList<DockPill>()
-    private val dockExtractLabel: TextView
     private var dockHidden: Boolean = false
 
     // Bottom-left "关闭圈选" pill (visible only in Mode.CROP)
@@ -178,7 +194,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var activeSmartMatch: SmartActionMatcher.MatchResult? = null
-    private var isAllSelected: Boolean = false
     private var textSelectionActive: Boolean = false
     private var imageSelectionActive: Boolean = false
     private var currentMode: ScreenRecCanvasView.Mode = ScreenRecCanvasView.Mode.TEXT
@@ -190,15 +205,20 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val label: TextView,
     )
 
+    private sealed class IconSource {
+        data class Symbol(val symbol: VariableSymbol) : IconSource()
+        data class Res(val resId: Int) : IconSource()
+    }
+
     init {
         clipChildren = false
         clipToPadding = false
 
-        // 1. Single top-right circular close button (ColorOS 44dp)
+        // 1. Single top-right circular close button (ColorOS 38dp)
         closeIconBtn = ImageView(context).apply {
-            setImageResource(R.drawable.ic_screenrec_close)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            setImageDrawable(symbolDrawable(MiuixIcons.Symbol.Close1, palette.textPrimary))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             elevation = dp(12f).toFloat()
             contentDescription = "关闭"
             tooltipText = "关闭"
@@ -207,7 +227,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         addView(
             closeIconBtn,
-            LayoutParams(dp(44f), dp(44f), Gravity.TOP or Gravity.END).apply {
+            LayoutParams(dp(38f), dp(38f), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(12f)
                 rightMargin = dp(16f)
             },
@@ -215,8 +235,8 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
         // 2. Transient status pill right above bottom dock
         statusPill = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             elevation = dp(12f).toFloat()
@@ -229,7 +249,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
             ).apply {
-                bottomMargin = dp(76f)
+                bottomMargin = dp(64f)
             },
         )
 
@@ -249,24 +269,24 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
                 Gravity.BOTTOM or Gravity.START,
             ).apply {
                 leftMargin = dp(14f)
-                bottomMargin = dp(72f)
+                bottomMargin = dp(62f)
             },
         )
 
-        // 4. Bottom floating pill dock (ColorOS 46dp height, generous shadow padding)
+        // 4. Bottom floating pill dock (ColorOS 38dp height, generous shadow padding)
         bottomDockRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
         }
 
-        // Standalone circular "问小爱" button (keep untinted so multi-color swirl renders intact)
+        // Standalone circular "问小爱" button using official Miuix SuperXiaoai gradient symbol
         dockAskAiBtn = ImageView(context).apply {
-            setImageResource(R.drawable.ic_screenrec_ask_ai)
+            setImageDrawable(superXiaoaiDrawable())
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
             elevation = dp(12f).toFloat()
             contentDescription = "问小爱"
             tooltipText = "问小爱"
@@ -282,13 +302,13 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         bottomDockRow.addView(
             dockAskAiBtn,
-            LinearLayout.LayoutParams(dp(46f), dp(46f)),
+            LinearLayout.LayoutParams(dp(38f), dp(38f)),
         )
 
         dockCropBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_screenrec_lasso)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             elevation = dp(12f).toFloat()
             contentDescription = "圈选"
             tooltipText = "圈选"
@@ -300,30 +320,27 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         bottomDockRow.addView(
             dockCropBtn,
-            LinearLayout.LayoutParams(dp(46f), dp(46f)).apply {
-                leftMargin = dp(10f)
+            LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
+                leftMargin = dp(7f)
             },
         )
 
-        addDockPill(R.drawable.ic_screenrec_bigbang, "分词文本") {
+        // ColorOS 17 order without redundant "提取文字" pill
+        addDockPill(IconSource.Res(R.drawable.ic_screenrec_bigbang), "分词文本") {
             hideAiPopupStack(animated = false)
             callbacks?.onDockBigBang()
         }
-        dockExtractLabel = addDockPill(R.drawable.ic_screenrec_text, "提取文字") {
+        addDockPill(IconSource.Symbol(MiuixIcons.Symbol.Translate), "翻译") {
             hideAiPopupStack(animated = false)
-            callbacks?.onToggleSelectAll()
+            callbacks?.onDockTranslate()
         }
-        addDockPill(R.drawable.ic_screenrec_search_img, "识图") {
+        addDockPill(IconSource.Symbol(MiuixIcons.Symbol.AiScan), "识图") {
             hideAiPopupStack(animated = false)
             callbacks?.onDockVisualSearch()
         }
-        addDockPill(R.drawable.ic_screenrec_save, "保存截图") {
+        addDockPill(IconSource.Symbol(MiuixIcons.Symbol.Download), "保存截图") {
             hideAiPopupStack(animated = false)
             callbacks?.onDockSaveScreenshot()
-        }
-        addDockPill(R.drawable.ic_screenrec_translate, "翻译") {
-            hideAiPopupStack(animated = false)
-            callbacks?.onDockTranslate()
         }
 
         bottomDockScroll = HorizontalScrollView(context).apply {
@@ -351,38 +368,38 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         closeCirclePill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), 0, dp(18f), 0)
+            setPadding(dp(12f), 0, dp(14f), 0)
             elevation = dp(12f).toFloat()
             visibility = GONE
             setOnClickListener { callbacks?.onSwitchMode(ScreenRecCanvasView.Mode.TEXT) }
             attachPressFeedback(this)
         }
         closeCircleIcon = ImageView(context).apply {
-            setImageResource(R.drawable.ic_screenrec_close)
+            setImageDrawable(symbolDrawable(MiuixIcons.Symbol.Close1, palette.textPrimary))
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         closeCircleLabel = TextView(context).apply {
             text = "关闭圈选"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
             typeface = mediumTypeface
         }
-        closeCirclePill.addView(closeCircleIcon, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+        closeCirclePill.addView(closeCircleIcon, LinearLayout.LayoutParams(dp(16f), dp(16f)))
         closeCirclePill.addView(
             closeCircleLabel,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { leftMargin = dp(7f) },
+            ).apply { leftMargin = dp(5f) },
         )
         addView(
             closeCirclePill,
             LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(46f),
+                dp(38f),
                 Gravity.BOTTOM or Gravity.START,
             ).apply {
-                leftMargin = dp(16f)
-                bottomMargin = dp(16f)
+                leftMargin = dp(14f)
+                bottomMargin = dp(14f)
             },
         )
 
@@ -395,9 +412,9 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             visibility = GONE
         }
         smartChip = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
             typeface = mediumTypeface
-            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             elevation = dp(12f).toFloat()
             visibility = GONE
             setOnClickListener { activeSmartMatch?.let { callbacks?.onSmartAction(it) } }
@@ -418,11 +435,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(12f), dp(14f), dp(12f), dp(14f))
+            setPadding(dp(10f), dp(12f), dp(10f), dp(12f))
         }
-        // Standalone circular "问小爱" button (never tinted)
+        // Standalone circular "问小爱" button (untinted multi-color SuperXiaoai symbol)
         floatingAskAiBtn = ImageView(context).apply {
-            setImageResource(R.drawable.ic_screenrec_ask_ai)
+            setImageDrawable(superXiaoaiDrawable())
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
             elevation = dp(14f).toFloat()
@@ -433,15 +450,15 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         floatingBarRow.addView(
             floatingAskAiBtn,
-            LinearLayout.LayoutParams(dp(44f), dp(44f)).apply {
-                rightMargin = dp(8f)
+            LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
+                rightMargin = dp(7f)
             },
         )
 
         menuRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            setPadding(dp(6f), dp(1f), dp(6f), dp(1f))
         }
         menuScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -481,11 +498,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         qrTitle = TextView(context).apply {
             text = "已识别二维码"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
             typeface = mediumTypeface
         }
         qrContentView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4f), 0, dp(10f))
@@ -514,7 +531,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             ).apply {
                 leftMargin = dp(14f)
                 rightMargin = dp(14f)
-                bottomMargin = dp(16f)
+                bottomMargin = dp(14f)
             },
         )
 
@@ -522,43 +539,55 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         updateModeTabs(ScreenRecCanvasView.Mode.TEXT)
     }
 
-    private fun addDockPill(iconRes: Int, title: String, onClick: () -> Unit): TextView {
+    private fun symbolDrawable(symbol: VariableSymbol, color: Int): Drawable =
+        MiuixSymbolDrawable(symbol = symbol, weight = SymbolWeights.Medium, initialColor = color)
+
+    private fun superXiaoaiDrawable(): Drawable =
+        MiuixSymbolDrawable(
+            symbol = MiuixIcons.Symbol.SuperXiaoai,
+            weight = SymbolWeights.Medium,
+            gradientColors = MiuixSymbolDrawable.SUPER_XIAOAI_GRADIENT,
+        )
+
+    private fun addDockPill(iconSource: IconSource, title: String, onClick: () -> Unit) {
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16f), 0, dp(16f), 0)
+            setPadding(dp(12f), 0, dp(12f), 0)
             elevation = dp(12f).toFloat()
             setOnClickListener { onClick() }
             attachPressFeedback(this)
         }
         val icon = ImageView(context).apply {
-            setImageResource(iconRes)
+            when (iconSource) {
+                is IconSource.Symbol -> setImageDrawable(symbolDrawable(iconSource.symbol, palette.textPrimary))
+                is IconSource.Res -> setImageResource(iconSource.resId)
+            }
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         val label = TextView(context).apply {
             text = title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
             typeface = mediumTypeface
             maxLines = 1
         }
-        pill.addView(icon, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+        pill.addView(icon, LinearLayout.LayoutParams(dp(17f), dp(17f)))
         pill.addView(
             label,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                leftMargin = dp(7f)
+                leftMargin = dp(5f)
             },
         )
         bottomDockRow.addView(
             pill,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)).apply {
-                leftMargin = dp(10f)
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
+                leftMargin = dp(7f)
             },
         )
         dockPills.add(DockPill(pill, icon, label))
-        return label
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
@@ -598,7 +627,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             pill.container.background = ColorOsMaterialDrawable(
                 density = d,
                 isNight = p.isNight,
-                cornerRadiusPx = dp(23f).toFloat(),
+                cornerRadiusPx = dp(19f).toFloat(),
                 fillColor = p.surface,
             )
             applyShadowColors(pill.container, p)
@@ -633,21 +662,21 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         closeCirclePill.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
-            cornerRadiusPx = dp(23f).toFloat(),
+            cornerRadiusPx = dp(19f).toFloat(),
             fillColor = p.surface,
         )
         applyShadowColors(closeCirclePill, p)
         closeCircleIcon.setColorFilter(p.textPrimary)
         closeCircleLabel.setTextColor(p.textPrimary)
 
-        smartChip.background = pillBg(p.accent, dp(18f).toFloat(), Color.argb(55, 255, 255, 255))
+        smartChip.background = pillBg(p.accent, dp(16f).toFloat(), Color.argb(55, 255, 255, 255))
         applyShadowColors(smartChip, p)
         smartChip.setTextColor(p.accentText)
 
         menuScroll.background = ColorOsMaterialDrawable(
             density = d,
             isNight = p.isNight,
-            cornerRadiusPx = dp(22f).toFloat(),
+            cornerRadiusPx = dp(19f).toFloat(),
             fillColor = p.surface,
         )
         applyShadowColors(menuScroll, p)
@@ -710,10 +739,10 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         insetBottom = bottom
         (closeIconBtn.layoutParams as LayoutParams).topMargin = top + dp(12f)
         (bottomDockScroll.layoutParams as LayoutParams).bottomMargin = bottom + dp(2f)
-        (aiPopupStack.layoutParams as LayoutParams).bottomMargin = bottom + dp(72f)
-        (closeCirclePill.layoutParams as LayoutParams).bottomMargin = bottom + dp(16f)
-        (statusPill.layoutParams as LayoutParams).bottomMargin = bottom + dp(76f)
-        (qrCard.layoutParams as LayoutParams).bottomMargin = bottom + dp(16f)
+        (aiPopupStack.layoutParams as LayoutParams).bottomMargin = bottom + dp(62f)
+        (closeCirclePill.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
+        (statusPill.layoutParams as LayoutParams).bottomMargin = bottom + dp(64f)
+        (qrCard.layoutParams as LayoutParams).bottomMargin = bottom + dp(14f)
         requestLayout()
     }
 
@@ -766,29 +795,29 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
         val rows = ArrayList<View>()
         for (match in screenSmartSuggestions) {
-            val iconRes = when (match.scenario) {
-                "schedule" -> R.drawable.ic_screenrec_schedule
-                "app_link", "url" -> R.drawable.ic_screenrec_search_img
-                "phone", "email", "address" -> R.drawable.ic_screenrec_share
-                else -> R.drawable.ic_screenrec_share
+            val symbol = when (match.scenario) {
+                "schedule" -> MiuixIcons.Symbol.Schedule
+                "email" -> MiuixIcons.Symbol.Email
+                "app_link", "url" -> MiuixIcons.Symbol.OpenWithOtherApp
+                else -> MiuixIcons.Symbol.Search
             }
             val pill = buildPopupPill(
-                iconRes = iconRes,
-                tintIcon = true,
+                drawable = symbolDrawable(symbol, p.textPrimary),
+                tintColor = p.textPrimary,
                 title = match.label,
                 p = p,
             ) {
                 hideAiPopupStack(animated = true)
                 callbacks?.onSmartAction(match)
             }
-            aiPopupStack.addView(pill, popupItemParams(bottomMarginPx = dp(10f)))
+            aiPopupStack.addView(pill, popupItemParams(bottomMarginPx = dp(7f)))
             rows.add(pill)
         }
 
         if (hasAskAi) {
             val askPill = buildPopupPill(
-                iconRes = R.drawable.ic_screenrec_ask_ai,
-                tintIcon = false,
+                drawable = superXiaoaiDrawable(),
+                tintColor = null,
                 title = "问小爱",
                 p = p,
             ) {
@@ -807,7 +836,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
 
         aiPopupStack.visibility = VISIBLE
         aiPopupStack.alpha = 1f
-        // Stagger bottom-most pill first rising from the circular AI button.
         val lastIdx = rows.lastIndex
         rows.forEachIndexed { i, view ->
             val orderFromBottom = lastIdx - i
@@ -855,8 +883,8 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     }
 
     private fun buildPopupPill(
-        iconRes: Int,
-        tintIcon: Boolean,
+        drawable: Drawable,
+        tintColor: Int?,
         title: String,
         p: Palette,
         onClick: () -> Unit,
@@ -864,12 +892,12 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16f), 0, dp(18f), 0)
+            setPadding(dp(12f), 0, dp(14f), 0)
             elevation = dp(14f).toFloat()
             background = ColorOsMaterialDrawable(
                 density = density,
                 isNight = p.isNight,
-                cornerRadiusPx = dp(23f).toFloat(),
+                cornerRadiusPx = dp(19f).toFloat(),
                 fillColor = p.surface,
             )
             setOnClickListener { onClick() }
@@ -877,32 +905,32 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         applyShadowColors(pill, p)
         val icon = ImageView(context).apply {
-            setImageResource(iconRes)
+            setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            if (tintIcon) setColorFilter(p.textPrimary)
+            if (tintColor != null) setColorFilter(tintColor)
         }
         val label = TextView(context).apply {
             text = title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
             typeface = mediumTypeface
             setTextColor(p.textPrimary)
             maxLines = 1
         }
-        pill.addView(icon, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+        pill.addView(icon, LinearLayout.LayoutParams(dp(17f), dp(17f)))
         pill.addView(
             label,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                leftMargin = dp(7f)
+                leftMargin = dp(5f)
             },
         )
         return pill
     }
 
     private fun popupItemParams(bottomMarginPx: Int): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)).apply {
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
             bottomMargin = bottomMarginPx
         }
 
@@ -954,8 +982,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         allSelected: Boolean,
         smartMatch: SmartActionMatcher.MatchResult?,
     ) {
-        isAllSelected = allSelected
-        dockExtractLabel.text = if (allSelected) "取消全选" else "提取文字"
         if (selectedText.isEmpty() || currentMode != ScreenRecCanvasView.Mode.TEXT) {
             floatingGroup.visibility = GONE
             smartChip.visibility = GONE
@@ -978,16 +1004,16 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         floatingAskAiBtn.setOnClickListener { callbacks?.onAskAiText() }
         populateIconRow(
             listOf(
-                IconMenuItem(R.drawable.ic_screenrec_copy, "复制") { callbacks?.onCopyText() },
-                IconMenuItem(R.drawable.ic_screenrec_bigbang, "分词") { callbacks?.onBigBang() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Copy), "复制") { callbacks?.onCopyText() },
+                IconMenuItem(IconSource.Res(R.drawable.ic_screenrec_bigbang), "分词") { callbacks?.onBigBang() },
                 IconMenuItem(
-                    R.drawable.ic_screenrec_select_all,
+                    IconSource.Symbol(MiuixIcons.Symbol.SelectAll),
                     if (allSelected) "取消全选" else "全选",
                     tintedAccent = allSelected,
                 ) { callbacks?.onToggleSelectAll() },
-                IconMenuItem(R.drawable.ic_screenrec_translate, "翻译") { callbacks?.onTranslateText() },
-                IconMenuItem(R.drawable.ic_screenrec_search_img, "搜索") { callbacks?.onSearchText() },
-                IconMenuItem(R.drawable.ic_screenrec_share, "分享") { callbacks?.onShareText() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Translate), "翻译") { callbacks?.onTranslateText() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Search), "搜索") { callbacks?.onSearchText() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Share), "分享") { callbacks?.onShareText() },
             ),
         )
         updateChromeVisibility()
@@ -1011,11 +1037,11 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         floatingAskAiBtn.setOnClickListener { callbacks?.onAskAiCrop() }
         populateIconRow(
             listOf(
-                IconMenuItem(R.drawable.ic_screenrec_save, "保存") { callbacks?.onSaveCrop() },
-                IconMenuItem(R.drawable.ic_screenrec_copy, "复制图片") { callbacks?.onCopyCrop() },
-                IconMenuItem(R.drawable.ic_screenrec_text, "提取文字") { callbacks?.onOcrCrop() },
-                IconMenuItem(R.drawable.ic_screenrec_search_img, "识图") { callbacks?.onVisualSearchCrop() },
-                IconMenuItem(R.drawable.ic_screenrec_share, "分享") { callbacks?.onShareCrop() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Download), "保存") { callbacks?.onSaveCrop() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Copy), "复制图片") { callbacks?.onCopyCrop() },
+                IconMenuItem(IconSource.Res(R.drawable.ic_screenrec_text), "提取文字") { callbacks?.onOcrCrop() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.AiScan), "识图") { callbacks?.onVisualSearchCrop() },
+                IconMenuItem(IconSource.Symbol(MiuixIcons.Symbol.Share), "分享") { callbacks?.onShareCrop() },
             ),
         )
         updateChromeVisibility()
@@ -1115,7 +1141,7 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     }
 
     private data class IconMenuItem(
-        val iconRes: Int,
+        val iconSource: IconSource,
         val description: String,
         val tintedAccent: Boolean = false,
         val onClick: () -> Unit,
@@ -1125,18 +1151,22 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val p = palette
         menuRow.removeAllViews()
         for (item in items) {
+            val iconColor = if (item.tintedAccent) p.accent else p.textPrimary
             val btn = ImageView(context).apply {
-                setImageResource(item.iconRes)
+                when (val src = item.iconSource) {
+                    is IconSource.Symbol -> setImageDrawable(symbolDrawable(src.symbol, iconColor))
+                    is IconSource.Res -> setImageResource(src.resId)
+                }
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+                setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
                 background = null
-                setColorFilter(if (item.tintedAccent) p.accent else p.textPrimary)
+                setColorFilter(iconColor)
                 contentDescription = item.description
                 tooltipText = item.description
                 setOnClickListener { item.onClick() }
                 attachPressFeedback(this, withZLift = false)
             }
-            menuRow.addView(btn, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+            menuRow.addView(btn, LinearLayout.LayoutParams(dp(38f), dp(36f)))
         }
     }
 
@@ -1151,15 +1181,15 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         }
         floatingGroup.visibility = VISIBLE
         floatingGroup.post {
-            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(296f)
-            val fh = floatingGroup.measuredHeight.takeIf { it > 0 } ?: dp(72f)
+            val fw = floatingGroup.measuredWidth.takeIf { it > 0 } ?: dp(260f)
+            val fh = floatingGroup.measuredHeight.takeIf { it > 0 } ?: dp(62f)
             val maxW = (width - dp(16f)).coerceAtLeast(1)
             val clampedW = fw.coerceAtMost(maxW)
             val centerX = anchor?.centerX() ?: (width * 0.5f)
             val targetX = (centerX - clampedW * 0.5f)
                 .coerceIn(dp(8f).toFloat(), (width - clampedW - dp(8f)).coerceAtLeast(dp(8f)).toFloat())
             val minTop = insetTop + dp(56f)
-            val maxBottom = height - insetBottom - dp(68f)
+            val maxBottom = height - insetBottom - dp(62f)
             var placedBelow = preferBelow
             val targetY = if (anchor != null) {
                 val above = anchor.top - fh - dp(8f)
@@ -1194,7 +1224,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
             }
             floatingGroup.x = targetX
             if (!wasVisible) {
-                // ColorOS `FocusMenuView.J` pop-in + follow-through stagger on the icon pill.
                 // Note: animate to targetY (NOT 0f), because setY() drives translationY when top==0.
                 val startOffsetY = if (placedBelow) -dpf(12f) else dpf(12f)
                 floatingGroup.y = targetY + startOffsetY
@@ -1222,9 +1251,9 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
     private fun createActionBtn(label: String, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
             typeface = mediumTypeface
-            setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,

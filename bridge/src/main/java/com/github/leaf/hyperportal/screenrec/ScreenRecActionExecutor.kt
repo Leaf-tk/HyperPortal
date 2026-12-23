@@ -45,6 +45,10 @@ object ScreenRecActionExecutor {
     private const val XIAOMI_AI_TRANSLATE_PKG = "com.xiaomi.aiasst.vision"
     private const val XIAOMI_AI_TRANSLATE_SERVICE =
         "com.xiaomi.aiasst.vision.control.translation.AiTranslateService"
+    private const val XIAOMI_SCANNER_PKG = "com.xiaomi.scanner"
+    private const val XIAOMI_SCREEN_CAPTURE_SERVICE =
+        "com.xiaomi.scanner.screenscanner.service.ScreenCaptureService"
+    private const val XIAOMI_ACTION_SCREEN_SCANNER = "miui.intent.action.screenscanner"
 
     private val VISUAL_SEARCH_PACKAGES = listOf(
         "com.xiaomi.scanner",
@@ -199,6 +203,39 @@ object ScreenRecActionExecutor {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         safeStart(context, chooser, "没有可用的分享应用")
+    }
+
+    /**
+     * Launches Xiaomi's native full-screen overlay translation (`com.xiaomi.scanner`),
+     * matching `com.xiaomi.aiasst.vision`'s `La6/o1;->p` (new) and `La6/o1;->q` (fallback).
+     * Callers should dismiss any full-screen overlay first so the underlying screen is captured.
+     */
+    fun launchFullScreenTranslate(context: Context): Boolean {
+        val serviceIntent = Intent().apply {
+            component = ComponentName(XIAOMI_SCANNER_PKG, XIAOMI_SCREEN_CAPTURE_SERVICE)
+            putExtra("is_back_to_popwindow", 2)
+        }
+        try {
+            if (context.startForegroundService(serviceIntent) != null) {
+                return true
+            }
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "ScreenCaptureService failed, falling back to screenscanner activity", t)
+        }
+        val activityIntent = Intent(XIAOMI_ACTION_SCREEN_SCANNER).apply {
+            putExtra("extra_intent_module_index", 2)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (canResolve(context.packageManager, activityIntent)) {
+            return try {
+                context.startActivity(activityIntent)
+                true
+            } catch (t: Throwable) {
+                PortalLog.w(TAG, "screenscanner activity launch failed", t)
+                false
+            }
+        }
+        return false
     }
 
     fun translateText(

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.Handler
@@ -77,7 +78,10 @@ class ScreenRecognitionActivity : Activity() {
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER,
+        )
 
         val token = intent?.getStringExtra(ScreenRecognitionContract.EXTRA_SESSION_TOKEN)
         sessionToken = token
@@ -97,10 +101,13 @@ class ScreenRecognitionActivity : Activity() {
         safeTopPx = resolveSystemBarHeight("status_bar_height", (dm.density * 36f).toInt())
         safeBottomPx = bitmap.height - resolveSystemBarHeight("navigation_bar_height", (dm.density * 24f).toInt())
 
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         canvasView = ScreenRecCanvasView(this).apply {
             setScreenshot(bitmap)
             setRecognizing(true)
+            onLiftProgressChanged = ::updateLiftWallpaperBlur
             startLaunchExpandAnimation()
             listener = object : ScreenRecCanvasView.Listener {
                 override fun onSelectionStarted() {
@@ -439,12 +446,18 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onDockTranslate() {
-            val text = canvasView.getSelectedText().ifBlank { canvasView.getAllRecognizedText() }
-            if (text.isBlank()) {
-                Toast.makeText(this@ScreenRecognitionActivity, "当前页面未识别到文字", Toast.LENGTH_SHORT).show()
-                return
-            }
-            ScreenRecActionExecutor.translateText(this@ScreenRecognitionActivity, text)
+            val appCtx = applicationContext
+            val fallbackText = canvasView.getSelectedText().ifBlank { canvasView.getAllRecognizedText() }
+            finish()
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!ScreenRecActionExecutor.launchFullScreenTranslate(appCtx)) {
+                    if (fallbackText.isNotBlank()) {
+                        ScreenRecActionExecutor.translateText(appCtx, fallbackText)
+                    } else {
+                        Toast.makeText(appCtx, "未找到全屏翻译入口", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }, 120L)
         }
 
         override fun onCopyText() {
@@ -624,6 +637,20 @@ class ScreenRecognitionActivity : Activity() {
         val bmp = frozenBitmap ?: return null
         val rect = activeImageRect ?: canvasView.getCropImageRect() ?: return null
         return ScreenRecActionExecutor.cropBitmap(bmp, rect)
+    }
+
+    private fun updateLiftWallpaperBlur(progress: Float) {
+        val targetRadius = (progress.coerceIn(0f, 1f) * 64f).toInt()
+        val lp = window.attributes
+        if (lp.blurBehindRadius != targetRadius) {
+            lp.blurBehindRadius = targetRadius
+            if (targetRadius > 0) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            }
+            window.attributes = lp
+        }
     }
 
     override fun finish() {

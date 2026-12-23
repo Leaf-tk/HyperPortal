@@ -84,10 +84,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private var isLiftingCanvas = false
     private var liftStartOffset = 0f
     private val cardClipPath = Path()
-    private val liftBackdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(20, 22, 28)
-        style = Paint.Style.FILL
-    }
+    var onLiftProgressChanged: ((Float) -> Unit)? = null
 
     // Hardware outer blur (Breeno SuperTextView style)
     private var blurNode: RenderNode? = null
@@ -361,6 +358,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         liftOffsetY = value.coerceIn(0f, maxLiftOffsetY)
         userMatrix.setTranslate(0f, -liftOffsetY)
         rebuildTotalMatrix()
+        val progress = if (maxLiftOffsetY > 0f) (liftOffsetY / maxLiftOffsetY).coerceIn(0f, 1f) else 0f
+        onLiftProgressChanged?.invoke(progress)
         invalidate()
     }
 
@@ -611,12 +610,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         val bmp = screenshot ?: return
         if (bmp.isRecycled) return
 
-        // 1. Dark backdrop visible when canvas is lifted upward to clear bottom dock
-        if (liftOffsetY > 0.5f) {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), liftBackdropPaint)
-        }
-
-        // Frozen screenshot (clipped with rounded corners while lifted)
+        // Frozen screenshot (clipped with rounded corners while lifted; transparent outside
+        // reveals the blurred system wallpaper via FLAG_SHOW_WALLPAPER + FLAG_BLUR_BEHIND).
         canvas.save()
         canvas.concat(totalMatrix)
         if (liftOffsetY > 0.5f) {

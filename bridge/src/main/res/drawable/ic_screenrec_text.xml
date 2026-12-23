@@ -3,15 +3,16 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Outer 4 scan corner brackets (ColorOS 17 [T] icon style). -->
     <path
-        android:pathData="M4.5,8.5V6.5C4.5,5.4 5.4,4.5 6.5,4.5H8.5M15.5,4.5H17.5C18.6,4.5 19.5,5.4 19.5,6.5V8.5M19.5,15.5V17.5C19.5,18.6 18.6,19.5 17.5,19.5H15.5M8.5,19.5H6.5C5.4,19.5 4.5,18.6 4.5,17.5V15.5"
+        android:pathData="M3.5,7.8V5.8C3.5,4.53 4.53,3.5 5.8,3.5H7.8M16.2,3.5H18.2C19.47,3.5 20.5,4.53 20.5,5.8V7.8M20.5,16.2V18.2C20.5,19.47 19.47,20.5 18.2,20.5H16.2M7.8,20.5H5.8C4.53,20.5 3.5,19.47 3.5,18.2V16.2"
         android:strokeWidth="1.9"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+    <!-- Solid inner rounded square with bold cut-out T (evenOdd fill). -->
     <path
-        android:pathData="M8.5,9.5H15.5M8.5,12.5H15.5M8.5,15.5H12.5"
-        android:strokeWidth="1.8"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M9.0,7.2H15.0A1.8,1.8 0 0,1 16.8,9.0V15.0A1.8,1.8 0 0,1 15.0,16.8H9.0A1.8,1.8 0 0,1 7.2,15.0V9.0A1.8,1.8 0 0,1 9.0,7.2ZM8.8,9.5V11.2H11.05V14.9H12.95V11.2H15.2V9.5Z" />
 </vector>

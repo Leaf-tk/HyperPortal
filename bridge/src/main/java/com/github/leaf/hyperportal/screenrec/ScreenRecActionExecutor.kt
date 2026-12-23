@@ -4,6 +4,7 @@ package com.github.leaf.hyperportal.screenrec
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -38,11 +39,109 @@ object ScreenRecActionExecutor {
         "com.baidu.translate",
     )
 
+    private const val XIAOAI_PACKAGE = "com.miui.voiceassist"
+    private const val XIAOAI_SHARE_ACTIVITY = "com.xiaomi.voiceassistant.ShareReceiverActivity"
+    private const val XIAOMI_AI_TRANSLATE_PKG = "com.xiaomi.aiasst.vision"
+    private const val XIAOMI_AI_TRANSLATE_SERVICE =
+        "com.xiaomi.aiasst.vision.control.translation.AiTranslateService"
+
     private val VISUAL_SEARCH_PACKAGES = listOf(
         "com.xiaomi.scanner",
         "com.google.ar.lens",
         "com.taobao.taobao",
     )
+
+    fun isAskXiaoAiAvailable(context: Context): Boolean {
+        val pm = context.packageManager
+        val explicit = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            component = ComponentName(XIAOAI_PACKAGE, XIAOAI_SHARE_ACTIVITY)
+        }
+        if (canResolve(pm, explicit)) return true
+        val byPkg = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            setPackage(XIAOAI_PACKAGE)
+        }
+        return canResolve(pm, byPkg)
+    }
+
+    fun askXiaoAiText(context: Context, text: String) {
+        val query = text.trim()
+        if (query.isEmpty()) return
+        val pm = context.packageManager
+        val explicit = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, query)
+            component = ComponentName(XIAOAI_PACKAGE, XIAOAI_SHARE_ACTIVITY)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (canResolve(pm, explicit)) {
+            safeStart(context, explicit, "无法打开问小爱")
+            return
+        }
+        val byPkg = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, query)
+            setPackage(XIAOAI_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (canResolve(pm, byPkg)) {
+            safeStart(context, byPkg, "无法打开问小爱")
+            return
+        }
+        toast(context, "未找到问小爱入口")
+    }
+
+    fun askXiaoAiImage(context: Context, bitmap: Bitmap) {
+        val uri = ScreenRecFileProvider.stagePng(context, bitmap)
+        if (!bitmap.isRecycled) bitmap.recycle()
+        if (uri == null) {
+            toast(context, "准备图片失败")
+            return
+        }
+        dispatchXiaoAiStream(context, uri, "image/png")
+    }
+
+    fun askXiaoAiImageFile(context: Context, file: File, mimeType: String) {
+        val safeMime = mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+        if (uri == null) {
+            toast(context, "准备图片失败")
+            return
+        }
+        dispatchXiaoAiStream(context, uri, safeMime)
+    }
+
+    private fun dispatchXiaoAiStream(context: Context, uri: Uri, mimeType: String) {
+        val pm = context.packageManager
+        try {
+            context.grantUriPermission(XIAOAI_PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        val explicit = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal AskXiaoAi", uri)
+            component = ComponentName(XIAOAI_PACKAGE, XIAOAI_SHARE_ACTIVITY)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (canResolve(pm, explicit)) {
+            safeStart(context, explicit, "无法打开问小爱")
+            return
+        }
+        val byPkg = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal AskXiaoAi", uri)
+            setPackage(XIAOAI_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (canResolve(pm, byPkg)) {
+            safeStart(context, byPkg, "无法打开问小爱")
+            return
+        }
+        toast(context, "未找到问小爱入口")
+    }
 
     fun copyText(context: Context, text: String, label: String = "已复制") {
         if (text.isEmpty()) return
@@ -101,9 +200,17 @@ object ScreenRecActionExecutor {
         safeStart(context, chooser, "没有可用的分享应用")
     }
 
-    fun translateText(context: Context, text: String) {
+    fun translateText(
+        context: Context,
+        text: String,
+        anchorX: Int = -1,
+        anchorY: Int = -1,
+    ) {
         val query = text.trim()
         if (query.isEmpty()) return
+        if (tryXiaomiSystemTranslate(context, query, anchorX, anchorY)) {
+            return
+        }
         val pm = context.packageManager
         for (pkg in TRANSLATE_PACKAGES) {
             val processText = Intent(Intent.ACTION_PROCESS_TEXT).apply {
@@ -130,6 +237,45 @@ object ScreenRecActionExecutor {
         }
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         openUri(context, "https://translate.google.com/?sl=auto&tl=zh-CN&text=$encoded&op=translate")
+    }
+
+    /**
+     * Dispatches text straight to Xiaomi's exported `AiTranslateService` dictionary-translation
+     * floating card (`from=contentextension`, `floatingWindowType=startDictionaryTranslationWindow`).
+     * Intentionally uses `startService` (never `startForegroundService`) because `AiTranslateService`
+     * does not call `startForeground`.
+     */
+    private fun tryXiaomiSystemTranslate(
+        context: Context,
+        text: String,
+        anchorX: Int,
+        anchorY: Int,
+    ): Boolean {
+        val intent = Intent(XIAOMI_AI_TRANSLATE_SERVICE).apply {
+            component = ComponentName(XIAOMI_AI_TRANSLATE_PKG, XIAOMI_AI_TRANSLATE_SERVICE)
+            putExtra("from", "contentextension")
+            putExtra("floatingWindowType", "startDictionaryTranslationWindow")
+            putExtra("text", text)
+            putExtra("sourceLang", "")
+            putExtra("destLang", "")
+            if (anchorX >= 0 && anchorY >= 0) {
+                putExtra("rawX", anchorX)
+                putExtra("rawY", anchorY)
+            }
+        }
+        val pm = context.packageManager
+        val resolved = try {
+            pm.resolveService(intent, 0) != null
+        } catch (_: Throwable) {
+            false
+        }
+        if (!resolved) return false
+        return try {
+            context.startService(intent) != null
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "Xiaomi AiTranslateService startService failed, falling back", t)
+            false
+        }
     }
 
     fun executeSmartMatch(context: Context, match: SmartActionMatcher.MatchResult) {

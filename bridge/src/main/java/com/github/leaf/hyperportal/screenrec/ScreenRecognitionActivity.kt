@@ -384,6 +384,12 @@ class ScreenRecognitionActivity : Activity() {
             )
         }
 
+        override fun onDockAskAi() {
+            val target = frozenBitmap?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+                ?: return
+            ScreenRecActionExecutor.askXiaoAiImage(this@ScreenRecognitionActivity, target)
+        }
+
         override fun onDockVisualSearch() {
             val target = cropCurrent()
                 ?: frozenBitmap?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
@@ -427,7 +433,19 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onTranslateText() {
-            ScreenRecActionExecutor.translateText(this@ScreenRecognitionActivity, canvasView.getSelectedText())
+            ScreenRecActionExecutor.translateText(
+                this@ScreenRecognitionActivity,
+                canvasView.getSelectedText(),
+                anchorX = lastAnchor?.centerX()?.toInt() ?: -1,
+                anchorY = lastAnchor?.centerY()?.toInt() ?: -1,
+            )
+        }
+
+        override fun onAskAiText() {
+            val text = canvasView.getSelectedText()
+            if (text.isNotBlank()) {
+                ScreenRecActionExecutor.askXiaoAiText(this@ScreenRecognitionActivity, text)
+            }
         }
 
         override fun onSmartAction(match: SmartActionMatcher.MatchResult) {
@@ -475,6 +493,16 @@ class ScreenRecognitionActivity : Activity() {
                     this@ScreenRecognitionActivity, orig.file, orig.mimeType)
             } else {
                 cropCurrent()?.let { ScreenRecActionExecutor.visualSearchImage(this@ScreenRecognitionActivity, it) }
+            }
+        }
+
+        override fun onAskAiCrop() {
+            val orig = resolveActiveOriginalImage()
+            if (orig != null && !orig.isAnimated) {
+                ScreenRecActionExecutor.askXiaoAiImageFile(
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType)
+            } else {
+                cropCurrent()?.let { ScreenRecActionExecutor.askXiaoAiImage(this@ScreenRecognitionActivity, it) }
             }
         }
 

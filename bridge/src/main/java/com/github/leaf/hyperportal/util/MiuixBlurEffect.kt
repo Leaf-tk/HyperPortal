@@ -2,35 +2,18 @@
 package com.github.leaf.hyperportal.util
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurColors
+import androidx.compose.runtime.compositionLocalOf
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@Composable
-fun rememberMiuixBlurBackdrop(): LayerBackdrop {
-    val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
-}
+val LocalPageBackdrop = compositionLocalOf<Backdrop?> { null }
 
 @Composable
-fun Modifier.miuixBlurEffect(backdrop: LayerBackdrop): Modifier {
-    val blendColor = MiuixTheme.colorScheme.surface.copy(alpha = 0.8f)
-    return then(
-        Modifier.textureBlur(
-            backdrop = backdrop,
-            shape = RectangleShape,
-            blurRadius = 25f,
-            colors = BlurColors(
-                blendColors = listOf(BlendColorEntry(color = blendColor)),
-            ),
-        ),
-    )
+fun rememberMiuixBlurBackdrop(): LayerBackdrop? {
+    if (!isRuntimeShaderSupported()) return null
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    return rememberLayerBackdrop(backgroundColor = surfaceColor)
 }

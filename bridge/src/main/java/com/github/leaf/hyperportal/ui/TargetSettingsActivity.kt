@@ -31,9 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +53,6 @@ import androidx.core.graphics.drawable.toBitmap
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
 import com.github.leaf.hyperportal.target.ShareTargetEntry
 import com.github.leaf.hyperportal.target.TargetRepository
-import com.github.leaf.hyperportal.util.miuixBlurEffect
 import com.github.leaf.hyperportal.util.rememberMiuixBlurBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,13 +64,19 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Unpin
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -84,7 +85,8 @@ class TargetSettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MiuixTheme {
+            val controller = remember { ThemeController(ColorSchemeMode.System) }
+            MiuixTheme(controller = controller) {
                 TargetSettingsScreen(onClose = { finish() })
             }
         }
@@ -176,34 +178,34 @@ private fun TargetSettingsScreen(onClose: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
                 title = "拖拽目标",
                 subtitle = "置顶优先，最多显示 ${config.targetLimit} 个",
                 navigationIcon = {
-                    IconButton(onClick = onClose) {
+                    GlassIconButton(onClick = onClose) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Back,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
                             contentDescription = "返回",
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                modifier = Modifier
-                    .miuixBlurEffect(backdrop)
-                    .background(Color.Transparent),
-                color = Color.Transparent,
+                progressiveBlur = true,
+                backdrop = backdrop,
             )
         }
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(backdrop)
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .dragContainer(dragDropState),
             state = listState,
+            overscrollEffect = null,
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding() + 8.dp,
             ),
@@ -503,10 +505,10 @@ private fun PinnedTargetRow(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PushPin,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Unpin),
                     contentDescription = "取消置顶",
                     tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -620,11 +622,13 @@ private fun SingleTargetAppRow(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    painter = rememberSymbolPainter(
+                        if (isPinned) MiuixIcons.Symbol.Unpin else MiuixIcons.Symbol.Pin,
+                    ),
                     contentDescription = if (isPinned) "取消置顶" else "置顶",
                     tint = if (isPinned) MiuixTheme.colorScheme.primary
                         else MiuixTheme.colorScheme.onSurfaceVariantActions,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -742,11 +746,13 @@ private fun MultiTargetAppCard(
                                 modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                    painter = rememberSymbolPainter(
+                                        if (isPinned) MiuixIcons.Symbol.Unpin else MiuixIcons.Symbol.Pin,
+                                    ),
                                     contentDescription = if (isPinned) "取消置顶" else "置顶",
                                     tint = if (isPinned) MiuixTheme.colorScheme.primary
                                         else MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))

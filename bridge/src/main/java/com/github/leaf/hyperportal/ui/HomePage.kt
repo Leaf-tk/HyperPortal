@@ -56,10 +56,11 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
@@ -103,13 +104,13 @@ fun HomePage(bottomPadding: Dp, resumeKey: Int, isCurrent: () -> Boolean) {
         title = "HyperPortal",
         bottomPadding = bottomPadding,
         actions = {
-            IconButton(onClick = {
+            GlassIconButton(onClick = {
                 scope.launch { restartSystemUi(context, status.systemUiReady) }
             }) {
                 Icon(
-                    imageVector = MiuixIcons.Refresh,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
                     contentDescription = "重启 SystemUI",
-                    tint = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(28.dp),
                 )
             }
         },

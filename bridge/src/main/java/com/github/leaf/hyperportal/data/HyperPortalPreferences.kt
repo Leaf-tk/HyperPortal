@@ -104,6 +104,11 @@ object HyperPortalPreferences {
     const val KEY_SCREENREC_TILE_DELAY_MS = "screenrec_tile_delay_ms"
     const val DEFAULT_SCREENREC_TILE_DELAY_MS = 450
 
+    const val KEY_BIGBANG_STYLE = "bigbang_style"
+    const val BIGBANG_STYLE_GLASS = "glass"
+    const val BIGBANG_STYLE_CLASSIC = "classic"
+    const val DEFAULT_BIGBANG_STYLE = BIGBANG_STYLE_GLASS
+
     private const val KEY_PREFS_VERSION = "prefs_schema_version"
     private const val CURRENT_PREFS_VERSION = 3
 
@@ -518,6 +523,16 @@ object HyperPortalPreferences {
             context.sendBroadcast(intent)
         } catch (_: Throwable) {
         }
+    }
+
+    fun getBigBangStyle(context: Context): String {
+        val raw = getPrefs(context).getString(KEY_BIGBANG_STYLE, DEFAULT_BIGBANG_STYLE)
+        return if (raw == BIGBANG_STYLE_CLASSIC) BIGBANG_STYLE_CLASSIC else BIGBANG_STYLE_GLASS
+    }
+
+    fun setBigBangStyle(context: Context, style: String) {
+        val normalized = if (style == BIGBANG_STYLE_CLASSIC) BIGBANG_STYLE_CLASSIC else BIGBANG_STYLE_GLASS
+        getPrefs(context).edit { putString(KEY_BIGBANG_STYLE, normalized) }
     }
 
     private fun notifyChanged(context: Context) {

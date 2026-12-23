@@ -31,11 +31,12 @@ import com.github.leaf.hyperportal.screenrec.ScreenRecognitionShortcutHelper
 import com.github.leaf.hyperportal.screenrec.ScreenRecognitionTriggerActivity
 import com.github.leaf.hyperportal.ui.component.PortalPageScaffold
 import com.github.leaf.hyperportal.ui.component.nextBlock
+import com.github.leaf.hyperportal.util.LocalPageBackdrop
 import com.github.leaf.hyperportal.util.PortalLog
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
@@ -48,6 +49,7 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 @Composable
 fun SettingsPage(bottomPadding: Dp) {
     val context = LocalContext.current
+    val pageBackdrop = LocalPageBackdrop.current
     var masterSwitch by remember {
         mutableStateOf(HyperPortalPreferences.getConfig(context).masterSwitch)
     }
@@ -102,6 +104,9 @@ fun SettingsPage(bottomPadding: Dp) {
     var preloadTextSegmenter by remember {
         mutableStateOf(HyperPortalPreferences.getConfig(context).preloadTextSegmenter)
     }
+    var bigBangStyle by remember {
+        mutableStateOf(HyperPortalPreferences.getBigBangStyle(context))
+    }
     var screenRecShortcutDelayMs by remember {
         mutableIntStateOf(HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt())
     }
@@ -133,6 +138,7 @@ fun SettingsPage(bottomPadding: Dp) {
                 islandHoverDuration = config.islandHoverDuration
                 blacklist = config.blacklist
                 preloadTextSegmenter = config.preloadTextSegmenter
+                bigBangStyle = HyperPortalPreferences.getBigBangStyle(context)
                 screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
                 screenRecTileDelayMs = HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt()
             }
@@ -157,10 +163,11 @@ fun SettingsPage(bottomPadding: Dp) {
                         HyperPortalPreferences.setMasterSwitch(context, checked)
                     },
                 )
-                OverlayDropdownPreference(
+                GlassDropdownPreference(
                     title = "中转站方式",
                     items = listOf("侧边栏", "超级岛"),
                     selectedIndex = if (transferDockIsland) 1 else 0,
+                    backdrop = pageBackdrop,
                     enabled = masterSwitch,
                     onSelectedIndexChange = { index ->
                         transferDockIsland = index == 1
@@ -257,6 +264,26 @@ fun SettingsPage(bottomPadding: Dp) {
                         }
                     },
                 )
+                GlassDropdownPreference(
+                    title = "提取文字 / 分词样式",
+                    summary = if (bigBangStyle == HyperPortalPreferences.BIGBANG_STYLE_GLASS) {
+                        "Miuix Glass 底部抽屉（原生组件，适配提取文字与图片 OCR）"
+                    } else {
+                        "经典悬浮窗（类锤子 BigBang 样式）"
+                    },
+                    items = listOf("Miuix Glass 抽屉", "经典悬浮窗（BigBang）"),
+                    selectedIndex = if (bigBangStyle == HyperPortalPreferences.BIGBANG_STYLE_GLASS) 0 else 1,
+                    backdrop = pageBackdrop,
+                    onSelectedIndexChange = { index ->
+                        val nextStyle = if (index == 0) {
+                            HyperPortalPreferences.BIGBANG_STYLE_GLASS
+                        } else {
+                            HyperPortalPreferences.BIGBANG_STYLE_CLASSIC
+                        }
+                        bigBangStyle = nextStyle
+                        HyperPortalPreferences.setBigBangStyle(context, nextStyle)
+                    },
+                )
             }
         }
 
@@ -346,7 +373,7 @@ fun SettingsPage(bottomPadding: Dp) {
                 val isBoth = triggerPosition == HyperPortalPreferences.POSITION_BOTH
                 val isTop = triggerPosition == HyperPortalPreferences.POSITION_TOP
 
-                OverlayDropdownPreference(
+                GlassDropdownPreference(
                     title = "触发位置",
                     summary = when {
                         isTop -> "拖到超级岛并稍作停留展开应用条，停在两端可滚动；需要系统原生超级岛支持"
@@ -356,6 +383,7 @@ fun SettingsPage(bottomPadding: Dp) {
                     },
                     items = positionItems,
                     selectedIndex = selectedPositionIndex,
+                    backdrop = pageBackdrop,
                     enabled = masterSwitch,
                     onSelectedIndexChange = { index ->
                         val newPos = when (index) {
@@ -519,7 +547,7 @@ fun SettingsPage(bottomPadding: Dp) {
                     PortalLog.OFF, PortalLog.ERROR, PortalLog.WARN,
                     PortalLog.INFO, PortalLog.DEBUG, PortalLog.VERBOSE,
                 )
-                OverlayDropdownPreference(
+                GlassDropdownPreference(
                     title = stringResource(R.string.log_level_title),
                     summary = stringResource(
                         if (logLevel == PortalLog.OFF) R.string.log_level_summary_off
@@ -527,6 +555,7 @@ fun SettingsPage(bottomPadding: Dp) {
                     ),
                     items = stringArrayResource(R.array.log_level_entries).toList(),
                     selectedIndex = levels.indexOf(logLevel),
+                    backdrop = pageBackdrop,
                     onSelectedIndexChange = { index ->
                         logLevel = levels[index]
                         HyperPortalPreferences.setLogLevel(context, logLevel)

@@ -11,8 +11,17 @@ val unsignedBuild = providers.gradleProperty("hyperportal.unsigned")
 
 android {
     namespace = "com.github.leaf.hyperportal"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = "26.1.10909125"
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
 
     defaultConfig {
         applicationId = "com.github.leaf.hyperportal"
@@ -102,9 +111,16 @@ dependencies {
 
     implementation(libs.miuix.ui.android)
     implementation(libs.miuix.preference.android)
-    implementation(libs.miuix.icons.android)
+    implementation(libs.miuix.icons.symbol.android)
     implementation(libs.miuix.blur.android)
+    implementation(libs.miuix.glass.android)
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
 }

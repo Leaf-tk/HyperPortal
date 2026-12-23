@@ -1,6 +1,6 @@
 [versions]
-agp = "9.4.1"
-kotlin = "2.4.10"
+agp = "9.5.3"
+kotlin = "2.5.0"
 libxposed = "102.0.0"
 dexkit = "2.2.0"
 activityCompose = "1.13.0"
@@ -8,7 +8,7 @@ composeMaterial3 = "1.4.0"
 composeMaterialIconsExtended = "1.7.8"
 junit = "4.13.2"
 kotlinxCoroutines = "1.11.0"
-miuix = "0.9.4"
+miuix = "0.9.5-rc06"
 zxing = "3.5.3"
 
 [libraries]
@@ -21,7 +21,8 @@ compose-material-icons-extended = { module = "androidx.compose.material:material
 junit = { module = "junit:junit", version.ref = "junit" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 miuix-blur-android = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuix" }
-miuix-icons-android = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
+miuix-glass-android = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuix" }
+miuix-icons-symbol-android = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuix" }
 miuix-preference-android = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
 miuix-ui-android = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }

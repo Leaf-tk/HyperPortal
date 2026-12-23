@@ -6,12 +6,15 @@ import com.github.leaf.hyperportal.util.PortalLog as Log
 
 import android.app.BroadcastOptions
 import android.app.SearchManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -65,15 +68,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import com.github.leaf.hyperportal.data.HyperPortalPreferences
+import com.github.leaf.hyperportal.screenrec.ScreenRecActionExecutor
 import com.github.leaf.hyperportal.transferdock.TransferDockContract
 
 /**
- * DragShare's text-only BigBang surface. The selectable word-chip implementation is retained
- * from the reference project; Compose only supplies its floating overlay shell.
+ * DragShare's text-only BigBang surface. Supports both the Miuix 0.9.5-rc06
+ * GlassBottomSheet presentation (default) and the classic Smartisan BigBang overlay.
  */
 class TextSegmentationActivity : ComponentActivity() {
     private var boomChipPage: BoomChipPage? = null
-    private lateinit var legacyContentView: View
+    private var legacyContentView: View? = null
+    private var useGlassStyle = true
+    private var glassTokens by mutableStateOf<List<BigBangToken>>(emptyList())
+    private var glassSelectedIds by mutableStateOf<Set<Int>>(emptySet())
+    private var glassLoading by mutableStateOf(false)
+    private var glassCurrentText by mutableStateOf("")
     private var launchTouchX by mutableIntStateOf(-1)
     private var launchTouchY by mutableIntStateOf(-1)
     private var currentText = ""
@@ -92,31 +102,80 @@ class TextSegmentationActivity : ComponentActivity() {
         transferDockItemId = savedInstanceState?.getString(SAVED_DOCK_ITEM_ID)
             ?: intent.getStringExtra(BigBangContract.EXTRA_TRANSFER_DOCK_ITEM_ID)
 
-        legacyContentView = layoutInflater.inflate(R.layout.boom_activity_layout, null, false)
-        legacyContentView.findViewById<View>(R.id.boom_page).apply {
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            BoomAnimator.makeFadeIn(this, BoomAnimator.BOOM_DURATION)
-        }
-        boomChipPage = BoomChipPage(this, legacyContentView, false).also { page ->
-            page.restoreSelectedState(savedInstanceState?.getSerializable(SELECTED_STATE))
-        }
+        useGlassStyle = HyperPortalPreferences.getBigBangStyle(this) ==
+            HyperPortalPreferences.BIGBANG_STYLE_GLASS
 
-        setContent {
-            BigBangOverlayContent(
-                contentView = legacyContentView,
-                touchX = launchTouchX,
-                touchY = launchTouchY,
-                isEditing = isEditing,
-                editedTextValue = editedTextValue,
-                onEditedTextChange = { editedTextValue = it },
-                onDismissRequesterChanged = { animatedDismissRequester = it },
-                onDismissRequest = { shouldDismissPage() },
-                onDismissFinished = { finish() },
-                onEditMode = { toggleEditMode() },
-                onSelectAll = { selectAll() },
-                onShareAll = { shareAll() },
-                onDone = { handleDoneAction() },
-            )
+        if (useGlassStyle) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.attributes = window.attributes.apply {
+                blurBehindRadius = (20 * resources.displayMetrics.density).toInt()
+            }
+            setContent {
+                BigBangGlassContent(
+                    tokens = glassTokens,
+                    isLoading = glassLoading,
+                    originalText = glassCurrentText.ifEmpty { currentText },
+                    isEditing = isEditing,
+                    editedText = editedTextValue.text,
+                    transferDockMode = transferDockItemId != null,
+                    selectedIds = glassSelectedIds,
+                    onSelectedIdsChange = { glassSelectedIds = it },
+                    onDismissFinished = { finish() },
+                    onToggleEdit = { sourceText ->
+                        if (isEditing) {
+                            isEditing = false
+                        } else {
+                            editedTextValue = TextFieldValue(sourceText, TextRange(sourceText.length))
+                            isEditing = true
+                        }
+                    },
+                    onCommitEdit = { newText ->
+                        commitGlassEdit(newText)
+                    },
+                    onDone = { finalText ->
+                        commitGlassDone(finalText)
+                    },
+                    onCopy = { text -> copyText(text) },
+                    onSearchWeb = { text -> openSearch(text, BoomActionHandler.SEARCH_WEB) },
+                    onSearchDict = { text -> openSearch(text, BoomActionHandler.SEARCH_DICTIONARY) },
+                    onTranslate = { text -> ScreenRecActionExecutor.translateText(this, text) },
+                    onShare = { text -> shareText(text) },
+                    onSplitSelected = {
+                        val (nextTokens, nextSelected) =
+                            BigBangGlassModel.splitSelectedTokensToChars(glassTokens, glassSelectedIds)
+                        glassTokens = nextTokens
+                        glassSelectedIds = nextSelected
+                    },
+                )
+            }
+        } else {
+            val inflated = layoutInflater.inflate(R.layout.boom_activity_layout, null, false)
+            legacyContentView = inflated
+            inflated.findViewById<View>(R.id.boom_page).apply {
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                BoomAnimator.makeFadeIn(this, BoomAnimator.BOOM_DURATION)
+            }
+            boomChipPage = BoomChipPage(this, inflated, false).also { page ->
+                page.restoreSelectedState(savedInstanceState?.getSerializable(SELECTED_STATE))
+            }
+
+            setContent {
+                BigBangOverlayContent(
+                    contentView = inflated,
+                    touchX = launchTouchX,
+                    touchY = launchTouchY,
+                    isEditing = isEditing,
+                    editedTextValue = editedTextValue,
+                    onEditedTextChange = { editedTextValue = it },
+                    onDismissRequesterChanged = { animatedDismissRequester = it },
+                    onDismissRequest = { shouldDismissPage() },
+                    onDismissFinished = { finish() },
+                    onEditMode = { toggleEditMode() },
+                    onSelectAll = { selectAll() },
+                    onShareAll = { shareAll() },
+                    onDone = { handleDoneAction() },
+                )
+            }
         }
 
         val savedText = savedInstanceState?.getString(SAVED_TEXT)
@@ -196,7 +255,10 @@ class TextSegmentationActivity : ComponentActivity() {
         transferDockItemId = intent.getStringExtra(BigBangContract.EXTRA_TRANSFER_DOCK_ITEM_ID)
         val startInEdit = intent.getBooleanExtra(BigBangContract.EXTRA_START_IN_EDIT_MODE, false)
         currentText = inputText
+        glassCurrentText = inputText
         currentSegment = null
+        glassTokens = emptyList()
+        glassSelectedIds = emptySet()
         editedTextValue = TextFieldValue(inputText, TextRange(inputText.length))
         isEditing = startInEdit
         boomChipPage?.prepareForReinit()
@@ -206,6 +268,9 @@ class TextSegmentationActivity : ComponentActivity() {
     }
 
     private fun segmentLocally(text: String) {
+        if (useGlassStyle) {
+            glassLoading = true
+        }
         Thread({
             try {
                 val result = TextSegmenter.get(this).segment(text)
@@ -217,6 +282,7 @@ class TextSegmentationActivity : ComponentActivity() {
             } catch (error: Throwable) {
                 Log.w(TAG, "local text segmentation failed", error)
                 runOnUiThread {
+                    glassLoading = false
                     if (!isFinishing) {
                         Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
                         if (transferDockItemId == null && !isEditing) {
@@ -233,6 +299,27 @@ class TextSegmentationActivity : ComponentActivity() {
         result: IntArray?,
         fromSavedState: Boolean = false,
     ) {
+        if (useGlassStyle) {
+            glassLoading = false
+            val tokens = if (result != null && result.isNotEmpty()) {
+                BigBangGlassModel.buildTokens(result, text)
+            } else {
+                BigBangGlassModel.buildTokens(IntArray(0), text)
+            }
+            if (tokens.isEmpty()) {
+                Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
+                if (transferDockItemId == null && !isEditing) {
+                    finish()
+                }
+                return
+            }
+            glassTokens = tokens
+            glassSelectedIds = emptySet()
+            glassCurrentText = text
+            currentText = text
+            currentSegment = result
+            return
+        }
         if (result == null || result.isEmpty()) {
             Toast.makeText(this, R.string.a_msg_no_words, Toast.LENGTH_SHORT).show()
             if (transferDockItemId == null && !isEditing) {
@@ -252,6 +339,71 @@ class TextSegmentationActivity : ComponentActivity() {
         if (fromSavedState) {
             // The chip core restores the serialised selection during its first layout pass.
         }
+    }
+
+    private fun copyText(text: String) {
+        if (text.isBlank()) return
+        val cm = getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("HyperPortal", text))
+        Toast.makeText(this, R.string.copy_tips, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareText(text: String) {
+        if (text.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(send, null).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+        })
+    }
+
+    private fun commitGlassEdit(newText: String) {
+        if (newText.isBlank()) {
+            Toast.makeText(this, "内容不能为空", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val dockItemId = transferDockItemId
+        if (dockItemId != null) {
+            sendTransferDockUpdate(dockItemId, newText)
+            return
+        }
+        isEditing = false
+        editedTextValue = TextFieldValue(newText, TextRange(newText.length))
+        if (newText != currentText || currentSegment == null) {
+            currentSegment = null
+            segmentLocally(newText)
+        }
+    }
+
+    private fun commitGlassDone(finalText: String) {
+        val dockItemId = transferDockItemId
+        if (dockItemId != null) {
+            if (finalText.isBlank()) {
+                Toast.makeText(this, "内容不能为空", Toast.LENGTH_SHORT).show()
+                return
+            }
+            sendTransferDockUpdate(dockItemId, finalText)
+            return
+        }
+        if (isEditing) {
+            commitGlassEdit(finalText)
+        } else {
+            finish()
+        }
+    }
+
+    private fun sendTransferDockUpdate(dockItemId: String, finalText: String) {
+        val updateIntent = Intent(TransferDockContract.ACTION_UPDATE_TEXT).apply {
+            setPackage("com.android.systemui")
+            putExtra(TransferDockContract.EXTRA_ITEM_ID, dockItemId)
+            putExtra(TransferDockContract.EXTRA_TEXT, finalText)
+        }
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+        sendBroadcast(updateIntent, null, options.toBundle())
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+        animatedDismissRequester?.invoke() ?: finish()
     }
 
     private fun shouldDismissPage(): Boolean {

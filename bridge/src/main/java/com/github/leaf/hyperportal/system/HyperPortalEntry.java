@@ -109,6 +109,8 @@ public final class HyperPortalEntry extends XposedModule {
             PortalSystemModule.initSystemServer(this, null);
         } else if ("com.android.systemui".equals(param.getProcessName())) {
             PortalSystemUiModule.initSystemUi(this, null);
+        } else if (param.getProcessName() != null && param.getProcessName().startsWith("com.xiaomi.aicr")) {
+            AicrAccessHook.initForHotReload(this);
         }
         trace("onHotReloaded hooks reinstalled");
     }

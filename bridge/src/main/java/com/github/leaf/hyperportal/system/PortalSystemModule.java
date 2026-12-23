@@ -306,17 +306,28 @@ public final class PortalSystemModule {
      * frozen. Load it once at startup, then keep it fresh through
      * ACTION_CONFIG_CHANGED and the per-drag query.
      */
+    private static boolean isActivityServiceReady() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            return sm.getMethod("getService", String.class).invoke(null, "activity") != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static void scheduleInitialConfigLoad() {
         Thread thread = new Thread(() -> {
             for (int attempt = 0; attempt < 120; attempt++) {
                 try {
                     Context ctx = obtainSystemContext();
-                    if (ctx != null) {
+                    if (ctx != null && isActivityServiceReady()) {
                         sSystemContext = ctx;
                         ensureConfigReceiver(ctx);
-                        queryConfigAsync(ctx);
-                        log(PortalLog.INFO, TAG, "config channel ready after " + attempt + " attempt(s)");
-                        return;
+                        if (sReceiverRegistered) {
+                            queryConfigAsync(ctx);
+                            log(PortalLog.INFO, TAG, "config channel ready after " + attempt + " attempt(s)");
+                            return;
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -326,7 +337,7 @@ public final class PortalSystemModule {
                     return;
                 }
             }
-            log(PortalLog.WARN, TAG, "config channel unavailable: no system context");
+            log(PortalLog.WARN, TAG, "config channel unavailable: receiver registration did not succeed");
         }, "HyperPortalConfig");
         thread.setDaemon(true);
         thread.start();
@@ -2607,6 +2618,7 @@ public final class PortalSystemModule {
                         if (token == null || token.isEmpty()) {
                             return;
                         }
+                        log(PortalLog.INFO, TAG, "screenrec capture request uid=" + senderUid + " token=" + token);
                         sScreenRecExecutor.execute(() -> handleScreenRecCapture(context, token, senderUid));
                         return;
                     }

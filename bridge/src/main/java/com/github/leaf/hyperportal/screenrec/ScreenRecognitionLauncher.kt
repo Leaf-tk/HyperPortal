@@ -6,21 +6,26 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import com.github.leaf.hyperportal.util.PortalLog
 import java.util.UUID
 
 /** Schedules the one-shot broadcast asking system_server to capture the screen. */
 object ScreenRecognitionLauncher {
+    private const val TAG = "HyperPortal/ScreenRec"
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @JvmStatic
     fun scheduleCapture(context: Context, delayMs: Long) {
         val appCtx = context.applicationContext
         val token = UUID.randomUUID().toString()
+        val safeDelay = delayMs.coerceAtLeast(0L)
+        PortalLog.i(TAG, "scheduleCapture delayMs=$safeDelay token=$token")
         mainHandler.postDelayed({
             ScreenCaptureSessionStore.registerPending(
                 token,
                 ScreenRecognitionContract.CAPTURE_TIMEOUT_MS,
             ) {
+                PortalLog.w(TAG, "capture timeout token=$token")
                 Toast.makeText(
                     appCtx,
                     "全屏截屏未响应，请确认 LSPosed 已激活并勾选「系统框架」作用域",
@@ -28,8 +33,11 @@ object ScreenRecognitionLauncher {
                 ).show()
             }
             val intent = Intent(ScreenRecognitionContract.ACTION_CAPTURE_SCREEN_FOR_RECOGNITION)
+                .setPackage("android")
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra(ScreenRecognitionContract.EXTRA_SESSION_TOKEN, token)
+            PortalLog.i(TAG, "sending capture broadcast token=$token")
             appCtx.sendBroadcast(intent)
-        }, delayMs.coerceAtLeast(0L))
+        }, safeDelay)
     }
 }

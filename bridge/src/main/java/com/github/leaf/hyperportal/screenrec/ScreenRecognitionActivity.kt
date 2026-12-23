@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.Handler
@@ -44,6 +45,10 @@ class ScreenRecognitionActivity : Activity() {
     private var ocrRequest: AicrOcrClient.Request? = null
     private var lastAnchor: RectF? = null
     private var activeImageRect: RectF? = null
+    private var activeImageIndex: Int = -1
+    private var activeMenuScreenRect: RectF? = null
+    private var detectedImageOrigIndices: List<Int> = emptyList()
+    private val originalImages = HashMap<Int, ScreenCaptureSessionStore.OriginalImage>()
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var viewDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var ocrFinished = false
@@ -100,11 +105,15 @@ class ScreenRecognitionActivity : Activity() {
             listener = object : ScreenRecCanvasView.Listener {
                 override fun onSelectionStarted() {
                     activeImageRect = null
+                    activeImageIndex = -1
+                    activeMenuScreenRect = null
                     menuOverlay.setTextSelectionActive(true)
                 }
 
                 override fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean) {
                     activeImageRect = null
+                    activeImageIndex = -1
+                    activeMenuScreenRect = null
                     lastAnchor = screenAnchor
                     menuOverlay.setTextSelectionActive(selectedText.isNotEmpty())
                     val match = resolveSmartMatch(selectedText)
@@ -113,25 +122,33 @@ class ScreenRecognitionActivity : Activity() {
 
                 override fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF) {
                     activeImageRect = null
+                    activeImageIndex = -1
+                    activeMenuScreenRect = null
                     activeQrHit = hit
                     menuOverlay.setTextSelectionActive(false)
                     menuOverlay.showQrCard(hit)
                 }
 
-                override fun onImageTapped(imageRect: RectF, screenRect: RectF) {
+                override fun onImageTapped(imageIndex: Int, imageRect: RectF, screenRect: RectF) {
                     activeQrHit = null
+                    activeImageIndex = imageIndex
                     activeImageRect = imageRect
+                    activeMenuScreenRect = screenRect
                     menuOverlay.setTextSelectionActive(false)
                     menuOverlay.showImageMenu(screenRect)
                 }
 
-                override fun onCropChanged(imageRect: RectF?, screenRect: RectF?) {
+                override fun onCropChanged(imageRect: RectF?, screenRect: RectF?, matchedImageIndex: Int) {
                     activeImageRect = null
+                    activeImageIndex = matchedImageIndex
+                    activeMenuScreenRect = screenRect
                     menuOverlay.showCropMenu(screenRect)
                 }
 
                 override fun onBlankTap() {
                     activeImageRect = null
+                    activeImageIndex = -1
+                    activeMenuScreenRect = null
                     menuOverlay.setTextSelectionActive(false)
                     menuOverlay.hideQrCard()
                     menuOverlay.hideFloatingMenu()
@@ -175,6 +192,13 @@ class ScreenRecognitionActivity : Activity() {
     private fun startRecognition(bitmap: Bitmap) {
         menuOverlay.setStatus("识屏中…")
 
+        // Stage 1b: Observe background-resolved original images & animated GIFs/WebPs.
+        ScreenCaptureSessionStore.observeOriginalImages(sessionToken) { orig ->
+            if (isDestroyed || isFinishing) return@observeOriginalImages
+            originalImages[orig.index] = orig
+            refreshImageBadges()
+        }
+
         // Stage 1 (Flyme-style View-tree fast path): render real View text & strict-filtered image boxes immediately.
         ScreenCaptureSessionStore.observeViewSnapshot(sessionToken) { snapshot ->
             if (isDestroyed || isFinishing) return@observeViewSnapshot
@@ -185,9 +209,15 @@ class ScreenRecognitionActivity : Activity() {
                 val doc = ScreenRecDocument.buildFromViewLines(filteredLines) { text ->
                     SmartActionMatcher.match(text, smartRules, packageProbe)
                 }
-                val imgs = snapshot.imageRects
-                    .filter { it.centerY > safeTopPx && it.centerY < safeBottomPx }
-                    .map { RectF(it.left, it.top, it.right, it.bottom) }
+                val filteredPairs = snapshot.imageRects.mapIndexedNotNull { idx, r ->
+                    if (r.centerY > safeTopPx && r.centerY < safeBottomPx) {
+                        idx to RectF(r.left, r.top, r.right, r.bottom)
+                    } else {
+                        null
+                    }
+                }
+                val imgs = filteredPairs.map { it.second }
+                val origIndices = filteredPairs.map { it.first }
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
                     viewSnapReceived = true
@@ -198,7 +228,9 @@ class ScreenRecognitionActivity : Activity() {
                     }
                     if (imgs.isNotEmpty()) {
                         imgCount = imgs.size
+                        detectedImageOrigIndices = origIndices
                         canvasView.setDetectedImages(imgs)
+                        refreshImageBadges()
                     }
                     // Dismiss scan aurora immediately once real View content is ready (Flyme instant feel).
                     if (doc.lines.isNotEmpty() || imgs.isNotEmpty()) {
@@ -407,29 +439,60 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onSaveCrop() {
-            cropCurrent()?.let { ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, it) }
+            val orig = resolveActiveOriginalImage()
+            if (orig != null) {
+                ScreenRecActionExecutor.saveImageFileToGallery(
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated)
+            } else {
+                cropCurrent()?.let { ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, it) }
+            }
         }
 
         override fun onCopyCrop() {
-            cropCurrent()?.let { ScreenRecActionExecutor.copyImage(this@ScreenRecognitionActivity, it) }
+            val orig = resolveActiveOriginalImage()
+            if (orig != null) {
+                ScreenRecActionExecutor.copyImageFile(
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated)
+            } else {
+                cropCurrent()?.let { ScreenRecActionExecutor.copyImage(this@ScreenRecognitionActivity, it) }
+            }
         }
 
         override fun onShareCrop() {
-            cropCurrent()?.let { ScreenRecActionExecutor.shareImage(this@ScreenRecognitionActivity, it) }
+            val orig = resolveActiveOriginalImage()
+            if (orig != null) {
+                ScreenRecActionExecutor.shareImageFile(
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType)
+            } else {
+                cropCurrent()?.let { ScreenRecActionExecutor.shareImage(this@ScreenRecognitionActivity, it) }
+            }
         }
 
         override fun onVisualSearchCrop() {
-            cropCurrent()?.let { ScreenRecActionExecutor.visualSearchImage(this@ScreenRecognitionActivity, it) }
+            val orig = resolveActiveOriginalImage()
+            if (orig != null && !orig.isAnimated) {
+                ScreenRecActionExecutor.visualSearchImageFile(
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType)
+            } else {
+                cropCurrent()?.let { ScreenRecActionExecutor.visualSearchImage(this@ScreenRecognitionActivity, it) }
+            }
         }
 
         override fun onOcrCrop() {
-            val cropped = cropCurrent() ?: return
+            val targetBmp = decodeActiveOriginalForOcr() ?: cropCurrent() ?: return
+            val anchorX = activeMenuScreenRect?.centerX()?.toInt() ?: (canvasView.width / 2)
+            val anchorY = activeMenuScreenRect?.centerY()?.toInt() ?: (canvasView.height / 2)
             menuOverlay.setStatus("正在识别框内文字…")
-            ScreenRecActionExecutor.ocrCropRegion(this@ScreenRecognitionActivity, cropped) { text, error ->
+            ScreenRecActionExecutor.ocrCropRegion(this@ScreenRecognitionActivity, targetBmp) { text, error ->
                 if (isDestroyed || isFinishing) return@ocrCropRegion
                 if (!text.isNullOrBlank()) {
-                    ScreenRecActionExecutor.copyText(this@ScreenRecognitionActivity, text, "已复制框内文字")
-                    menuOverlay.setStatus("已复制框内文字（${text.length} 字）")
+                    menuOverlay.setStatus(null)
+                    ScreenRecActionExecutor.openBigBang(
+                        this@ScreenRecognitionActivity,
+                        text,
+                        anchorX,
+                        anchorY,
+                    )
                 } else {
                     Toast.makeText(
                         this@ScreenRecognitionActivity,
@@ -456,6 +519,42 @@ class ScreenRecognitionActivity : Activity() {
         override fun onDismissQrCard() {
             activeQrHit = null
             menuOverlay.hideQrCard()
+        }
+    }
+
+    private fun refreshImageBadges() {
+        if (detectedImageOrigIndices.isEmpty() || originalImages.isEmpty()) return
+        val badges = HashMap<Int, Pair<String, Boolean>>()
+        detectedImageOrigIndices.forEachIndexed { canvasIdx, origIdx ->
+            val orig = originalImages[origIdx] ?: return@forEachIndexed
+            if (orig.isAnimated) {
+                val label = if (orig.mimeType.equals("image/gif", ignoreCase = true)) "GIF" else "动图"
+                badges[canvasIdx] = label to true
+            } else {
+                badges[canvasIdx] = "原图" to false
+            }
+        }
+        canvasView.setImageBadges(badges)
+    }
+
+    private fun resolveActiveOriginalImage(): ScreenCaptureSessionStore.OriginalImage? {
+        val origIdx = detectedImageOrigIndices.getOrNull(activeImageIndex) ?: return null
+        return originalImages[origIdx]?.takeIf { it.file.isFile && it.file.length() > 0L }
+    }
+
+    private fun decodeActiveOriginalForOcr(): Bitmap? {
+        val orig = resolveActiveOriginalImage() ?: return null
+        if (orig.isAnimated || orig.width !in 1..4096 || orig.height !in 1..4096) return null
+        return try {
+            val maxEdge = maxOf(orig.width, orig.height)
+            var sampleSize = 1
+            while (maxEdge / sampleSize > 2048) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(orig.file.absolutePath, opts)?.takeIf { !it.isRecycled }
+        } catch (_: Throwable) {
+            null
         }
     }
 

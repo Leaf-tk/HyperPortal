@@ -50,8 +50,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         fun onSelectionStarted()
         fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean)
         fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF)
-        fun onImageTapped(imageRect: RectF, screenRect: RectF)
-        fun onCropChanged(imageRect: RectF?, screenRect: RectF?)
+        fun onImageTapped(imageIndex: Int, imageRect: RectF, screenRect: RectF)
+        fun onCropChanged(imageRect: RectF?, screenRect: RectF?, matchedImageIndex: Int = -1)
         fun onBlankTap()
     }
 
@@ -61,6 +61,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private var document: ScreenRecDocument = ScreenRecDocument.empty()
     private var qrHits: List<QrCodeScanner.QrHit> = emptyList()
     private var detectedImages: List<RectF> = emptyList()
+    private var imageBadges: Map<Int, Pair<String, Boolean>> = emptyMap()
     private var selectedImageIndex: Int = -1
     private val selectionEngine = FlymeSelectionEngine()
     private val isNightMode: Boolean
@@ -161,6 +162,20 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
+    private val imageBadgeAnimBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(220, 37, 99, 235)
+        style = Paint.Style.FILL
+    }
+    private val imageBadgeStaticBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(145, 20, 24, 34)
+        style = Paint.Style.FILL
+    }
+    private val imageBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = dp(10.5f)
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
     private val cropStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
@@ -201,6 +216,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
     // Circle-to-select (freehand lasso + auto-snap box) state in screenshot coordinates
     private var cropRect: RectF? = null
+    private var cropMatchedImageIndex: Int = -1
     private enum class CropDrag { NONE, LASSO, LEFT, RIGHT, TOP, BOTTOM }
     private var cropDragMode = CropDrag.NONE
     private var cropInitialRect = RectF()
@@ -316,7 +332,13 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     fun setDetectedImages(images: List<RectF>) {
         detectedImages = images
         selectedImageIndex = -1
+        cropMatchedImageIndex = -1
         contentPathDirty = true
+        invalidate()
+    }
+
+    fun setImageBadges(badges: Map<Int, Pair<String, Boolean>>) {
+        imageBadges = badges
         invalidate()
     }
 
@@ -361,6 +383,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         if (mode == newMode) return
         mode = newMode
         cropRect = null
+        cropMatchedImageIndex = -1
         lassoPath.reset()
         lassoPoints.clear()
         isDrawingLasso = false
@@ -370,7 +393,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         if (mode == Mode.CROP) {
             animateLiftTo(0f)
         }
-        listener?.onCropChanged(null, null)
+        listener?.onCropChanged(null, null, -1)
         contentPathDirty = true
         invalidate()
     }
@@ -705,7 +728,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        // Screen-space QR pill badges (fixed readable size regardless of zoom)
+        // Screen-space QR & original/GIF pill badges (fixed readable size regardless of lift)
         if (mode == Mode.TEXT) {
             for (hit in qrHits) {
                 val screenRect = mapToScreen(hit.bounds)
@@ -717,6 +740,28 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 canvas.drawRoundRect(tmpRect, bh * 0.5f, bh * 0.5f, qrBadgeBgPaint)
                 val textY = cy - (qrBadgeTextPaint.descent() + qrBadgeTextPaint.ascent()) * 0.5f
                 canvas.drawText("二维码", cx, textY, qrBadgeTextPaint)
+            }
+            if (imageBadges.isNotEmpty()) {
+                val margin = dp(8f)
+                val bh = dp(20f)
+                val padX = dp(7f)
+                for ((idx, badge) in imageBadges) {
+                    val imgRect = detectedImages.getOrNull(idx) ?: continue
+                    if (idx != selectedImageIndex && isTextHeavyImage(imgRect)) continue
+                    val screenRect = mapToScreen(imgRect)
+                    if (screenRect.width() < dp(64f) || screenRect.height() < dp(44f)) continue
+                    val (label, isAnimated) = badge
+                    val tw = imageBadgeTextPaint.measureText(label)
+                    val bw = (tw + padX * 2f).coerceAtLeast(dp(34f))
+                    val bl = screenRect.left + margin
+                    val bb = screenRect.bottom - margin
+                    tmpRect.set(bl, bb - bh, bl + bw, bb)
+                    val bgPaint = if (isAnimated) imageBadgeAnimBgPaint else imageBadgeStaticBgPaint
+                    canvas.drawRoundRect(tmpRect, bh * 0.5f, bh * 0.5f, bgPaint)
+                    val textY = tmpRect.centerY() -
+                        (imageBadgeTextPaint.descent() + imageBadgeTextPaint.ascent()) * 0.5f
+                    canvas.drawText(label, tmpRect.centerX(), textY, imageBadgeTextPaint)
+                }
             }
         }
 
@@ -888,7 +933,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                             contentPathDirty = true
                         }
                         val imgRect = detectedImages[imgIdx]
-                        listener?.onImageTapped(RectF(imgRect), mapToScreen(imgRect))
+                        listener?.onImageTapped(imgIdx, RectF(imgRect), mapToScreen(imgRect))
                         invalidate()
                         return true
                     }
@@ -934,6 +979,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     }
                     if (edgeMode != CropDrag.NONE) {
                         cropDragMode = edgeMode
+                        cropMatchedImageIndex = -1
                         return true
                     }
                 }
@@ -941,6 +987,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 cropDragMode = CropDrag.LASSO
                 isDrawingLasso = true
                 cropRect = null
+                cropMatchedImageIndex = -1
                 lassoPath.reset()
                 lassoPath.moveTo(ix, iy)
                 lassoPoints.clear()
@@ -949,7 +996,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 lastLassoY = iy
                 lassoFadeAlpha = 1f
                 contentPathDirty = true
-                listener?.onCropChanged(null, null)
+                listener?.onCropChanged(null, null, -1)
                 invalidate()
                 return true
             }
@@ -994,8 +1041,9 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     cropDragMode = CropDrag.NONE
                     if (lassoPoints.size <= 1) {
                         lassoFadeAlpha = 0f
+                        cropMatchedImageIndex = -1
                         contentPathDirty = true
-                        listener?.onCropChanged(null, null)
+                        listener?.onCropChanged(null, null, -1)
                         invalidate()
                         return true
                     }
@@ -1010,11 +1058,13 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                         if (pt.y > maxY) maxY = pt.y
                     }
                     val rawBox = RectF(minX, minY, maxX, maxY)
+                    var matchedIdx = -1
                     val snapped: RectF? = if (rawBox.width() < dp(20f) && rawBox.height() < dp(20f)) {
                         // Short tap in circle mode: auto-box tapped detected image or text line
-                        val hitImg = detectedImages.firstOrNull { it.contains(ix, iy) }
-                        if (hitImg != null) {
-                            RectF(hitImg)
+                        val hitImgIdx = detectedImages.indexOfFirst { it.contains(ix, iy) }
+                        if (hitImgIdx >= 0) {
+                            matchedIdx = hitImgIdx
+                            RectF(detectedImages[hitImgIdx])
                         } else {
                             val hitLine = document.lines.firstOrNull { it.bounds.contains(ix, iy, dp(8f), dp(8f)) }
                             hitLine?.let {
@@ -1028,9 +1078,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                             }
                         }
                     } else {
-                        snapLassoBox(rawBox, maxW, maxH)
+                        val (box, imgIdx) = snapLassoBox(rawBox, maxW, maxH)
+                        matchedIdx = imgIdx
+                        box
                     }
                     cropRect = snapped
+                    cropMatchedImageIndex = matchedIdx
                     contentPathDirty = true
                     if (snapped != null) {
                         lassoSnapAnimator?.cancel()
@@ -1063,12 +1116,13 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         return false
     }
 
-    private fun snapLassoBox(raw: RectF, maxW: Float, maxH: Float): RectF {
+    private fun snapLassoBox(raw: RectF, maxW: Float, maxH: Float): Pair<RectF, Int> {
         val rawArea = (raw.width() * raw.height()).coerceAtLeast(1f)
         // 1. Prefer snapping cleanly to an enclosed detected image.
-        var bestImg: RectF? = null
+        var bestImgIdx = -1
         var bestScore = 0f
-        for (img in detectedImages) {
+        for (i in detectedImages.indices) {
+            val img = detectedImages[i]
             val l = max(raw.left, img.left)
             val t = max(raw.top, img.top)
             val r = min(raw.right, img.right)
@@ -1079,11 +1133,11 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             val ratio = interArea / min(imgArea, rawArea)
             if (ratio >= 0.55f && imgArea <= rawArea * 2.2f && ratio > bestScore) {
                 bestScore = ratio
-                bestImg = img
+                bestImgIdx = i
             }
         }
-        if (bestImg != null) {
-            return RectF(bestImg)
+        if (bestImgIdx >= 0) {
+            return RectF(detectedImages[bestImgIdx]) to bestImgIdx
         }
 
         // 2. Otherwise pad slightly and snap to enclosed text lines without ballooning.
@@ -1117,7 +1171,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         out.top = out.top.coerceIn(0f, max(0f, maxH - minSize))
         out.right = out.right.coerceIn(out.left + minSize, maxW)
         out.bottom = out.bottom.coerceIn(out.top + minSize, maxH)
-        return out
+        return out to -1
     }
 
     private fun showMagnifier(viewX: Float, viewY: Float) {
@@ -1145,9 +1199,9 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private fun notifyCropChanged() {
         val r = cropRect
         if (r == null) {
-            listener?.onCropChanged(null, null)
+            listener?.onCropChanged(null, null, -1)
         } else {
-            listener?.onCropChanged(RectF(r), mapToScreen(r))
+            listener?.onCropChanged(RectF(r), mapToScreen(r), cropMatchedImageIndex)
         }
     }
 

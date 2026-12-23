@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * In-process handoff store holding the one-shot screenshot and optional
- * Flyme-style View-tree snapshot for a recognition session token.
+ * In-process handoff store holding the one-shot screenshot, optional
+ * Flyme-style View-tree snapshot, and background-resolved original images
+ * for a recognition session token.
  */
 object ScreenCaptureSessionStore {
     private const val STALE_MS = 20_000L
@@ -18,6 +20,8 @@ object ScreenCaptureSessionStore {
     private val activeTokens = ConcurrentHashMap<String, Long>()
     private val viewSnapshots = ConcurrentHashMap<String, ViewSnapshot>()
     private val snapshotListeners = ConcurrentHashMap<String, (ViewSnapshot) -> Unit>()
+    private val originalImages = ConcurrentHashMap<String, ConcurrentHashMap<Int, OriginalImage>>()
+    private val originalImageListeners = ConcurrentHashMap<String, (OriginalImage) -> Unit>()
     private val pendingTimeouts = ConcurrentHashMap<String, Runnable>()
 
     data class ViewTextLine(
@@ -30,6 +34,16 @@ object ScreenCaptureSessionStore {
         val sourcePackage: String,
         val textLines: List<ViewTextLine>,
         val imageRects: List<FRect>,
+    )
+
+    data class OriginalImage(
+        val index: Int,
+        val file: File,
+        val mimeType: String,
+        val isAnimated: Boolean,
+        val width: Int,
+        val height: Int,
+        val source: String,
     )
 
     private class Entry(val bitmap: Bitmap, val createdAt: Long)
@@ -85,10 +99,39 @@ object ScreenCaptureSessionStore {
         snapshotListeners[token] = listener
     }
 
+    @JvmStatic
+    fun putOriginalImage(token: String, image: OriginalImage) {
+        if (!isValidSessionToken(token)) return
+        val bucket = originalImages.computeIfAbsent(token) { ConcurrentHashMap() }
+        bucket[image.index] = image
+        val listener = originalImageListeners[token]
+        if (listener != null) {
+            mainHandler.post { listener(image) }
+        }
+    }
+
+    fun observeOriginalImages(token: String?, listener: (OriginalImage) -> Unit) {
+        if (token.isNullOrEmpty()) return
+        originalImageListeners[token] = listener
+        val existing = originalImages[token]?.values?.toList()
+        if (!existing.isNullOrEmpty()) {
+            mainHandler.post {
+                for (img in existing) {
+                    listener(img)
+                }
+            }
+        }
+    }
+
     fun clearObserver(token: String?) {
         if (token.isNullOrEmpty()) return
         snapshotListeners.remove(token)
+        originalImageListeners.remove(token)
         viewSnapshots.remove(token)
+        originalImages.remove(token)
+        activeTokens.remove(token)
+        // Do NOT delete staged original files synchronously here: an async save-to-gallery
+        // worker may still be reading them; PortalFileProvider prunes dirs older than 5 min.
     }
 
     @JvmStatic
@@ -131,6 +174,8 @@ object ScreenCaptureSessionStore {
                 activeTokens.remove(key, ts)
                 viewSnapshots.remove(key)
                 snapshotListeners.remove(key)
+                originalImages.remove(key)
+                originalImageListeners.remove(key)
             }
         }
     }

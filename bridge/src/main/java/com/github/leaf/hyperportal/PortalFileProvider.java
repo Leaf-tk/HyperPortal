@@ -26,7 +26,9 @@ import com.github.leaf.hyperportal.screenrec.ScreenRecognitionContract;
 import com.github.leaf.hyperportal.util.PortalLog;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,6 +49,9 @@ public class PortalFileProvider extends ContentProvider {
 
     public static final String AUTHORITY = "com.github.leaf.hyperportal.files";
     private static final String TAG = "PortalFileProvider";
+    private static final String ORIGINALS_DIR_NAME = "screenrec_originals";
+    private static final long MAX_ORIGINAL_BYTES = 25L * 1024L * 1024L;
+    private static final long ORIGINAL_RETENTION_MS = 5L * 60L * 1000L;
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
@@ -55,6 +60,9 @@ public class PortalFileProvider extends ContentProvider {
         }
         if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_VIEW_SNAPSHOT.equals(method)) {
             return handleDeliverViewSnapshot(arg, extras);
+        }
+        if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_VIEW_IMAGE.equals(method)) {
+            return handleDeliverViewImage(arg, extras);
         }
         if ("getLogConfig".equals(method)) {
             Context ctx = getContext();
@@ -220,6 +228,217 @@ public class PortalFileProvider extends ContentProvider {
                 new ScreenCaptureSessionStore.ViewSnapshot(srcPkg, textLines, imageRects));
         result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
         return result;
+    }
+
+    private Bundle handleDeliverViewImage(String token, Bundle extras) {
+        Bundle result = new Bundle();
+        result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, false);
+        Context ctx = getContext();
+        if (ctx == null || extras == null || !isSafeToken(token)
+                || !ScreenCaptureSessionStore.isValidSessionToken(token)) {
+            return result;
+        }
+        ParcelFileDescriptor pfd = extras.getParcelable(
+                ScreenRecognitionContract.EXTRA_VIEW_IMAGE_PFD, ParcelFileDescriptor.class);
+        int index = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_INDEX, -1);
+        String mime = extras.getString(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_MIME, "");
+        boolean isAnimated = extras.getBoolean(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_ANIMATED, false);
+        int width = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_WIDTH, 0);
+        int height = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_HEIGHT, 0);
+        String source = extras.getString(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_SOURCE, "");
+        if (pfd == null || index < 0 || index >= 32) {
+            closeQuietly(pfd);
+            return result;
+        }
+        File tempFile = null;
+        try {
+            pruneOldOriginalDirs(ctx);
+            File rootDir = new File(ctx.getCacheDir(), ORIGINALS_DIR_NAME);
+            File sessionDir = new File(rootDir, token);
+            //noinspection ResultOfMethodCallIgnored
+            sessionDir.mkdirs();
+            tempFile = new File(sessionDir, "img_" + index + ".part");
+            String resolvedMime = (mime == null || mime.isEmpty()) ? "image/png" : mime;
+            boolean resolvedAnim = isAnimated;
+            long total = 0L;
+            byte[] buf = new byte[65536];
+            boolean firstChunk = true;
+            try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                 FileOutputStream out = new FileOutputStream(tempFile)) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (firstChunk) {
+                        firstChunk = false;
+                        if (isMangledGifHead(buf, n)) {
+                            buf[1] = 0x49;
+                            buf[3] = (byte) (buf[3] ^ 0x01);
+                            buf[5] = 0x61;
+                            resolvedMime = "image/gif";
+                            resolvedAnim = true;
+                        } else {
+                            String sniffed = sniffImageMimeFromHead(buf, n);
+                            if (sniffed != null) {
+                                resolvedMime = sniffed;
+                            }
+                            if ("image/gif".equals(resolvedMime) || isAnimatedWebpHead(buf, n)
+                                    || isAnimatedHeifSequenceHead(buf, n)) {
+                                resolvedAnim = true;
+                            }
+                        }
+                    }
+                    total += n;
+                    if (total > MAX_ORIGINAL_BYTES) {
+                        PortalLog.w(TAG, "deliverViewImage exceeded size cap idx=" + index);
+                        return result;
+                    }
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            }
+            if (total <= 32L) {
+                return result;
+            }
+            String ext = extensionForMime(resolvedMime);
+            File outFile = new File(sessionDir, "img_" + index + ext);
+            if (!tempFile.renameTo(outFile)) {
+                //noinspection ResultOfMethodCallIgnored
+                outFile.delete();
+                if (!tempFile.renameTo(outFile)) {
+                    return result;
+                }
+            }
+            tempFile = null;
+            if (width <= 0 || height <= 0) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(outFile.getAbsolutePath(), opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    width = opts.outWidth;
+                    height = opts.outHeight;
+                }
+            }
+            ScreenCaptureSessionStore.putOriginalImage(
+                    token,
+                    new ScreenCaptureSessionStore.OriginalImage(
+                            index, outFile, resolvedMime, resolvedAnim, width, height, source));
+            PortalLog.i(TAG, "deliverViewImage ok token=" + token + " idx=" + index
+                    + " mime=" + resolvedMime + " anim=" + resolvedAnim
+                    + " " + width + "x" + height + " bytes=" + total + " src=" + source);
+            result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
+            return result;
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "deliverViewImage failed idx=" + index, t);
+            return result;
+        } finally {
+            closeQuietly(pfd);
+            if (tempFile != null && tempFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tempFile.delete();
+            }
+        }
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor pfd) {
+        if (pfd != null) {
+            try {
+                pfd.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void pruneOldOriginalDirs(Context ctx) {
+        try {
+            File rootDir = new File(ctx.getCacheDir(), ORIGINALS_DIR_NAME);
+            if (!rootDir.isDirectory()) return;
+            File[] children = rootDir.listFiles();
+            if (children == null) return;
+            long cutoff = System.currentTimeMillis() - ORIGINAL_RETENTION_MS;
+            for (File child : children) {
+                if (child.lastModified() < cutoff) {
+                    deleteRecursive(child);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void deleteRecursive(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    deleteRecursive(c);
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    private static boolean isMangledGifHead(byte[] head, int len) {
+        return len >= 6
+                && head[0] == 0x47
+                && head[1] == 0x48
+                && head[2] == 0x46
+                && (head[3] == 0x38 || head[3] == 0x39)
+                && head[5] == 0x60;
+    }
+
+    private static boolean isAnimatedWebpHead(byte[] head, int len) {
+        if (len >= 21
+                && head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46
+                && head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50
+                && head[12] == 0x56 && head[13] == 0x50 && head[14] == 0x38 && head[15] == 0x58
+                && (head[20] & 0x02) != 0) {
+            return true;
+        }
+        int limit = Math.min(len - 4, 64);
+        for (int i = 12; i <= limit; i++) {
+            if (head[i] == 'A' && head[i + 1] == 'N' && head[i + 2] == 'I' && head[i + 3] == 'M') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAnimatedHeifSequenceHead(byte[] head, int len) {
+        if (len < 12 || head[4] != 'f' || head[5] != 't' || head[6] != 'y' || head[7] != 'p') {
+            return false;
+        }
+        return head[8] == 'm' && head[9] == 's' && head[10] == 'f' && head[11] == '1';
+    }
+
+    private static String sniffImageMimeFromHead(byte[] head, int len) {
+        if (len >= 6 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F') {
+            return "image/gif";
+        }
+        if (len >= 12 && head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
+                && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P') {
+            return "image/webp";
+        }
+        if (len >= 8 && (head[0] & 0xFF) == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47) {
+            return "image/png";
+        }
+        if (len >= 3 && (head[0] & 0xFF) == 0xFF && (head[1] & 0xFF) == 0xD8 && (head[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        if (len >= 12 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') {
+            String brand = new String(head, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
+            if ("heic".equals(brand) || "heix".equals(brand) || "hevc".equals(brand)
+                    || "mif1".equals(brand) || "msf1".equals(brand)) {
+                return "image/heif";
+            }
+        }
+        return null;
+    }
+
+    private static String extensionForMime(String mime) {
+        if ("image/gif".equalsIgnoreCase(mime)) return ".gif";
+        if ("image/webp".equalsIgnoreCase(mime)) return ".webp";
+        if ("image/jpeg".equalsIgnoreCase(mime) || "image/jpg".equalsIgnoreCase(mime)) return ".jpg";
+        if ("image/heif".equalsIgnoreCase(mime) || "image/heic".equalsIgnoreCase(mime)) return ".heif";
+        return ".png";
     }
 
     private Bundle handleDeliverScreenCapture(String token, Bundle extras) {

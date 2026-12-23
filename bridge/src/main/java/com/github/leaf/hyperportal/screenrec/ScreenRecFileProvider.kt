@@ -12,14 +12,15 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.github.leaf.hyperportal.util.PortalLog
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.util.UUID
 
 /**
- * Private non-exported ContentProvider for staging cropped images shared or
- * copied from [ScreenRecognitionActivity]. Third-party apps only receive access
- * via explicit temporary URI grants.
+ * Private non-exported ContentProvider for staging cropped or original images
+ * shared or copied from [ScreenRecognitionActivity]. Third-party apps only
+ * receive access via explicit temporary URI grants.
  */
 class ScreenRecFileProvider : ContentProvider() {
 
@@ -27,7 +28,15 @@ class ScreenRecFileProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? {
         val file = resolveSafeFile(uri) ?: return null
-        return if (file.name.endsWith(".png", ignoreCase = true)) "image/png" else "application/octet-stream"
+        val lower = file.name.lowercase()
+        return when {
+            lower.endsWith(".gif") -> "image/gif"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".heic") || lower.endsWith(".heif") -> "image/heif"
+            lower.endsWith(".png") -> "image/png"
+            else -> "application/octet-stream"
+        }
     }
 
     override fun query(
@@ -98,6 +107,41 @@ class ScreenRecFileProvider : ContentProvider() {
             if (name.isEmpty() || name.length > 128) return false
             if (name.contains('/') || name.contains('\\') || name.contains("..")) return false
             return name.all { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+        }
+
+        @JvmStatic
+        fun extensionForMime(mimeType: String?): String =
+            when (mimeType?.lowercase()?.trim()) {
+                "image/gif" -> ".gif"
+                "image/webp" -> ".webp"
+                "image/jpeg", "image/jpg" -> ".jpg"
+                "image/heif", "image/heic" -> ".heif"
+                else -> ".png"
+            }
+
+        @JvmStatic
+        fun stageFile(context: Context, sourceFile: File, mimeType: String?): Uri? {
+            if (!sourceFile.isFile || sourceFile.length() <= 0L) return null
+            return try {
+                cleanupOldFiles(context)
+                val ext = extensionForMime(mimeType)
+                val fileName = "orig_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}$ext"
+                val dest = File(shareDir(context), fileName)
+                FileInputStream(sourceFile).use { input ->
+                    FileOutputStream(dest).use { out ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                        out.flush()
+                    }
+                }
+                Uri.Builder()
+                    .scheme("content")
+                    .authority(ScreenRecognitionContract.SCREENREC_FILE_AUTHORITY)
+                    .appendPath(fileName)
+                    .build()
+            } catch (t: Throwable) {
+                PortalLog.w(TAG, "stageFile failed", t)
+                null
+            }
         }
 
         @JvmStatic

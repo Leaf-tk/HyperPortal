@@ -18,6 +18,8 @@ import com.github.leaf.hyperportal.bigbang.BigBangContract
 import com.github.leaf.hyperportal.ocr.AicrOcrClient
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import com.github.leaf.hyperportal.util.PortalLog
+import java.io.File
+import java.io.FileInputStream
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -49,12 +51,20 @@ object ScreenRecActionExecutor {
         toast(context, label)
     }
 
-    fun openBigBang(activity: Activity, text: String, anchorX: Int, anchorY: Int) {
+    fun openBigBang(
+        activity: Activity,
+        text: String,
+        anchorX: Int,
+        anchorY: Int,
+        finishCaller: Boolean = false,
+    ) {
         if (text.isBlank()) return
         try {
             val intent = BigBangContract.createIntent(activity, text, anchorX, anchorY)
             activity.startActivity(intent)
-            activity.finish()
+            if (finishCaller) {
+                activity.finish()
+            }
         } catch (t: Throwable) {
             PortalLog.w(TAG, "openBigBang failed", t)
             toast(activity, "打开分词失败")
@@ -189,6 +199,120 @@ object ScreenRecActionExecutor {
             PortalLog.w(TAG, "cropBitmap failed", t)
             null
         }
+    }
+
+    fun saveImageFileToGallery(
+        context: Context,
+        file: File,
+        mimeType: String,
+        isAnimated: Boolean,
+    ) {
+        if (!file.isFile || file.length() <= 0L) {
+            toast(context, "保存失败：原图文件无效")
+            return
+        }
+        val appCtx = context.applicationContext
+        val safeMime = mimeType.ifBlank { "image/png" }
+        val ext = ScreenRecFileProvider.extensionForMime(safeMime)
+        Thread {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "HyperPortal_${System.currentTimeMillis()}$ext")
+                    put(MediaStore.Images.Media.MIME_TYPE, safeMime)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/HyperPortal")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = appCtx.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore insert returned null")
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(file).use { input ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                    }
+                    out.flush()
+                } ?: throw IllegalStateException("openOutputStream returned null")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                toast(appCtx, if (isAnimated) "已保存动图到相册" else "已保存原图到相册")
+            } catch (t: Throwable) {
+                PortalLog.w(TAG, "saveImageFileToGallery failed", t)
+                toast(appCtx, "保存失败：${t.message ?: "未知错误"}")
+            }
+        }.start()
+    }
+
+    fun copyImageFile(
+        context: Context,
+        file: File,
+        mimeType: String,
+        isAnimated: Boolean,
+    ) {
+        val safeMime = mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+        if (uri == null) {
+            toast(context, "复制图片失败")
+            return
+        }
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newUri(context.contentResolver, "HyperPortal Image", uri))
+        toast(context, if (isAnimated) "已复制动图" else "已复制原图")
+    }
+
+    fun shareImageFile(context: Context, file: File, mimeType: String) {
+        val safeMime = mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+        if (uri == null) {
+            toast(context, "生成分享图片失败")
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = safeMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal Image", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "分享图片").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        safeStart(context, chooser, "没有可用的分享应用")
+    }
+
+    fun visualSearchImageFile(context: Context, file: File, mimeType: String) {
+        val safeMime = mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+        if (uri == null) {
+            toast(context, "准备识图失败")
+            return
+        }
+        val pm = context.packageManager
+        for (pkg in VISUAL_SEARCH_PACKAGES) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = safeMime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("HyperPortal VisualSearch", uri)
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (canResolve(pm, intent)) {
+                try {
+                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {
+                }
+                safeStart(context, intent, "打开识图应用失败")
+                return
+            }
+        }
+        val fallback = Intent(Intent.ACTION_SEND).apply {
+            type = safeMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal VisualSearch", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(fallback, "选择识图/搜同款应用").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        safeStart(context, chooser, "未找到可用的识图应用")
     }
 
     fun saveImageToGallery(context: Context, bitmap: Bitmap) {

@@ -19,6 +19,7 @@ object ScreenRecognitionContract {
     const val PROVIDER_AUTHORITY = "com.github.leaf.hyperportal.files"
     const val PROVIDER_METHOD_DELIVER_CAPTURE = "deliverScreenCapture"
     const val PROVIDER_METHOD_DELIVER_VIEW_SNAPSHOT = "deliverViewSnapshot"
+    const val PROVIDER_METHOD_DELIVER_VIEW_IMAGE = "deliverViewImage"
     const val SCREENREC_FILE_AUTHORITY = "com.github.leaf.hyperportal.screenrec.files"
     const val CAPTURE_FALLBACK_PATH_SEGMENT = "screenrec_capture"
 
@@ -37,6 +38,14 @@ object ScreenRecognitionContract {
     const val EXTRA_VIEW_TEXT_RECTS = "view_text_rects"
     const val EXTRA_VIEW_TEXT_PARAS = "view_text_paras"
     const val EXTRA_VIEW_IMAGE_RECTS = "view_image_rects"
+
+    const val EXTRA_VIEW_IMAGE_INDEX = "view_image_index"
+    const val EXTRA_VIEW_IMAGE_PFD = "view_image_pfd"
+    const val EXTRA_VIEW_IMAGE_MIME = "view_image_mime"
+    const val EXTRA_VIEW_IMAGE_ANIMATED = "view_image_animated"
+    const val EXTRA_VIEW_IMAGE_WIDTH = "view_image_width"
+    const val EXTRA_VIEW_IMAGE_HEIGHT = "view_image_height"
+    const val EXTRA_VIEW_IMAGE_SOURCE = "view_image_source"
 
     const val STATUS_OK = "ok"
     const val STATUS_SECURE_BLOCKED = "secure_blocked"

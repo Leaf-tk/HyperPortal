@@ -13565,4 +13565,350 @@ public final class Bridge {
         }
         return null;
     }
+
+    // ---- Isolated Full-Screen Recognition Original Image / GIF Helpers ----
+    // Strictly decoupled from single-finger drag extraction (AGENTS.md Rule 2).
+
+    static final class ScreenRecImagePayload {
+        final File file;
+        final byte[] bytes;
+        final Bitmap bitmap;
+        final String mime;
+        final boolean isAnimated;
+        final int width;
+        final int height;
+        final String source;
+
+        ScreenRecImagePayload(File file, byte[] bytes, Bitmap bitmap, String mime,
+                              boolean isAnimated, int width, int height, String source) {
+            this.file = file;
+            this.bytes = bytes;
+            this.bitmap = bitmap;
+            this.mime = mime;
+            this.isAnimated = isAnimated;
+            this.width = width;
+            this.height = height;
+            this.source = source;
+        }
+    }
+
+    static Object captureScreenRecProbeSeed(View view) {
+        if (view == null) return null;
+        try {
+            return captureAnimatedProbeSeed(view);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Bitmap captureScreenRecFastBitmap(View view) {
+        if (view == null) return null;
+        try {
+            Bitmap tg = extractTelegramBitmap(view);
+            if (tg != null && !tg.isRecycled() && tg.getWidth() >= 64 && tg.getHeight() >= 64) {
+                return tg;
+            }
+            if (view instanceof ImageView) {
+                Bitmap unwrapped = unwrapBitmapDrawable(((ImageView) view).getDrawable(), 0);
+                if (unwrapped != null && !unwrapped.isRecycled()
+                        && unwrapped.getWidth() >= 64 && unwrapped.getHeight() >= 64) {
+                    return unwrapped;
+                }
+            } else if (isImageLikeView(view)) {
+                Bitmap custom = extractCustomBitmap(view);
+                if (custom != null && !custom.isRecycled()
+                        && custom.getWidth() >= 64 && custom.getHeight() >= 64) {
+                    return custom;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Bitmap unwrapBitmapDrawable(Drawable d, int depth) {
+        if (d == null || depth > 4) return null;
+        if (d instanceof BitmapDrawable) {
+            Bitmap b = ((BitmapDrawable) d).getBitmap();
+            return (b != null && !b.isRecycled()) ? b : null;
+        }
+        if (d instanceof android.graphics.drawable.DrawableWrapper) {
+            return unwrapBitmapDrawable(((android.graphics.drawable.DrawableWrapper) d).getDrawable(), depth + 1);
+        }
+        if (d instanceof android.graphics.drawable.DrawableContainer) {
+            Drawable current = d.getCurrent();
+            if (current != null && current != d) {
+                return unwrapBitmapDrawable(current, depth + 1);
+            }
+        }
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable ld = (android.graphics.drawable.LayerDrawable) d;
+            for (int i = ld.getNumberOfLayers() - 1; i >= 0; i--) {
+                Bitmap b = unwrapBitmapDrawable(ld.getDrawable(i), depth + 1);
+                if (b != null) return b;
+            }
+        }
+        return null;
+    }
+
+    static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH) {
+        final long maxFileBytes = 25L * 1024L * 1024L;
+        AnimatedProbeHint hint = null;
+        try {
+            if (rawSeed instanceof AnimatedProbeSeed) {
+                hint = expandAnimatedProbeHint((AnimatedProbeSeed) rawSeed);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 1. Animated source first (GIF / mangled QQ GIF / animated WebP / emoji hash / geometry / animated URL).
+        try {
+            if (hint != null) {
+                ResolvedAnimation anim = resolveAnimatedHintOnBg(ctx, hint);
+                if (anim != null) {
+                    boolean trulyAnim = (anim.file != null && isAnimatedFile(anim.file))
+                            || (anim.bytes != null && isAnimatedHead(anim.bytes))
+                            || "image/gif".equals(anim.mime);
+                    if (trulyAnim) {
+                        String mime = !TextUtils.isEmpty(anim.mime) ? anim.mime : "image/gif";
+                        int[] dims = decodeBoundsOf(anim.file, anim.bytes);
+                        return new ScreenRecImagePayload(
+                                anim.file, anim.bytes, null, mime, true, dims[0], dims[1], "animated");
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2. Local original file (zero re-encoding).
+        try {
+            if (view != null) {
+                Object candidate = findFileCandidate(view);
+                ScreenRecImagePayload fromCand = payloadFromFileCandidate(ctx, candidate, maxFileBytes);
+                if (fromCand != null) {
+                    return fromCand;
+                }
+            }
+            if (hint != null) {
+                ResolvedAnimation qqStill = resolveQqStillImage(hint);
+                if (qqStill != null) {
+                    boolean animFlag = (qqStill.file != null && isAnimatedFile(qqStill.file))
+                            || (qqStill.bytes != null && isAnimatedHead(qqStill.bytes));
+                    String mime = !TextUtils.isEmpty(qqStill.mime) ? qqStill.mime : "image/jpeg";
+                    int[] dims = decodeBoundsOf(qqStill.file, qqStill.bytes);
+                    return new ScreenRecImagePayload(
+                            qqStill.file, qqStill.bytes, null, mime, animFlag, dims[0], dims[1], "file");
+                }
+                // Check largest valid still image file across candidatePaths (Telegram / Fresco / Glide / QQ).
+                File bestFile = null;
+                String bestMime = null;
+                int bestW = 0;
+                int bestH = 0;
+                long bestPixels = 0L;
+                for (String path : hint.candidatePaths) {
+                    File f = fileFromString(path);
+                    if (f == null || !f.isFile() || !f.canRead()) continue;
+                    long len = f.length();
+                    if (len <= 32L || len > maxFileBytes) continue;
+                    byte[] head = readHeadFile(f);
+                    if (head == null) continue;
+                    String mime = CaptureTiming.detectImageMimeFromMagic(head, head.length);
+                    if (mime == null) continue;
+                    boolean animFlag = isAnimatedHead(head);
+                    if (animFlag) {
+                        int[] dims = decodeBoundsOf(f, null);
+                        return new ScreenRecImagePayload(f, null, null, mime, true, dims[0], dims[1], "animated");
+                    }
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                    if (opts.outWidth < 64 || opts.outHeight < 64) continue;
+                    long pixels = (long) opts.outWidth * opts.outHeight;
+                    if (pixels > bestPixels) {
+                        bestPixels = pixels;
+                        bestFile = f;
+                        bestMime = mime;
+                        bestW = opts.outWidth;
+                        bestH = opts.outHeight;
+                    }
+                }
+                if (bestFile != null) {
+                    return new ScreenRecImagePayload(
+                            bestFile, null, null, bestMime, false, bestW, bestH, "file");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Remote original URL (Weibo / Fresco / Lofter / Douyin / Xiaohongshu).
+        try {
+            String remoteUrl = null;
+            if (view != null) {
+                remoteUrl = findWeiboOriginalUrl(view);
+                if (remoteUrl == null) {
+                    remoteUrl = findRemoteImageUrl(view);
+                }
+            }
+            if (remoteUrl == null && hint != null && !hint.candidateUrls.isEmpty()) {
+                AnimatedUrlCandidate best = null;
+                for (AnimatedUrlCandidate c : hint.candidateUrls) {
+                    if (c.mUrl != null && (c.mUrl.startsWith("http://") || c.mUrl.startsWith("https://"))) {
+                        if (best == null || c.mScore > best.mScore) {
+                            best = c;
+                        }
+                    }
+                }
+                if (best != null) remoteUrl = best.mUrl;
+            }
+            if (remoteUrl != null && (remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://"))) {
+                byte[] data = downloadScreenRecImage(remoteUrl, 20L * 1024L * 1024L);
+                if (data != null && data.length > 32) {
+                    String mime = CaptureTiming.detectImageMimeFromMagic(data, data.length);
+                    if (mime != null) {
+                        boolean animFlag = isAnimatedHead(data);
+                        int[] dims = decodeBoundsOf(null, data);
+                        return new ScreenRecImagePayload(
+                                null, data, null, mime, animFlag, dims[0], dims[1], "remote");
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 4. Original in-memory Bitmap fallback (only when higher-res or genuinely clean).
+        try {
+            if (fastBitmap != null && !fastBitmap.isRecycled()
+                    && fastBitmap.getWidth() >= 64 && fastBitmap.getHeight() >= 64) {
+                int bw = fastBitmap.getWidth();
+                int bh = fastBitmap.getHeight();
+                if (bw > screenRectW * 1.12f || bh > screenRectH * 1.12f || (bw >= 180 && bh >= 180)) {
+                    Bitmap sw = toSoftwareBitmap(fastBitmap);
+                    if (sw != null && !sw.isRecycled()) {
+                        return new ScreenRecImagePayload(
+                                null, null, sw, "image/png", false, sw.getWidth(), sw.getHeight(), "bitmap");
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static ScreenRecImagePayload payloadFromFileCandidate(
+            Context ctx, Object candidate, long maxFileBytes) {
+        if (candidate == null) return null;
+        if (candidate instanceof File) {
+            File f = (File) candidate;
+            if (!f.isFile() || !f.canRead() || f.length() <= 32L || f.length() > maxFileBytes) {
+                return null;
+            }
+            byte[] head = readHeadFile(f);
+            if (head == null) return null;
+            boolean anim = isAnimatedHead(head);
+            String mime = anim ? sniffAnimatedBytesMime(head)
+                    : CaptureTiming.detectImageMimeFromMagic(head, head.length);
+            if (mime == null) return null;
+            int[] dims = decodeBoundsOf(f, null);
+            return new ScreenRecImagePayload(f, null, null, mime, anim, dims[0], dims[1], anim ? "animated" : "file");
+        }
+        Uri uri = null;
+        ParcelFileDescriptor directPfd = null;
+        if (candidate instanceof Uri) {
+            uri = (Uri) candidate;
+        } else if (candidate instanceof ParcelFileDescriptor) {
+            directPfd = (ParcelFileDescriptor) candidate;
+        } else if (candidate instanceof String) {
+            String value = (String) candidate;
+            if (value.startsWith("content://") || value.startsWith("file://")) {
+                uri = Uri.parse(value);
+            } else {
+                return payloadFromFileCandidate(ctx, new File(value), maxFileBytes);
+            }
+        }
+        if (uri != null && "file".equals(uri.getScheme())) {
+            File f = fileFromString(uri.toString());
+            return payloadFromFileCandidate(ctx, f, maxFileBytes);
+        }
+        ParcelFileDescriptor pfd = directPfd != null ? directPfd : openPfd(ctx, uri, null);
+        if (pfd == null) return null;
+        try {
+            byte[] data = readStreamBounded(new FileInputStream(pfd.getFileDescriptor()), maxFileBytes);
+            if (data == null || data.length <= 32) return null;
+            boolean anim = isAnimatedHead(data);
+            String mime = anim ? sniffAnimatedBytesMime(data)
+                    : CaptureTiming.detectImageMimeFromMagic(data, data.length);
+            if (mime == null) return null;
+            int[] dims = decodeBoundsOf(null, data);
+            return new ScreenRecImagePayload(null, data, null, mime, anim, dims[0], dims[1], anim ? "animated" : "file");
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try {
+                pfd.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static byte[] downloadScreenRecImage(String urlStr, long maxBytes) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(urlStr);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(3500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            long contentLen = conn.getContentLengthLong();
+            if (contentLen > maxBytes) return null;
+            try (InputStream in = conn.getInputStream()) {
+                return readStreamBounded(in, maxBytes);
+            }
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static byte[] readStreamBounded(InputStream in, long maxBytes) throws java.io.IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int n;
+        long total = 0L;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) return null;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static int[] decodeBoundsOf(File file, byte[] bytes) {
+        int[] dims = new int[]{0, 0};
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            if (file != null && file.isFile()) {
+                BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            } else if (bytes != null && bytes.length > 0) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            }
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                dims[0] = opts.outWidth;
+                dims[1] = opts.outHeight;
+            }
+        } catch (Throwable ignored) {
+        }
+        return dims;
+    }
 }

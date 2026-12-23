@@ -24,10 +24,12 @@ import android.graphics.drawable.PictureDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.VectorDrawable;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.text.Layout;
 import android.util.DisplayMetrics;
 import android.view.View;
@@ -43,6 +45,9 @@ import android.widget.TextView;
 
 import com.github.leaf.hyperportal.util.PortalLog;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -70,6 +75,8 @@ final class ScreenRecViewCollector {
     private static final String TAG = "HyperPortal/ViewCol";
     private static final String PROVIDER_URI = "content://com.github.leaf.hyperportal.files";
     private static final String METHOD_DELIVER = "deliverViewSnapshot";
+    private static final String METHOD_DELIVER_IMAGE = "deliverViewImage";
+    private static final long MAX_ORIGINALS_DEADLINE_MS = 6000L;
 
     private static final int MAX_VISITED_VIEWS = 650;
     private static final int MAX_TEXT_LINES = 180;
@@ -180,7 +187,17 @@ final class ScreenRecViewCollector {
         walk(root, false, loc, state);
 
         final List<TextEntry> texts = new ArrayList<>(state.texts);
-        final List<Rect> images = filterAndDedupeImages(state.images, state);
+        final List<ImageCandidate> dedupedCandidates = filterAndDedupeImages(state.images, state);
+        final List<Rect> images = new ArrayList<>(dedupedCandidates.size());
+        final List<ImageSourceRecord> sourceRecords = new ArrayList<>(dedupedCandidates.size());
+        for (int i = 0; i < dedupedCandidates.size(); i++) {
+            ImageCandidate c = dedupedCandidates.get(i);
+            images.add(c.rect);
+            Object probeSeed = Bridge.captureScreenRecProbeSeed(c.sourceView);
+            Bitmap fastBmp = Bridge.captureScreenRecFastBitmap(c.sourceView);
+            sourceRecords.add(new ImageSourceRecord(
+                    i, new Rect(c.rect), new WeakReference<>(c.sourceView), probeSeed, fastBmp));
+        }
 
         PortalLog.i(TAG, "view snapshot pkg=" + pkg + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
@@ -193,7 +210,121 @@ final class ScreenRecViewCollector {
             return;
         }
 
-        DELIVER_EXECUTOR.execute(() -> deliver(ctx, token, pkg, texts, images));
+        DELIVER_EXECUTOR.execute(() -> {
+            // Stage 1 snapshot MUST be delivered immediately before resolving originals.
+            deliver(ctx, token, pkg, texts, images);
+            if (!sourceRecords.isEmpty()) {
+                deliverOriginalImages(ctx, token, sourceRecords);
+            }
+        });
+    }
+
+    private static void deliverOriginalImages(
+            Context ctx, String token, List<ImageSourceRecord> records) {
+        long deadline = System.currentTimeMillis() + MAX_ORIGINALS_DEADLINE_MS;
+        for (ImageSourceRecord rec : records) {
+            if (System.currentTimeMillis() >= deadline) {
+                PortalLog.i(TAG, "deliverOriginalImages deadline reached at idx=" + rec.index);
+                break;
+            }
+            Bridge.ScreenRecImagePayload payload = null;
+            ParcelFileDescriptor pfd = null;
+            try {
+                payload = Bridge.resolveScreenRecImageOnBg(
+                        ctx,
+                        rec.viewRef.get(),
+                        rec.probeSeed,
+                        rec.fastBitmap,
+                        rec.rect.width(),
+                        rec.rect.height());
+                if (payload == null) {
+                    continue;
+                }
+                pfd = openPayloadPfd(ctx, payload);
+                if (pfd == null) {
+                    continue;
+                }
+                Bundle bundle = new Bundle();
+                bundle.putInt("view_image_index", rec.index);
+                bundle.putParcelable("view_image_pfd", pfd);
+                bundle.putString("view_image_mime", payload.mime != null ? payload.mime : "image/png");
+                bundle.putBoolean("view_image_animated", payload.isAnimated);
+                bundle.putInt("view_image_width", payload.width);
+                bundle.putInt("view_image_height", payload.height);
+                bundle.putString("view_image_source", payload.source != null ? payload.source : "");
+                Bundle resp = ctx.getContentResolver().call(
+                        Uri.parse(PROVIDER_URI), METHOD_DELIVER_IMAGE, token, bundle);
+                if (resp == null || !resp.getBoolean("accepted", false)) {
+                    PortalLog.i(TAG, "deliverOriginalImages stopped (session closed) at idx=" + rec.index);
+                    break;
+                }
+            } catch (Throwable t) {
+                PortalLog.w(TAG, "deliverOriginalImages failed idx=" + rec.index, t);
+            } finally {
+                if (pfd != null) {
+                    try {
+                        pfd.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private static ParcelFileDescriptor openPayloadPfd(Context ctx, Bridge.ScreenRecImagePayload payload) {
+        try {
+            if (payload.file != null && payload.file.isFile() && payload.file.canRead()) {
+                return ParcelFileDescriptor.open(payload.file, ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+            if (payload.bytes != null && payload.bytes.length > 0) {
+                File tmp = File.createTempFile("hp_sr_", ".tmp", ctx.getCacheDir());
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(payload.bytes);
+                    out.flush();
+                }
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                // Unlink while open so zero temp files ever leak.
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return pfd;
+            }
+            if (payload.bitmap != null && !payload.bitmap.isRecycled()) {
+                Bitmap bmp = payload.bitmap;
+                boolean recycleScaled = false;
+                int maxEdge = Math.max(bmp.getWidth(), bmp.getHeight());
+                if (maxEdge > 4096) {
+                    float scale = 4096f / (float) maxEdge;
+                    int nw = Math.max(1, Math.round(bmp.getWidth() * scale));
+                    int nh = Math.max(1, Math.round(bmp.getHeight() * scale));
+                    bmp = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                    recycleScaled = (bmp != payload.bitmap);
+                }
+                File tmp = File.createTempFile("hp_sr_", ".tmp", ctx.getCacheDir());
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    boolean usePng = Math.max(bmp.getWidth(), bmp.getHeight()) <= 1600 || bmp.hasAlpha();
+                    Bitmap.CompressFormat fmt = usePng
+                            ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
+                    int quality = usePng ? 100 : 95;
+                    if (!bmp.compress(fmt, quality, out)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmp.delete();
+                        return null;
+                    }
+                    out.flush();
+                } finally {
+                    if (recycleScaled && !bmp.isRecycled()) {
+                        bmp.recycle();
+                    }
+                }
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return pfd;
+            }
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "openPayloadPfd failed", t);
+        }
+        return null;
     }
 
     private static void deliver(Context ctx, String token, String pkg,
@@ -451,7 +582,7 @@ final class ScreenRecViewCollector {
                     if (visible != null) {
                         addImageCandidate(visible, cell.getClass().getName(),
                                 cell.getClass().getSimpleName(), safeResourceName(cell),
-                                null, whitelisted, state);
+                                null, whitelisted, cell, state);
                     }
                 }
             }
@@ -502,7 +633,7 @@ final class ScreenRecViewCollector {
             state.recordSkip(simpleName, idName, drawable, rect.width(), rect.height(), "invisible");
             return;
         }
-        addImageCandidate(visible, clsName, simpleName, idName, drawable, whitelisted, state);
+        addImageCandidate(visible, clsName, simpleName, idName, drawable, whitelisted, iv, state);
     }
 
     private static Rect computeDrawnImageRect(ImageView iv, Drawable d, int left, int top, int vw, int vh) {
@@ -548,17 +679,14 @@ final class ScreenRecViewCollector {
                     top + localRect.bottom);
             Rect visible = intersectVisibleRect(view, screenRect);
             if (visible != null) {
-                addImageCandidate(visible, clsName, false, state);
+                addImageCandidate(visible, clsName, clsName, "", null, false, view, state);
             }
         }
     }
 
-    private static void addImageCandidate(Rect raw, String clsName, boolean whitelisted, CollectorState state) {
-        addImageCandidate(raw, clsName, clsName, "", null, whitelisted, state);
-    }
-
     private static void addImageCandidate(Rect raw, String clsName, String simpleName, String idName,
-                                          Drawable drawable, boolean whitelisted, CollectorState state) {
+                                          Drawable drawable, boolean whitelisted, View sourceView,
+                                          CollectorState state) {
         Rect r = clipToSafe(raw, state);
         if (r == null) {
             state.recordSkip(simpleName, idName, drawable, raw.width(), raw.height(), "clipped");
@@ -598,20 +726,20 @@ final class ScreenRecViewCollector {
             state.recordSkip(simpleName, idName, drawable, w, h, "wallpaper");
             return;
         }
-        state.images.add(new ImageCandidate(r, whitelisted));
+        state.images.add(new ImageCandidate(r, whitelisted, sourceView));
     }
 
-    private static List<Rect> filterAndDedupeImages(List<ImageCandidate> raw, CollectorState state) {
+    private static List<ImageCandidate> filterAndDedupeImages(List<ImageCandidate> raw, CollectorState state) {
         if (raw.isEmpty()) {
             return Collections.emptyList();
         }
         // Sort innermost/whitelisted/tighter rects first so nested outer wrappers are dropped.
-        List<Rect> result = new ArrayList<>();
+        List<ImageCandidate> result = new ArrayList<>();
         for (int i = raw.size() - 1; i >= 0; i--) {
             ImageCandidate c = raw.get(i);
             boolean duplicateOrOuter = false;
             for (int j = 0; j < result.size(); j++) {
-                Rect existing = result.get(j);
+                Rect existing = result.get(j).rect;
                 Rect inter = new Rect(existing);
                 if (!inter.intersect(c.rect)) {
                     continue;
@@ -621,14 +749,14 @@ final class ScreenRecViewCollector {
                 float eArea = Math.max(1f, (float) existing.width() * existing.height());
                 if (interArea / Math.min(cArea, eArea) > 0.6f) {
                     if (cArea < eArea) {
-                        result.set(j, c.rect);
+                        result.set(j, c);
                     }
                     duplicateOrOuter = true;
                     break;
                 }
             }
             if (!duplicateOrOuter) {
-                result.add(c.rect);
+                result.add(c);
             }
             if (result.size() >= MAX_OUTPUT_IMAGES) {
                 break;
@@ -908,10 +1036,29 @@ final class ScreenRecViewCollector {
     private static final class ImageCandidate {
         final Rect rect;
         final boolean whitelisted;
+        final View sourceView;
 
-        ImageCandidate(Rect rect, boolean whitelisted) {
+        ImageCandidate(Rect rect, boolean whitelisted, View sourceView) {
             this.rect = rect;
             this.whitelisted = whitelisted;
+            this.sourceView = sourceView;
+        }
+    }
+
+    private static final class ImageSourceRecord {
+        final int index;
+        final Rect rect;
+        final WeakReference<View> viewRef;
+        final Object probeSeed;
+        final Bitmap fastBitmap;
+
+        ImageSourceRecord(int index, Rect rect, WeakReference<View> viewRef,
+                          Object probeSeed, Bitmap fastBitmap) {
+            this.index = index;
+            this.rect = rect;
+            this.viewRef = viewRef;
+            this.probeSeed = probeSeed;
+            this.fastBitmap = fastBitmap;
         }
     }
 

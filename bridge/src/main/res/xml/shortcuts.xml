@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="screen_recognition"
+        android:enabled="true"
+        android:icon="@drawable/ic_screen_recognition_shortcut"
+        android:shortcutShortLabel="@string/screen_rec_shortcut_short_label"
+        android:shortcutLongLabel="@string/screen_rec_shortcut_long_label"
+        android:shortcutDisabledMessage="@string/screen_rec_shortcut_short_label">
+        <intent
+            android:action="com.github.leaf.hyperportal.ACTION_START_SCREEN_RECOGNITION"
+            android:targetPackage="com.github.leaf.hyperportal"
+            android:targetClass="com.github.leaf.hyperportal.screenrec.ScreenRecognitionTriggerActivity" />
+    </shortcut>
+</shortcuts>

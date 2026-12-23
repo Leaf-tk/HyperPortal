@@ -2,6 +2,9 @@
 package com.github.leaf.hyperportal.ui
 
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -23,6 +26,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.leaf.hyperportal.R
 import com.github.leaf.hyperportal.bigbang.TextSegmenter
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
+import com.github.leaf.hyperportal.screenrec.ScreenRecognitionContract
+import com.github.leaf.hyperportal.screenrec.ScreenRecognitionShortcutHelper
+import com.github.leaf.hyperportal.screenrec.ScreenRecognitionTriggerActivity
 import com.github.leaf.hyperportal.ui.component.PortalPageScaffold
 import com.github.leaf.hyperportal.ui.component.nextBlock
 import com.github.leaf.hyperportal.util.PortalLog
@@ -395,6 +401,53 @@ fun SettingsPage(bottomPadding: Dp) {
                         val rounded = Math.round(raw).coerceIn(50, 95)
                         triggerThreshold = rounded
                         HyperPortalPreferences.setTriggerThreshold(context, rounded)
+                    },
+                )
+            }
+        }
+
+        // Group: 全屏识别（独立于传送门开关）
+        item(key = "title_screen_rec") {
+            SmallTitle(text = stringResource(R.string.screen_rec_section_title))
+        }
+        item(key = "card_screen_rec") {
+            Card(modifier = Modifier.nextBlock()) {
+                ArrowPreference(
+                    title = stringResource(R.string.screen_rec_pin_title),
+                    summary = stringResource(R.string.screen_rec_pin_summary),
+                    onClick = {
+                        val msg = when (ScreenRecognitionShortcutHelper.requestPinDesktopShortcut(context)) {
+                            ScreenRecognitionShortcutHelper.PinResult.REQUESTED ->
+                                "已请求添加到桌面；若未出现，请开启「桌面快捷方式」权限"
+                            ScreenRecognitionShortcutHelper.PinResult.UNSUPPORTED ->
+                                "当前桌面不支持创建快捷方式"
+                            ScreenRecognitionShortcutHelper.PinResult.FAILED ->
+                                "请求失败，请检查「桌面快捷方式」权限"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.screen_rec_trigger_title),
+                    summary = stringResource(R.string.screen_rec_trigger_summary),
+                    onClick = {
+                        context.startActivity(
+                            Intent(context, ScreenRecognitionTriggerActivity::class.java).apply {
+                                action = ScreenRecognitionContract.ACTION_START_SCREEN_RECOGNITION
+                            },
+                        )
+                    },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.screen_rec_perm_title),
+                    summary = stringResource(R.string.screen_rec_perm_summary),
+                    onClick = {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            ),
+                        )
                     },
                 )
             }

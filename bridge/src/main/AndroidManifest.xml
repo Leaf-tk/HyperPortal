@@ -26,6 +26,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <activity
@@ -72,6 +75,56 @@
             android:launchMode="singleTop"
             android:taskAffinity="com.github.leaf.hyperportal.overlay"
             android:theme="@style/Theme.HyperPortal.ShareProxy" />
+
+        <!-- Isolated full-screen recognition entry (App Shortcut, Pinned Shortcut, QS tile, external). -->
+        <activity
+            android:name=".screenrec.ScreenRecognitionTriggerActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.github.leaf.hyperportal.overlay"
+            android:label="@string/screen_rec_shortcut_short_label"
+            android:theme="@style/Theme.HyperPortal.ShareProxy">
+            <intent-filter>
+                <action android:name="com.github.leaf.hyperportal.ACTION_START_SCREEN_RECOGNITION" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Full-screen recognition interactive canvas (launched by system_server UID 1000). -->
+        <activity
+            android:name=".screenrec.ScreenRecognitionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="locked"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:taskAffinity="com.github.leaf.hyperportal.overlay"
+            android:label="@string/screen_rec_shortcut_short_label"
+            android:theme="@style/Theme.HyperPortal.ScreenRecognition" />
+
+        <service
+            android:name=".screenrec.ScreenRecognitionTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_screen_recognition"
+            android:label="@string/screen_rec_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <provider
+            android:name=".screenrec.ScreenRecFileProvider"
+            android:authorities="com.github.leaf.hyperportal.screenrec.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <meta-data
             android:name="xposedmodule"

@@ -38,4 +38,15 @@
     <string name="bigbang_action_placeholder">该功能暂不可用</string>
     <string name="bigbang_pull_previous">加载上一段</string>
     <string name="bigbang_pull_next">加载下一段</string>
+    <string name="screen_rec_shortcut_short_label">全屏识别</string>
+    <string name="screen_rec_shortcut_long_label">全屏识别（文字 / 框图 / 扫码）</string>
+    <string name="screen_rec_tile_label">全屏识别</string>
+    <string name="screen_rec_tile_subtitle">点击识屏</string>
+    <string name="screen_rec_section_title">全屏识别</string>
+    <string name="screen_rec_pin_title">添加到桌面快捷方式</string>
+    <string name="screen_rec_pin_summary">在桌面创建一键全屏识别图标（需授予「桌面快捷方式」权限）</string>
+    <string name="screen_rec_trigger_title">立即触发全屏识别</string>
+    <string name="screen_rec_trigger_summary">也可通过长按应用图标 Shortcut 或控制中心「全屏识别」磁贴触发</string>
+    <string name="screen_rec_perm_title">应用权限设置</string>
+    <string name="screen_rec_perm_summary">若桌面未出现快捷方式图标，请在此开启「桌面快捷方式」权限</string>
 </resources>

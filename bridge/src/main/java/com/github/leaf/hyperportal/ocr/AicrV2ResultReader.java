@@ -22,33 +22,56 @@ final class AicrV2ResultReader {
             return null;
         }
         List<AicrOcrResult.Line> lines = new ArrayList<>();
+        int[] paraIdx = {0};
         array(reply, () -> {
+            int currentPara = paraIdx[0];
             array(reply, () -> {
                 Location coordinates = location(reply);
-                String text = reply.readString();
-                lines.add(new AicrOcrResult.Line(text,
-                        coordinates == null ? null : coordinates.polygon,
-                        coordinates == null ? null : coordinates.box));
-                reply.readInt(); // line id
+                String lineText = reply.readString();
+                int lineId = reply.readInt();
+                List<AicrOcrResult.CharBox> chars = new ArrayList<>();
                 array(reply, () -> {
-                    location(reply);
-                    reply.readString(); // character
-                    reply.readFloat(); // confidence
+                    Location charLoc = location(reply);
+                    String charText = reply.readString();
+                    float charConf = reply.readFloat();
+                    chars.add(new AicrOcrResult.CharBox(
+                            charText,
+                            charLoc == null ? null : charLoc.polygon,
+                            charLoc == null ? null : charLoc.box,
+                            charConf));
                 });
-                reply.readFloat(); // line confidence
+                float lineConf = reply.readFloat();
+                lines.add(new AicrOcrResult.Line(
+                        lineText,
+                        coordinates == null ? null : coordinates.polygon,
+                        coordinates == null ? null : coordinates.box,
+                        lineId,
+                        currentPara,
+                        lineConf,
+                        chars));
             });
             reply.readString(); // paragraph text
+            paraIdx[0]++;
         });
         String text = reply.readString();
+        List<AicrOcrResult.Entity> entities = new ArrayList<>();
         array(reply, () -> {
-            location(reply);
-            reply.readString(); // entity text
-            reply.readInt(); // type
-            reply.readInt(); // line id
-            reply.readInt(); // start
-            reply.readInt(); // end
+            Location entityLoc = location(reply);
+            String entityText = reply.readString();
+            int entityType = reply.readInt();
+            int entityLineId = reply.readInt();
+            int start = reply.readInt();
+            int end = reply.readInt();
+            entities.add(new AicrOcrResult.Entity(
+                    entityText,
+                    entityType,
+                    entityLineId,
+                    start,
+                    end,
+                    entityLoc == null ? null : entityLoc.polygon,
+                    entityLoc == null ? null : entityLoc.box));
         });
-        return new AicrOcrResult(text, lines);
+        return new AicrOcrResult(text, lines, entities);
     }
 
     private static boolean present(Parcel parcel) {

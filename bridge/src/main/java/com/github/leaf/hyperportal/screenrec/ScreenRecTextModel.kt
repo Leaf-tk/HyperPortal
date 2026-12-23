@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.github.leaf.hyperportal.screenrec
+
+import com.github.leaf.hyperportal.ocr.AicrOcrResult
+import com.github.leaf.hyperportal.smart.SmartActionMatcher
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** Pure-JVM rectangle so [FlymeSelectionEngine] stays unit-testable without Robolectric. */
+data class FRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = max(0f, right - left)
+    val height: Float get() = max(0f, bottom - top)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+
+    fun contains(x: Float, y: Float, padX: Float = 0f, padY: Float = 0f): Boolean =
+        x >= left - padX && x <= right + padX && y >= top - padY && y <= bottom + padY
+
+    fun isValid(): Boolean = right > left && bottom > top
+}
+
+/** Character cell equivalent to Flyme's `Lw91`. */
+data class RecChar(
+    val lineIndex: Int,
+    val charIndex: Int,
+    val text: String,
+    val bounds: FRect,
+    var selected: Boolean = false,
+)
+
+/** Text line equivalent to Flyme's `Lx20`, carrying paragraph-end marker. */
+data class RecLine(
+    val lineIndex: Int,
+    val paragraphIndex: Int,
+    val text: String,
+    val bounds: FRect,
+    val chars: List<RecChar>,
+    val isParagraphEnd: Boolean,
+)
+
+/** Hand/cursor position equivalent to Flyme's `Lw91$b`. */
+data class Cursor(
+    val lineIndex: Int,
+    val charIndex: Int,
+    val wasSelected: Boolean,
+) : Comparable<Cursor> {
+    override fun compareTo(other: Cursor): Int {
+        val lineCmp = lineIndex.compareTo(other.lineIndex)
+        return if (lineCmp != 0) lineCmp else charIndex.compareTo(other.charIndex)
+    }
+
+    fun sameCell(other: Cursor): Boolean =
+        lineIndex == other.lineIndex && charIndex == other.charIndex
+}
+
+/** Detected smart entity (URL / phone / email / address / app link). */
+data class RecEntity(
+    val text: String,
+    val bounds: FRect,
+    val lineIndex: Int,
+    val start: Int,
+    val end: Int,
+    val matchResult: SmartActionMatcher.MatchResult?,
+)
+
+class ScreenRecDocument(
+    val lines: List<RecLine>,
+    val entities: List<RecEntity>,
+) {
+    companion object {
+        fun empty(): ScreenRecDocument = ScreenRecDocument(emptyList(), emptyList())
+
+        fun buildFromOcr(
+            result: AicrOcrResult,
+            smartMatcher: (String) -> SmartActionMatcher.MatchResult?,
+        ): ScreenRecDocument {
+            val rawLines = result.lines.filter { !it.text.isNullOrEmpty() }
+            if (rawLines.isEmpty()) return empty()
+
+            val lines = ArrayList<RecLine>(rawLines.size)
+            for (i in rawLines.indices) {
+                val src = rawLines[i]
+                val lineText = src.text ?: continue
+                val lineRect = toFRect(src.box, src.polygon) ?: continue
+                val nextPara = if (i + 1 < rawLines.size) rawLines[i + 1].paragraphIndex else -1
+                val isParaEnd = (i == rawLines.lastIndex) || (nextPara != src.paragraphIndex)
+
+                val chars = ArrayList<RecChar>()
+                if (src.chars.isNotEmpty()) {
+                    var idx = 0
+                    for (cb in src.chars) {
+                        val cText = cb.text ?: continue
+                        val cRect = toFRect(cb.box, cb.polygon) ?: continue
+                        chars.add(RecChar(lines.size, idx++, cText, cRect))
+                    }
+                }
+                if (chars.isEmpty() && lineText.isNotEmpty()) {
+                    val step = lineRect.width / lineText.length.toFloat()
+                    for (ci in lineText.indices) {
+                        val cl = lineRect.left + ci * step
+                        val cr = if (ci == lineText.lastIndex) lineRect.right else cl + step
+                        chars.add(
+                            RecChar(
+                                lineIndex = lines.size,
+                                charIndex = ci,
+                                text = lineText[ci].toString(),
+                                bounds = FRect(cl, lineRect.top, cr, lineRect.bottom),
+                            ),
+                        )
+                    }
+                }
+                if (chars.isNotEmpty()) {
+                    lines.add(
+                        RecLine(
+                            lineIndex = lines.size,
+                            paragraphIndex = src.paragraphIndex,
+                            text = lineText,
+                            bounds = lineRect,
+                            chars = chars,
+                            isParagraphEnd = isParaEnd,
+                        ),
+                    )
+                }
+            }
+
+            val entities = ArrayList<RecEntity>()
+            val seen = HashSet<String>()
+
+            // 1. AICR built-in NER entities
+            for (e in result.entities) {
+                val et = e.text?.trim().orEmpty()
+                if (et.isEmpty()) continue
+                val rect = toFRect(e.box, e.polygon)
+                    ?: lines.firstOrNull { it.lineIndex == e.lineId }?.bounds
+                    ?: continue
+                val key = "$et@${rect.left.toInt() / 8},${rect.top.toInt() / 8}"
+                if (seen.add(key)) {
+                    entities.add(RecEntity(et, rect, e.lineId, e.start, e.end, smartMatcher(et)))
+                }
+            }
+
+            // 2. Per-line SmartActionMatcher check (links/phone/email/address)
+            for (line in lines) {
+                val trimmed = line.text.trim()
+                if (trimmed.length < 4) continue
+                val match = smartMatcher(trimmed) ?: continue
+                val key = "$trimmed@${line.bounds.left.toInt() / 8},${line.bounds.top.toInt() / 8}"
+                if (seen.add(key)) {
+                    entities.add(RecEntity(trimmed, line.bounds, line.lineIndex, 0, trimmed.length, match))
+                }
+            }
+
+            return ScreenRecDocument(lines, entities)
+        }
+
+        private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? {
+            if (box != null && box.size >= 4) {
+                val l = min(box[0], box[2])
+                val t = min(box[1], box[3])
+                val r = max(box[0], box[2])
+                val b = max(box[1], box[3])
+                if (r > l && b > t) return FRect(l, t, r, b)
+            }
+            if (polygon != null && polygon.size >= 4) {
+                var minX = Float.MAX_VALUE
+                var minY = Float.MAX_VALUE
+                var maxX = -Float.MAX_VALUE
+                var maxY = -Float.MAX_VALUE
+                var i = 0
+                while (i + 1 < polygon.size) {
+                    val x = polygon[i]
+                    val y = polygon[i + 1]
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                    i += 2
+                }
+                if (maxX > minX && maxY > minY) {
+                    return FRect(minX, minY, maxX, maxY)
+                }
+            }
+            return null
+        }
+    }
+}
+
+/**
+ * Pure-Kotlin port of Flyme Aicy's `Lme1` (`TextSlideSelectorView`) engine:
+ * - Immediate swipe-to-select on ACTION_DOWN (no long press required).
+ * - Multi-block discontinuous accumulation across gestures (ACTION_UP retains flags).
+ * - Reverse-swipe deselect when both anchor and second char were already selected.
+ * - Blank-space edge snapping to line end (below anchor) or line start (above anchor).
+ * - Five-cursor tracking: anchor, second, current, maxReached, minReached.
+ */
+class FlymeSelectionEngine(
+    private var lines: List<RecLine> = emptyList(),
+) {
+    private var capturing = false
+    private var anchor: Cursor? = null
+    private var second: Cursor? = null
+    private var current: Cursor? = null
+    private var maxReached: Cursor? = null
+    private var minReached: Cursor? = null
+    private var targetState: Boolean = true
+    private var preGestureState: HashMap<Long, Boolean>? = null
+
+    val isCapturing: Boolean get() = capturing
+
+    fun setLines(newLines: List<RecLine>) {
+        lines = newLines
+        resetGesture()
+    }
+
+    fun onDown(x: Float, y: Float): Boolean {
+        val hit = hitTestChar(x, y) ?: return false
+        capturing = true
+        anchor = hit
+        second = null
+        current = hit
+        maxReached = hit
+        minReached = hit
+        targetState = true
+        preGestureState = HashMap()
+        // Snapshot the anchor cell and provisionally select it on immediate press.
+        snapshotCell(hit.lineIndex, hit.charIndex)
+        lines[hit.lineIndex].chars[hit.charIndex].selected = true
+        return true
+    }
+
+    fun onMove(x: Float, y: Float): Boolean {
+        if (!capturing) return false
+        val anc = anchor ?: return false
+        val resolved = hitTestChar(x, y) ?: snapToEdge(x, y, anc) ?: return false
+
+        if (second == null && !resolved.sameCell(anc)) {
+            second = resolved
+            // Flyme rule: if both anchor and second cell were already selected, deselect this sweep.
+            targetState = !(anc.wasSelected && resolved.wasSelected)
+        }
+        if (current != null && resolved.sameCell(current!!)) {
+            return false
+        }
+        current = resolved
+
+        val prevMin = minReached ?: anc
+        val prevMax = maxReached ?: anc
+
+        val sweepStart = minOf(anc, resolved)
+        val sweepEnd = maxOf(anc, resolved)
+
+        val newMin = minOf(prevMin, sweepStart)
+        val newMax = maxOf(prevMax, sweepEnd)
+        minReached = newMin
+        maxReached = newMax
+
+        // Restore ONLY cells touched during THIS gesture, leaving previously selected blocks intact.
+        forEachCellInRange(prevMin, prevMax) { li, ci, ch ->
+            val key = cellKey(li, ci)
+            val saved = preGestureState?.get(key)
+            if (saved != null) {
+                ch.selected = saved
+            }
+        }
+
+        // Apply the active gesture's range [sweepStart, sweepEnd].
+        forEachCellInRange(sweepStart, sweepEnd) { li, ci, ch ->
+            snapshotCell(li, ci)
+            ch.selected = targetState
+        }
+        return true
+    }
+
+    fun onUp() {
+        resetGesture()
+    }
+
+    fun cancelGesture(restoreSnapshot: Boolean = false) {
+        if (restoreSnapshot) {
+            val saved = preGestureState
+            if (saved != null) {
+                for ((key, wasSelected) in saved) {
+                    val li = (key ushr 32).toInt()
+                    val ci = (key and 0xFFFF_FFFFL).toInt()
+                    lines.getOrNull(li)?.chars?.getOrNull(ci)?.selected = wasSelected
+                }
+            }
+        }
+        resetGesture()
+    }
+
+    fun selectAll() {
+        resetGesture()
+        for (line in lines) {
+            for (ch in line.chars) {
+                ch.selected = true
+            }
+        }
+    }
+
+    fun clearSelection() {
+        resetGesture()
+        for (line in lines) {
+            for (ch in line.chars) {
+                ch.selected = false
+            }
+        }
+    }
+
+    fun hasSelection(): Boolean = lines.any { line -> line.chars.any { it.selected } }
+
+    fun isAllSelected(): Boolean {
+        var total = 0
+        for (line in lines) {
+            for (ch in line.chars) {
+                total++
+                if (!ch.selected) return false
+            }
+        }
+        return total > 0
+    }
+
+    fun getSelectedText(): String {
+        val sb = StringBuilder()
+        var wroteInPrevSelectedLine = false
+        for (line in lines) {
+            var lineHasSelected = false
+            val lineBuf = StringBuilder()
+            for (ch in line.chars) {
+                if (ch.selected) {
+                    lineHasSelected = true
+                    lineBuf.append(ch.text)
+                }
+            }
+            if (lineHasSelected) {
+                if (wroteInPrevSelectedLine) {
+                    sb.append('\n')
+                }
+                sb.append(lineBuf)
+                wroteInPrevSelectedLine = line.isParagraphEnd
+            } else if (wroteInPrevSelectedLine) {
+                // Keep paragraph break before a later non-contiguous block.
+                wroteInPrevSelectedLine = true
+            }
+        }
+        return sb.toString()
+    }
+
+    fun getSelectionBounds(): FRect? {
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var found = false
+        for (line in lines) {
+            for (ch in line.chars) {
+                if (!ch.selected) continue
+                found = true
+                if (ch.bounds.left < minX) minX = ch.bounds.left
+                if (ch.bounds.top < minY) minY = ch.bounds.top
+                if (ch.bounds.right > maxX) maxX = ch.bounds.right
+                if (ch.bounds.bottom > maxY) maxY = ch.bounds.bottom
+            }
+        }
+        return if (found) FRect(minX, minY, maxX, maxY) else null
+    }
+
+    fun hitTestChar(x: Float, y: Float): Cursor? {
+        var bestLine: RecLine? = null
+        var bestChar: RecChar? = null
+        var bestDist = Float.MAX_VALUE
+        for (line in lines) {
+            val padY = max(6f, line.bounds.height * 0.25f)
+            val padX = max(4f, line.bounds.height * 0.2f)
+            if (!line.bounds.contains(x, y, padX, padY)) continue
+            for (ch in line.chars) {
+                if (ch.bounds.contains(x, y, padX * 0.6f, padY)) {
+                    val dx = x - ch.bounds.centerX
+                    val dy = y - ch.bounds.centerY
+                    val d = dx * dx + dy * dy
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestLine = line
+                        bestChar = ch
+                    }
+                }
+            }
+        }
+        if (bestLine != null && bestChar != null) {
+            return Cursor(bestLine.lineIndex, bestChar.charIndex, bestChar.selected)
+        }
+        return null
+    }
+
+    /**
+     * Blank-space edge snap (Flyme rule):
+     * - If finger is below the anchor line, snap to the last char of the nearest line at/above y.
+     * - If finger is above the anchor line, snap to the first char of the nearest line at/below y.
+     * - Otherwise on the same line, snap to left/right edge char based on x.
+     */
+    private fun snapToEdge(x: Float, y: Float, anc: Cursor): Cursor? {
+        if (lines.isEmpty()) return null
+        val anchorLine = lines.getOrNull(anc.lineIndex) ?: return null
+        return when {
+            y > anchorLine.bounds.bottom -> {
+                val targetLine = lines
+                    .filter { it.bounds.top <= y && it.chars.isNotEmpty() }
+                    .maxByOrNull { it.bounds.centerY }
+                    ?: lines.lastOrNull { it.chars.isNotEmpty() }
+                val ch = targetLine?.chars?.lastOrNull() ?: return null
+                Cursor(targetLine.lineIndex, ch.charIndex, ch.selected)
+            }
+            y < anchorLine.bounds.top -> {
+                val targetLine = lines
+                    .filter { it.bounds.bottom >= y && it.chars.isNotEmpty() }
+                    .minByOrNull { it.bounds.centerY }
+                    ?: lines.firstOrNull { it.chars.isNotEmpty() }
+                val ch = targetLine?.chars?.firstOrNull() ?: return null
+                Cursor(targetLine.lineIndex, ch.charIndex, ch.selected)
+            }
+            else -> {
+                val sameLine = lines.minByOrNull { abs(it.bounds.centerY - y) } ?: anchorLine
+                if (sameLine.chars.isEmpty()) return null
+                val ch = if (x >= sameLine.bounds.centerX) sameLine.chars.last() else sameLine.chars.first()
+                Cursor(sameLine.lineIndex, ch.charIndex, ch.selected)
+            }
+        }
+    }
+
+    private fun snapshotCell(lineIndex: Int, charIndex: Int) {
+        val map = preGestureState ?: return
+        val key = cellKey(lineIndex, charIndex)
+        if (!map.containsKey(key)) {
+            val ch = lines.getOrNull(lineIndex)?.chars?.getOrNull(charIndex) ?: return
+            map[key] = ch.selected
+        }
+    }
+
+    private inline fun forEachCellInRange(
+        start: Cursor,
+        end: Cursor,
+        block: (lineIndex: Int, charIndex: Int, ch: RecChar) -> Unit,
+    ) {
+        val lo = minOf(start, end)
+        val hi = maxOf(start, end)
+        val fromLine = lo.lineIndex.coerceIn(0, max(0, lines.lastIndex))
+        val toLine = hi.lineIndex.coerceIn(0, max(0, lines.lastIndex))
+        for (li in fromLine..toLine) {
+            val chars = lines[li].chars
+            if (chars.isEmpty()) continue
+            val fromChar = if (li == lo.lineIndex) lo.charIndex.coerceIn(0, chars.lastIndex) else 0
+            val toChar = if (li == hi.lineIndex) hi.charIndex.coerceIn(0, chars.lastIndex) else chars.lastIndex
+            for (ci in fromChar..toChar) {
+                block(li, ci, chars[ci])
+            }
+        }
+    }
+
+    private fun cellKey(lineIndex: Int, charIndex: Int): Long =
+        (lineIndex.toLong() shl 32) or (charIndex.toLong() and 0xFFFF_FFFFL)
+
+    private fun resetGesture() {
+        capturing = false
+        anchor = null
+        second = null
+        current = null
+        maxReached = null
+        minReached = null
+        targetState = true
+        preGestureState = null
+    }
+}

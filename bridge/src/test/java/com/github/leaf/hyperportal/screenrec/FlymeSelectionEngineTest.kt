@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.github.leaf.hyperportal.screenrec
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FlymeSelectionEngineTest {
+
+    private fun makeLine(
+        lineIndex: Int,
+        paragraphIndex: Int,
+        text: String,
+        top: Float,
+        bottom: Float,
+        isParagraphEnd: Boolean,
+        charWidth: Float = 20f,
+    ): RecLine {
+        val chars = text.mapIndexed { idx, c ->
+            RecChar(
+                lineIndex = lineIndex,
+                charIndex = idx,
+                text = c.toString(),
+                bounds = FRect(idx * charWidth, top, (idx + 1) * charWidth, bottom),
+            )
+        }
+        return RecLine(
+            lineIndex = lineIndex,
+            paragraphIndex = paragraphIndex,
+            text = text,
+            bounds = FRect(0f, top, text.length * charWidth, bottom),
+            chars = chars,
+            isParagraphEnd = isParagraphEnd,
+        )
+    }
+
+    @Test
+    fun directForwardAndReverseSwipeSelectsWithoutLongPress() {
+        val engine = FlymeSelectionEngine(
+            listOf(makeLine(0, 0, "ABCDEF", 10f, 50f, true)),
+        )
+        assertTrue(engine.onDown(10f, 30f)) // 'A'
+        engine.onMove(70f, 30f) // 'D'
+        engine.onUp()
+        assertEquals("ABCD", engine.getSelectedText())
+
+        engine.clearSelection()
+        assertTrue(engine.onDown(90f, 30f)) // 'E'
+        engine.onMove(30f, 30f) // 'B'
+        engine.onUp()
+        assertEquals("BCDE", engine.getSelectedText())
+    }
+
+    @Test
+    fun discontinuousMultiBlockSelectionConcatenatesInReadingOrder() {
+        val engine = FlymeSelectionEngine(
+            listOf(
+                makeLine(0, 0, "Hello", 10f, 40f, isParagraphEnd = false),
+                makeLine(1, 0, "World", 50f, 80f, isParagraphEnd = true),
+                makeLine(2, 1, "Second", 100f, 130f, isParagraphEnd = true),
+            ),
+        )
+        // Select "Sec" on line 2 first
+        assertTrue(engine.onDown(10f, 115f))
+        engine.onMove(50f, 115f)
+        engine.onUp()
+        assertEquals("Sec", engine.getSelectedText())
+
+        // Then select "He" on line 0 (same paragraph as line 1, separated from line 2 by para end)
+        assertTrue(engine.onDown(10f, 25f))
+        engine.onMove(30f, 25f)
+        engine.onUp()
+        assertEquals("HeSec", engine.getSelectedText())
+
+        // Select "Wo" on line 1 (which has isParagraphEnd = true) -> newline before "Sec"
+        assertTrue(engine.onDown(10f, 65f))
+        engine.onMove(30f, 65f)
+        engine.onUp()
+        assertEquals("HeWo\nSec", engine.getSelectedText())
+    }
+
+    @Test
+    fun reverseSwipeOnSelectedCharsDeselectsOnlyTouchedRange() {
+        val engine = FlymeSelectionEngine(
+            listOf(
+                makeLine(0, 0, "ABCDEF", 10f, 40f, true),
+                makeLine(1, 1, "XYZ", 60f, 90f, true),
+            ),
+        )
+        // Select ABCDEF and XY
+        engine.onDown(10f, 25f)
+        engine.onMove(110f, 25f)
+        engine.onUp()
+        engine.onDown(10f, 75f)
+        engine.onMove(30f, 75f)
+        engine.onUp()
+        assertEquals("ABCDEF\nXY", engine.getSelectedText())
+
+        // Sweep across 'C'..'D' (both already selected) -> deselects CD, keeps AB, EF, XY
+        engine.onDown(50f, 25f)
+        engine.onMove(70f, 25f)
+        engine.onUp()
+        assertEquals("ABEF\nXY", engine.getSelectedText())
+    }
+
+    @Test
+    fun blankSpaceBelowAndAboveAnchorSnapsToLineEdge() {
+        val engine = FlymeSelectionEngine(
+            listOf(
+                makeLine(0, 0, "AB", 10f, 40f, false),
+                makeLine(1, 0, "CD", 60f, 90f, true),
+            ),
+        )
+        // Down on 'A', drag far down into blank space -> snaps to end of line 1 ('D')
+        assertTrue(engine.onDown(10f, 25f))
+        engine.onMove(300f, 200f)
+        engine.onUp()
+        assertEquals("ABCD", engine.getSelectedText())
+
+        engine.clearSelection()
+        // Down on 'D', drag far up into blank space -> snaps to start of line 0 ('A')
+        assertTrue(engine.onDown(30f, 75f))
+        engine.onMove(-50f, -20f)
+        engine.onUp()
+        assertEquals("ABCD", engine.getSelectedText())
+    }
+
+    @Test
+    fun selectAllAndClearSelectionWork() {
+        val engine = FlymeSelectionEngine(
+            listOf(
+                makeLine(0, 0, "12", 10f, 40f, true),
+                makeLine(1, 1, "34", 60f, 90f, true),
+            ),
+        )
+        assertFalse(engine.hasSelection())
+        assertFalse(engine.isAllSelected())
+
+        engine.selectAll()
+        assertTrue(engine.hasSelection())
+        assertTrue(engine.isAllSelected())
+        assertEquals("12\n34", engine.getSelectedText())
+
+        engine.clearSelection()
+        assertFalse(engine.hasSelection())
+        assertFalse(engine.isAllSelected())
+        assertEquals("", engine.getSelectedText())
+    }
+}

@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.github.leaf.hyperportal.screenrec
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import com.github.leaf.hyperportal.bigbang.BigBangContract
+import com.github.leaf.hyperportal.ocr.AicrOcrClient
+import com.github.leaf.hyperportal.smart.SmartActionMatcher
+import com.github.leaf.hyperportal.util.PortalLog
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+/**
+ * Self-contained action dispatcher for full-screen recognition.
+ * Intentionally never invokes the HyperPortal drag-to-portal shelf or transfer dock.
+ */
+object ScreenRecActionExecutor {
+    private const val TAG = "HyperPortal/ScreenRecAct"
+
+    private val TRANSLATE_PACKAGES = listOf(
+        "com.xiaomi.translate",
+        "com.youdao.translator",
+        "com.deepl.mobiletranslator",
+        "com.google.android.apps.translate",
+        "com.baidu.translate",
+    )
+
+    private val VISUAL_SEARCH_PACKAGES = listOf(
+        "com.xiaomi.scanner",
+        "com.google.ar.lens",
+        "com.taobao.taobao",
+    )
+
+    fun copyText(context: Context, text: String, label: String = "已复制") {
+        if (text.isEmpty()) return
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("HyperPortal", text))
+        toast(context, label)
+    }
+
+    fun openBigBang(activity: Activity, text: String, anchorX: Int, anchorY: Int) {
+        if (text.isBlank()) return
+        try {
+            val intent = BigBangContract.createIntent(activity, text, anchorX, anchorY)
+            activity.startActivity(intent)
+            activity.finish()
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "openBigBang failed", t)
+            toast(activity, "打开分词失败")
+        }
+    }
+
+    fun searchText(context: Context, text: String) {
+        val query = text.trim()
+        if (query.isEmpty()) return
+        try {
+            val webSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
+                putExtra("query", query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (webSearch.resolveActivity(context.packageManager) != null) {
+                context.startActivity(webSearch)
+                return
+            }
+        } catch (_: Throwable) {
+        }
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        openUri(context, "https://www.baidu.com/s?wd=$encoded")
+    }
+
+    fun shareText(context: Context, text: String) {
+        if (text.isEmpty()) return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(send, "分享文本").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        safeStart(context, chooser, "没有可用的分享应用")
+    }
+
+    fun translateText(context: Context, text: String) {
+        val query = text.trim()
+        if (query.isEmpty()) return
+        val pm = context.packageManager
+        for (pkg in TRANSLATE_PACKAGES) {
+            val processText = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_PROCESS_TEXT, query)
+                putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (canResolve(pm, processText)) {
+                safeStart(context, processText, "打开翻译失败")
+                return
+            }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, query)
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (canResolve(pm, send)) {
+                safeStart(context, send, "打开翻译失败")
+                return
+            }
+        }
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        openUri(context, "https://translate.google.com/?sl=auto&tl=zh-CN&text=$encoded&op=translate")
+    }
+
+    fun executeSmartMatch(context: Context, match: SmartActionMatcher.MatchResult) {
+        if (!match.copyText.isNullOrEmpty()) {
+            copyText(context, match.copyText, "已复制提取码：${match.copyText}")
+        }
+        val uriStr = match.targetUri
+        if (uriStr.isNullOrEmpty()) return
+        val uri = Uri.parse(uriStr)
+        val intent = when (match.type) {
+            SmartActionMatcher.TYPE_DIAL -> Intent(Intent.ACTION_DIAL, uri)
+            SmartActionMatcher.TYPE_MAIL -> Intent(Intent.ACTION_SENDTO, uri)
+            SmartActionMatcher.TYPE_INTENT -> try {
+                Intent.parseUri(uriStr, Intent.URI_INTENT_SCHEME)
+            } catch (_: Throwable) {
+                Intent(Intent.ACTION_VIEW, uri)
+            }
+            else -> Intent(Intent.ACTION_VIEW, uri)
+        }
+        if (!match.packageName.isNullOrEmpty()) {
+            intent.setPackage(match.packageName)
+        }
+        if (!match.packageName.isNullOrEmpty() && !match.activityName.isNullOrEmpty()) {
+            intent.setClassName(match.packageName, match.activityName)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        safeStart(context, intent, "无法打开目标应用")
+    }
+
+    fun openQrContent(context: Context, content: String) {
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) return
+        if (isLikelyOpenableUri(trimmed)) {
+            val normalized = if (trimmed.contains("://") || trimmed.startsWith("mailto:")
+                || trimmed.startsWith("tel:") || trimmed.startsWith("geo:")
+            ) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            openUri(context, normalized)
+        } else {
+            searchText(context, trimmed)
+        }
+    }
+
+    fun isLikelyOpenableUri(content: String): Boolean {
+        val lower = content.trim().lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://")
+            || lower.startsWith("weixin://") || lower.startsWith("alipays://")
+            || lower.startsWith("mailto:") || lower.startsWith("tel:")
+            || lower.startsWith("geo:") || lower.contains("://")
+    }
+
+    fun cropBitmap(source: Bitmap, rect: RectF): Bitmap? {
+        if (source.isRecycled) return null
+        val left = rect.left.toInt().coerceIn(0, source.width - 1)
+        val top = rect.top.toInt().coerceIn(0, source.height - 1)
+        val right = rect.right.toInt().coerceIn(left + 1, source.width)
+        val bottom = rect.bottom.toInt().coerceIn(top + 1, source.height)
+        val w = right - left
+        val h = bottom - top
+        if (w < 8 || h < 8) return null
+        return try {
+            Bitmap.createBitmap(source, left, top, w, h)
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "cropBitmap failed", t)
+            null
+        }
+    }
+
+    fun saveImageToGallery(context: Context, bitmap: Bitmap) {
+        val appCtx = context.applicationContext
+        Thread {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "HyperPortal_${System.currentTimeMillis()}.png")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/HyperPortal")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = appCtx.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore insert returned null")
+                resolver.openOutputStream(uri)?.use { out ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        throw IllegalStateException("compress failed")
+                    }
+                    out.flush()
+                }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                toast(appCtx, "已保存到相册")
+            } catch (t: Throwable) {
+                PortalLog.w(TAG, "saveImageToGallery failed", t)
+                toast(appCtx, "保存失败：${t.message ?: "未知错误"}")
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }.start()
+    }
+
+    fun copyImage(context: Context, bitmap: Bitmap) {
+        val uri = ScreenRecFileProvider.stagePng(context, bitmap)
+        if (!bitmap.isRecycled) bitmap.recycle()
+        if (uri == null) {
+            toast(context, "复制图片失败")
+            return
+        }
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newUri(context.contentResolver, "HyperPortal Image", uri))
+        toast(context, "已复制图片")
+    }
+
+    fun shareImage(context: Context, bitmap: Bitmap) {
+        val uri = ScreenRecFileProvider.stagePng(context, bitmap)
+        if (!bitmap.isRecycled) bitmap.recycle()
+        if (uri == null) {
+            toast(context, "生成分享图片失败")
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal Image", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "分享图片").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        safeStart(context, chooser, "没有可用的分享应用")
+    }
+
+    fun visualSearchImage(context: Context, bitmap: Bitmap) {
+        val uri = ScreenRecFileProvider.stagePng(context, bitmap)
+        if (!bitmap.isRecycled) bitmap.recycle()
+        if (uri == null) {
+            toast(context, "准备识图失败")
+            return
+        }
+        val pm = context.packageManager
+        for (pkg in VISUAL_SEARCH_PACKAGES) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("HyperPortal VisualSearch", uri)
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (canResolve(pm, intent)) {
+                try {
+                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {
+                }
+                safeStart(context, intent, "打开识图应用失败")
+                return
+            }
+        }
+        val fallback = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("HyperPortal VisualSearch", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(fallback, "选择识图/搜同款应用").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        safeStart(context, chooser, "未找到可用的识图应用")
+    }
+
+    fun ocrCropRegion(
+        context: Context,
+        cropped: Bitmap,
+        onResult: (String?, Exception?) -> Unit,
+    ) {
+        AicrOcrClient.recognize(context, cropped) { text, error ->
+            if (!cropped.isRecycled) cropped.recycle()
+            onResult(text, error)
+        }
+    }
+
+    private fun openUri(context: Context, rawUri: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUri)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        safeStart(context, intent, "无法打开链接")
+    }
+
+    private fun canResolve(pm: PackageManager, intent: Intent): Boolean =
+        try {
+            intent.resolveActivity(pm) != null
+        } catch (_: Throwable) {
+            false
+        }
+
+    private fun safeStart(context: Context, intent: Intent, errorMsg: String) {
+        try {
+            context.startActivity(intent)
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "safeStart failed: $intent", t)
+            toast(context, errorMsg)
+        }
+    }
+
+    private fun toast(context: Context, message: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}

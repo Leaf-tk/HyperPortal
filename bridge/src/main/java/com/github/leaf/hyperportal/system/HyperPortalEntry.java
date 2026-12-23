@@ -26,6 +26,7 @@ public final class HyperPortalEntry extends XposedModule {
 
     private static final String TAG = "HyperPortal";
     private boolean mSystemUiProcess;
+    private boolean mSystemServerProcess;
     /**
      * Hot-reload breadcrumbs must be readable from logcat: {@code log()} routes
      * through libxposed, which may only reach the manager, and whether a reload
@@ -41,6 +42,7 @@ public final class HyperPortalEntry extends XposedModule {
     public void onModuleLoaded(ModuleLoadedParam param) {
         super.onModuleLoaded(param);
         mSystemUiProcess = "com.android.systemui".equals(param.getProcessName());
+        mSystemServerProcess = param.isSystemServer();
         trace("onModuleLoaded process=" + param.getProcessName()
                 + " isSystemServer=" + param.isSystemServer());
         if (PortalLog.isEnabled(PortalLog.INFO)) log(PortalLog.INFO, TAG, "onModuleLoaded process=" + param.getProcessName()
@@ -71,6 +73,7 @@ public final class HyperPortalEntry extends XposedModule {
         trace("onHotReloading extras=" + param.getExtras());
         if (PortalLog.isEnabled(PortalLog.INFO)) log(PortalLog.INFO, TAG, "onHotReloading: hot reload requested for HyperPortal");
         if (mSystemUiProcess) PortalSystemUiModule.dispose();
+        if (mSystemServerProcess) PortalSystemModule.disposeSystemServer();
         return true;
     }
 
@@ -78,6 +81,7 @@ public final class HyperPortalEntry extends XposedModule {
     public void onHotReloaded(@NonNull HotReloadedParam param) {
         super.onHotReloaded(param);
         mSystemUiProcess = "com.android.systemui".equals(param.getProcessName());
+        mSystemServerProcess = param.isSystemServer();
         int oldHandles = 0;
         try {
             java.util.List<XposedInterface.HookHandle> handles = param.getOldHookHandles();

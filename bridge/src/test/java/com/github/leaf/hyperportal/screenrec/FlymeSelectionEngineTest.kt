@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.screenrec
 
+import com.github.leaf.hyperportal.ocr.AicrOcrResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -167,5 +168,52 @@ class FlymeSelectionEngineTest {
         assertEquals(2, merged.lines.size)
         assertEquals("我在写网页", merged.lines[0].text)
         assertEquals("仅View文本", merged.lines[1].text)
+    }
+
+    @Test
+    fun buildFromOcrParsesEightFloatQuadAndLegacyFourFloatBox() {
+        val quadLine = AicrOcrResult.Line(
+            "ExteraGram",
+            null,
+            // AICR oriented quad: TL -> BL -> BR -> TR
+            floatArrayOf(100f, 200f, 102f, 240f, 500f, 238f, 498f, 198f),
+            0,
+            0,
+            0.99f,
+            listOf(
+                AicrOcrResult.CharBox(
+                    "E",
+                    null,
+                    floatArrayOf(100f, 200f, 102f, 240f, 140f, 239f, 138f, 199f),
+                    0.99f,
+                ),
+            ),
+        )
+        val legacyLine = AicrOcrResult.Line(
+            "Legacy",
+            null,
+            floatArrayOf(20f, 300f, 220f, 340f),
+            1,
+            1,
+            0.95f,
+            emptyList(),
+        )
+        val doc = ScreenRecDocument.buildFromOcr(
+            AicrOcrResult("ExteraGram\nLegacy", listOf(quadLine, legacyLine)),
+        ) { null }
+        assertEquals(2, doc.lines.size)
+        val qBounds = doc.lines[0].bounds
+        assertEquals(100f, qBounds.left, 0.01f)
+        assertEquals(198f, qBounds.top, 0.01f)
+        assertEquals(500f, qBounds.right, 0.01f)
+        assertEquals(240f, qBounds.bottom, 0.01f)
+        assertEquals(400f, qBounds.width, 0.01f)
+        assertEquals(40f, doc.lines[0].chars[0].bounds.width, 0.01f)
+
+        val lBounds = doc.lines[1].bounds
+        assertEquals(20f, lBounds.left, 0.01f)
+        assertEquals(300f, lBounds.top, 0.01f)
+        assertEquals(220f, lBounds.right, 0.01f)
+        assertEquals(340f, lBounds.bottom, 0.01f)
     }
 }

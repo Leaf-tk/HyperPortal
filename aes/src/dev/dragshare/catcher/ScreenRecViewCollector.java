@@ -89,7 +89,16 @@ final class ScreenRecViewCollector {
 
     /** Chrome keywords that always mark non-content panels regardless of size. */
     private static final String[] CHROME_ALWAYS_KEYWORDS = {
-            "floatingactionbutton", "emoji_panel", "emojipanel", "keyboard"
+            "floatingactionbutton", "emoji_panel", "emojipanel", "keyboard",
+            "fragmentcontext", "pinned", "chatactivityenter", "avatarcontainer",
+            "blurview", "blurred"
+    };
+
+    /** Keywords on leaf custom views that must skip the bitmap Canvas probe. */
+    private static final String[] PROBE_SKIP_KEYWORDS = {
+            "blur", "header", "bar", "pinned", "context", "enter", "avatar",
+            "title", "tab", "nav", "panel", "decor", "background", "shadow",
+            "scrim", "frame", "container"
     };
 
     /** Bar-like chrome containers; only matched when bar-sized so full-screen wrappers aren't poisoned. */
@@ -303,9 +312,15 @@ final class ScreenRecViewCollector {
         boolean chromeHere = insideChrome || isChromeContainer(clsName, idName, vw, vh, state.screenW, state.screenH);
 
         // 1. Telegram ChatMessageCell / BackupImageView direct extraction (exact ImageReceiver rect!)
-        if (simpleName.contains("ChatMessageCell") || simpleName.contains("BackupImageView")) {
+        if (simpleName.contains("ChatMessageCell")) {
             if (!chromeHere) {
-                extractTelegramCell(view, left, top, state);
+                extractTelegramCell(view, left, top, true, state);
+            }
+            return;
+        }
+        if (simpleName.contains("BackupImageView")) {
+            if (!chromeHere) {
+                extractTelegramCell(view, left, top, false, state);
             }
             return;
         }
@@ -343,9 +358,12 @@ final class ScreenRecViewCollector {
         }
 
         // 5. Leaf custom-drawn view: lightweight Flyme FindContentCanvas bitmap probe
-        if (!chromeHere && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
+        int bandMarginPx = Math.round(76f * state.density);
+        boolean inBarBand = bottom <= state.safeTop + bandMarginPx || top >= state.safeBottom - bandMarginPx;
+        if (!chromeHere && !inBarBand && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
                 && state.images.size() < MAX_IMAGE_CANDIDATES
                 && !isBlacklistedImageName(clsName, idName, vw, vh)
+                && !isProbeSkippedName(clsName, idName)
                 && !isBackgroundBlurDrawable(view.getBackground())) {
             tryCanvasBitmapProbe(view, clsName, left, top, state);
         }
@@ -407,7 +425,8 @@ final class ScreenRecViewCollector {
         }
     }
 
-    private static void extractTelegramCell(View cell, int viewLeft, int viewTop, CollectorState state) {
+    private static void extractTelegramCell(View cell, int viewLeft, int viewTop,
+                                            boolean whitelisted, CollectorState state) {
         // 1. Exact photo/sticker ImageReceiver bounds (never matches bubbles or wallpapers)
         try {
             Object receiver = findTelegramImageReceiver(cell);
@@ -423,7 +442,12 @@ final class ScreenRecViewCollector {
                             Math.round(viewTop + y),
                             Math.round(viewLeft + x + w),
                             Math.round(viewTop + y + h));
-                    addImageCandidate(r, cell.getClass().getName(), true, state);
+                    Rect visible = intersectVisibleRect(cell, r);
+                    if (visible != null) {
+                        addImageCandidate(visible, cell.getClass().getName(),
+                                cell.getClass().getSimpleName(), safeResourceName(cell),
+                                null, whitelisted, state);
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -468,7 +492,12 @@ final class ScreenRecViewCollector {
             return;
         }
         Rect rect = computeDrawnImageRect(iv, drawable, left, top, vw, vh);
-        addImageCandidate(rect, clsName, simpleName, idName, drawable, whitelisted, state);
+        Rect visible = intersectVisibleRect(iv, rect);
+        if (visible == null) {
+            state.recordSkip(simpleName, idName, drawable, rect.width(), rect.height(), "invisible");
+            return;
+        }
+        addImageCandidate(visible, clsName, simpleName, idName, drawable, whitelisted, state);
     }
 
     private static Rect computeDrawnImageRect(ImageView iv, Drawable d, int left, int top, int vw, int vh) {
@@ -512,7 +541,10 @@ final class ScreenRecViewCollector {
                     top + localRect.top,
                     left + localRect.right,
                     top + localRect.bottom);
-            addImageCandidate(screenRect, clsName, false, state);
+            Rect visible = intersectVisibleRect(view, screenRect);
+            if (visible != null) {
+                addImageCandidate(visible, clsName, false, state);
+            }
         }
     }
 
@@ -538,7 +570,7 @@ final class ScreenRecViewCollector {
             state.recordSkip(simpleName, idName, drawable, w, h, "aspect");
             return;
         }
-        // Filter small square chat avatars near the left/right screen margin.
+        // Filter small square chat avatars near the left/right screen margin or top bar.
         if (!whitelisted) {
             int maxAvatarPx = Math.round(64f * state.density);
             int marginPx = Math.round(76f * state.density);
@@ -546,6 +578,11 @@ final class ScreenRecViewCollector {
             boolean squareish = aspect >= 0.78f && aspect <= 1.28f;
             if (nearSide && squareish && w <= maxAvatarPx && h <= maxAvatarPx) {
                 state.recordSkip(simpleName, idName, drawable, w, h, "avatar");
+                return;
+            }
+            if (r.top < state.safeTop + Math.round(76f * state.density)
+                    && h <= Math.round(68f * state.density)) {
+                state.recordSkip(simpleName, idName, drawable, w, h, "topAvatar");
                 return;
             }
         }
@@ -593,6 +630,26 @@ final class ScreenRecViewCollector {
             }
         }
         return result;
+    }
+
+    private static Rect intersectVisibleRect(View view, Rect candidate) {
+        Rect vis = new Rect();
+        if (!view.getGlobalVisibleRect(vis) || vis.width() <= 0 || vis.height() <= 0) {
+            return null;
+        }
+        Rect out = new Rect(candidate);
+        return out.intersect(vis) && out.width() > 0 && out.height() > 0 ? out : null;
+    }
+
+    private static boolean isProbeSkippedName(String clsName, String idName) {
+        String lowerCls = clsName.toLowerCase(Locale.US);
+        String lowerId = idName.toLowerCase(Locale.US);
+        for (String kw : PROBE_SKIP_KEYWORDS) {
+            if (lowerCls.contains(kw) || lowerId.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Rect clipToSafe(Rect r, CollectorState state) {
@@ -920,7 +977,13 @@ final class ScreenRecViewCollector {
             int rt = Math.max(0, Math.round(dst.top));
             int rr = Math.min(maxW, Math.round(dst.right));
             int rb = Math.min(maxH, Math.round(dst.bottom));
-            if (rr - rl >= MIN_IMAGE_SIZE_PX && rb - rt >= MIN_IMAGE_SIZE_PX) {
+            int dstW = rr - rl;
+            int dstH = rb - rt;
+            // Reject heavily upscaled blur snapshots (e.g. Telegram 1/8x-1/16x bar blur buffers).
+            if (bmp.getWidth() * 3 < dstW || bmp.getHeight() * 3 < dstH) {
+                return;
+            }
+            if (dstW >= MIN_IMAGE_SIZE_PX && dstH >= MIN_IMAGE_SIZE_PX) {
                 rects.add(new Rect(rl, rt, rr, rb));
             }
         }
@@ -939,7 +1002,9 @@ final class ScreenRecViewCollector {
             int rt = Math.max(0, Math.round(dst.top));
             int rr = Math.min(maxW, Math.round(dst.right));
             int rb = Math.min(maxH, Math.round(dst.bottom));
-            if (rr - rl >= MIN_IMAGE_SIZE_PX && rb - rt >= MIN_IMAGE_SIZE_PX) {
+            int dstW = rr - rl;
+            int dstH = rb - rt;
+            if (dstW >= MIN_IMAGE_SIZE_PX && dstH >= MIN_IMAGE_SIZE_PX) {
                 rects.add(new Rect(rl, rt, rr, rb));
             }
         }

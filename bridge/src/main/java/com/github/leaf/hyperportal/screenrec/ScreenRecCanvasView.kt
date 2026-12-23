@@ -304,6 +304,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     fun clearSelectedImage() {
         if (selectedImageIndex != -1) {
             selectedImageIndex = -1
+            contentPathDirty = true
             invalidate()
         }
     }
@@ -526,15 +527,31 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
         val imgPad = dp(4f)
         val imgR = dp(10f)
-        for (img in detectedImages) {
-            tmpRect.set(
-                img.left - imgPad,
-                img.top - imgPad,
-                img.right + imgPad,
-                img.bottom + imgPad,
-            )
-            contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
+        detectedImages.forEachIndexed { idx, img ->
+            // Text-heavy screenshots stay blurred outside their text lines until explicitly tapped.
+            if (idx == selectedImageIndex || !isTextHeavyImage(img)) {
+                tmpRect.set(
+                    img.left - imgPad,
+                    img.top - imgPad,
+                    img.right + imgPad,
+                    img.bottom + imgPad,
+                )
+                contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
+            }
         }
+    }
+
+    private fun isTextHeavyImage(img: RectF): Boolean {
+        val imgArea = (img.width() * img.height()).coerceAtLeast(1f)
+        var lineCount = 0
+        var textArea = 0f
+        for (line in document.lines) {
+            if (img.contains(line.bounds.centerX, line.bounds.centerY)) {
+                lineCount++
+                textArea += line.bounds.width * line.bounds.height
+            }
+        }
+        return lineCount >= 4 && (textArea / imgArea) >= 0.16f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -589,7 +606,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 if (idx == selectedImageIndex) {
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
-                } else {
+                } else if (!isTextHeavyImage(img)) {
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
                 }
             }
@@ -775,7 +792,10 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
                 // Direct swipe-to-select (no long press)
                 if (selectionEngine.onDown(ix, iy)) {
-                    selectedImageIndex = -1
+                    if (selectedImageIndex != -1) {
+                        selectedImageIndex = -1
+                        contentPathDirty = true
+                    }
                     showMagnifier(event.x, event.y)
                     invalidate()
                     return true
@@ -820,7 +840,10 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     // Check QR badge tap first
                     val hit = qrHits.firstOrNull { it.bounds.contains(ix, iy) }
                     if (hit != null) {
-                        selectedImageIndex = -1
+                        if (selectedImageIndex != -1) {
+                            selectedImageIndex = -1
+                            contentPathDirty = true
+                        }
                         listener?.onQrTapped(hit, mapToScreen(hit.bounds))
                         invalidate()
                         return true
@@ -832,7 +855,10 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                             selectionEngine.clearSelection()
                             listener?.onSelectionChanged("", null, false)
                         }
-                        selectedImageIndex = imgIdx
+                        if (selectedImageIndex != imgIdx) {
+                            selectedImageIndex = imgIdx
+                            contentPathDirty = true
+                        }
                         val imgRect = detectedImages[imgIdx]
                         listener?.onImageTapped(RectF(imgRect), mapToScreen(imgRect))
                         invalidate()
@@ -841,6 +867,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     // Short tap on blank clears selection (Flyme rule)
                     if (selectedImageIndex >= 0) {
                         selectedImageIndex = -1
+                        contentPathDirty = true
                         invalidate()
                         listener?.onBlankTap()
                     } else if (selectionEngine.hasSelection()) {

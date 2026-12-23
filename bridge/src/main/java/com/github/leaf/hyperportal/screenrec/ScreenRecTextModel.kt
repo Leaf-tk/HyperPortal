@@ -262,34 +262,33 @@ class ScreenRecDocument(
             return ScreenRecDocument(reindexed, mergedEntities)
         }
 
-        private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? {
-            if (box != null && box.size >= 4) {
-                val l = min(box[0], box[2])
-                val t = min(box[1], box[3])
-                val r = max(box[0], box[2])
-                val b = max(box[1], box[3])
-                if (r > l && b > t) return FRect(l, t, r, b)
+        private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? =
+            boundsOfCoords(polygon) ?: boundsOfCoords(box)
+
+        private fun boundsOfCoords(coords: FloatArray?): FRect? {
+            if (coords == null || coords.size < 4) return null
+            if (coords.size == 4) {
+                val l = min(coords[0], coords[2])
+                val t = min(coords[1], coords[3])
+                val r = max(coords[0], coords[2])
+                val b = max(coords[1], coords[3])
+                return if (r > l && b > t) FRect(l, t, r, b) else null
             }
-            if (polygon != null && polygon.size >= 4) {
-                var minX = Float.MAX_VALUE
-                var minY = Float.MAX_VALUE
-                var maxX = -Float.MAX_VALUE
-                var maxY = -Float.MAX_VALUE
-                var i = 0
-                while (i + 1 < polygon.size) {
-                    val x = polygon[i]
-                    val y = polygon[i + 1]
-                    if (x < minX) minX = x
-                    if (y < minY) minY = y
-                    if (x > maxX) maxX = x
-                    if (y > maxY) maxY = y
-                    i += 2
-                }
-                if (maxX > minX && maxY > minY) {
-                    return FRect(minX, minY, maxX, maxY)
-                }
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            var i = 0
+            while (i + 1 < coords.size) {
+                val x = coords[i]
+                val y = coords[i + 1]
+                if (x < minX) minX = x
+                if (y < minY) minY = y
+                if (x > maxX) maxX = x
+                if (y > maxY) maxY = y
+                i += 2
             }
-            return null
+            return if (maxX > minX && maxY > minY) FRect(minX, minY, maxX, maxY) else null
         }
     }
 }

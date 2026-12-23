@@ -96,6 +96,7 @@ class ScreenRecognitionActivity : Activity() {
         canvasView = ScreenRecCanvasView(this).apply {
             setScreenshot(bitmap)
             setRecognizing(true)
+            startLaunchExpandAnimation()
             listener = object : ScreenRecCanvasView.Listener {
                 override fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean) {
                     activeImageRect = null
@@ -265,16 +266,14 @@ class ScreenRecognitionActivity : Activity() {
         if (!readyNow) {
             return
         }
-        val parts = ArrayList<String>()
-        if (ocrLineCount > 0) parts.add(if (ocrFinished) "直接划字" else "秒出划字·补全中")
-        if (imgCount > 0) parts.add("${imgCount} 张图可点选")
-        if (qrCount > 0) parts.add("${qrCount} 个二维码")
-        val status = if (parts.isEmpty()) {
-            "未识别到文字，可切「框图」自由裁剪"
-        } else {
-            parts.joinToString(" · ")
+        if (canvasView.getMode() == ScreenRecCanvasView.Mode.CROP) {
+            return
         }
-        menuOverlay.setStatus(status)
+        if (ocrLineCount == 0 && imgCount == 0 && qrCount == 0 && ocrFinished && qrFinished) {
+            menuOverlay.setStatus("未识别到文字，可点左下角框图")
+        } else {
+            menuOverlay.setStatus(null)
+        }
     }
 
     private fun resolveSystemBarHeight(name: String, fallback: Int): Int {
@@ -297,7 +296,10 @@ class ScreenRecognitionActivity : Activity() {
         override fun onSwitchMode(mode: ScreenRecCanvasView.Mode) {
             canvasView.setMode(mode)
             menuOverlay.updateModeTabs(mode)
-            if (mode == ScreenRecCanvasView.Mode.TEXT) {
+            if (mode == ScreenRecCanvasView.Mode.CROP) {
+                menuOverlay.setStatus("框图模式 · 拖动调整区域")
+            } else {
+                menuOverlay.setStatus(null)
                 menuOverlay.showTextMenu(
                     canvasView.getSelectedText(),
                     lastAnchor,
@@ -308,6 +310,13 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onToggleSelectAll() {
+            if (canvasView.getMode() == ScreenRecCanvasView.Mode.CROP) {
+                canvasView.setMode(ScreenRecCanvasView.Mode.TEXT)
+                menuOverlay.updateModeTabs(ScreenRecCanvasView.Mode.TEXT)
+                menuOverlay.setStatus(null)
+                canvasView.selectAll()
+                return
+            }
             if (canvasView.isAllSelected()) {
                 canvasView.clearSelection()
             } else {
@@ -317,6 +326,43 @@ class ScreenRecognitionActivity : Activity() {
 
         override fun onClose() {
             finish()
+        }
+
+        override fun onDockBigBang() {
+            val text = canvasView.getSelectedText().ifBlank { canvasView.getAllRecognizedText() }
+            if (text.isBlank()) {
+                Toast.makeText(this@ScreenRecognitionActivity, "当前页面未识别到文字", Toast.LENGTH_SHORT).show()
+                return
+            }
+            ScreenRecActionExecutor.openBigBang(
+                this@ScreenRecognitionActivity,
+                text,
+                canvasView.width / 2,
+                canvasView.height / 2,
+            )
+        }
+
+        override fun onDockVisualSearch() {
+            val target = cropCurrent()
+                ?: frozenBitmap?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+                ?: return
+            ScreenRecActionExecutor.visualSearchImage(this@ScreenRecognitionActivity, target)
+        }
+
+        override fun onDockSaveScreenshot() {
+            val target = cropCurrent()
+                ?: frozenBitmap?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+                ?: return
+            ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, target)
+        }
+
+        override fun onDockTranslate() {
+            val text = canvasView.getSelectedText().ifBlank { canvasView.getAllRecognizedText() }
+            if (text.isBlank()) {
+                Toast.makeText(this@ScreenRecognitionActivity, "当前页面未识别到文字", Toast.LENGTH_SHORT).show()
+                return
+            }
+            ScreenRecActionExecutor.translateText(this@ScreenRecognitionActivity, text)
         }
 
         override fun onCopyText() {

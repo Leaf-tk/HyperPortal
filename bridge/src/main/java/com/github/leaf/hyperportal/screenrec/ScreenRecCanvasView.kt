@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.screenrec
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -22,6 +24,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.Magnifier
 import com.github.leaf.hyperportal.util.QrCodeScanner
 import kotlin.math.abs
@@ -85,17 +88,28 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
-    // Scanning aurora AGSL shader (Rule 5: time % 60000 / 1000.0f)
-    private var scanShader: RuntimeShader? = null
-    private val scanPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var scanStartUptime = 0L
+    // Flyme outward-expanding radial wave + peripheral breathing glow (Rule 5: time % 60000 / 1000.0f)
+    private var launchWaveProgress = 0f
+    private var launchWaveActive = false
+    private var launchWaveAnimator: ValueAnimator? = null
+    private val revealClipPath = Path()
+    private var radialWaveShader: RuntimeShader? = null
+    private val radialWavePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var rimGlowShader: RuntimeShader? = null
+    private val rimGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // Text / entity / QR / crop paints
     private val density = resources.displayMetrics.density
     private val dp: (Float) -> Float = { it * density }
 
+    private val fallbackWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(150, 56, 189, 248)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(6f)
+    }
+
     private val lineHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isNightMode) Color.argb(20, 255, 255, 255) else Color.argb(18, 0, 0, 0)
+        color = if (isNightMode) Color.argb(12, 255, 255, 255) else Color.TRANSPARENT
         style = Paint.Style.FILL
     }
     private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -103,17 +117,17 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
     private val imageStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isNightMode) Color.argb(170, 255, 255, 255) else Color.argb(165, 41, 121, 255)
+        color = if (isNightMode) Color.argb(68, 255, 255, 255) else Color.argb(54, 41, 121, 255)
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.8f)
+        strokeWidth = dp(1.0f)
     }
     private val imageSelectedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(245, 41, 121, 255)
         style = Paint.Style.STROKE
-        strokeWidth = dp(3f)
+        strokeWidth = dp(2.6f)
     }
     private val imageSelectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(30, 41, 121, 255)
+        color = Color.argb(28, 41, 121, 255)
         style = Paint.Style.FILL
     }
     private val entityUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -204,12 +218,48 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
     private fun initScanShader() {
         try {
-            val shader = RuntimeShader(SCAN_AGSL)
-            scanShader = shader
-            scanPaint.shader = shader
-            scanStartUptime = SystemClock.uptimeMillis()
+            val radial = RuntimeShader(RADIAL_WAVE_AGSL)
+            radialWaveShader = radial
+            radialWavePaint.shader = radial
         } catch (_: Throwable) {
-            scanShader = null
+            radialWaveShader = null
+        }
+        try {
+            val rim = RuntimeShader(RIM_GLOW_AGSL)
+            rimGlowShader = rim
+            rimGlowPaint.shader = rim
+        } catch (_: Throwable) {
+            rimGlowShader = null
+        }
+    }
+
+    /** Plays Flyme-style outward-expanding radial wave synchronized with radial blur reveal. */
+    fun startLaunchExpandAnimation() {
+        launchWaveAnimator?.cancel()
+        launchWaveActive = true
+        launchWaveProgress = 0f
+        launchWaveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 620L
+            interpolator = PathInterpolator(0.16f, 0.84f, 0.24f, 1.0f)
+            addUpdateListener {
+                launchWaveProgress = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        launchWaveActive = false
+                        launchWaveProgress = 1f
+                        invalidate()
+                    }
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        launchWaveActive = false
+                        launchWaveProgress = 1f
+                    }
+                },
+            )
+            start()
         }
     }
 
@@ -224,7 +274,6 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     fun setRecognizing(active: Boolean) {
         isRecognizing = active
         if (active) {
-            scanStartUptime = SystemClock.uptimeMillis()
             animateBlurAlpha(0f)
         } else {
             animateBlurAlpha(1f)
@@ -283,6 +332,31 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
     fun getSelectedText(): String = selectionEngine.getSelectedText()
 
+    fun getAllRecognizedText(): String {
+        val lines = document.lines
+        if (lines.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (i in lines.indices) {
+            val line = lines[i]
+            val t = line.text.trim()
+            if (t.isEmpty()) continue
+            if (sb.isNotEmpty()) {
+                val prev = lines[i - 1]
+                if (prev.paragraphIndex != line.paragraphIndex || prev.isParagraphEnd) {
+                    sb.append('\n')
+                } else {
+                    val lastCh = sb[sb.length - 1]
+                    val nextCh = t[0]
+                    if (lastCh.code < 128 && nextCh.code < 128 && lastCh != ' ') {
+                        sb.append(' ')
+                    }
+                }
+            }
+            sb.append(t)
+        }
+        return sb.toString()
+    }
+
     fun hasSelection(): Boolean = selectionEngine.hasSelection()
 
     fun isAllSelected(): Boolean = selectionEngine.isAllSelected()
@@ -316,6 +390,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     class ScreenRecEntityMatch(val result: com.github.leaf.hyperportal.smart.SmartActionMatcher.MatchResult)
 
     fun release() {
+        launchWaveAnimator?.cancel()
+        launchWaveAnimator = null
         blurAnimator?.cancel()
         blurAnimator = null
         try {
@@ -476,6 +552,17 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         rebuildContentPathIfNeeded()
         if (shouldShowBlur && !contentPath.isEmpty) {
             canvas.save()
+            // Synchronize outer blur reveal radially behind the Flyme expanding wavefront.
+            if (mode == Mode.TEXT && launchWaveActive && launchWaveProgress < 0.999f) {
+                val rNorm = 0.05f + 1.43f * launchWaveProgress
+                val cx = bmp.width * 0.5f
+                val cy = bmp.height * 0.5f
+                val rx = bmp.width * 0.55f * rNorm
+                val ry = bmp.height * 0.52f * rNorm
+                revealClipPath.reset()
+                revealClipPath.addOval(cx - rx, cy - ry, cx + rx, cy + ry, Path.Direction.CW)
+                canvas.clipPath(revealClipPath)
+            }
             canvas.clipOutPath(contentPath)
             val node = blurNode
             val alpha = if (mode == Mode.CROP) 1f else blurAlpha
@@ -508,9 +595,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
             val selRadius = dp(5f)
             val lineRadius = dp(5f)
+            val drawLineHint = isNightMode
             for (line in document.lines) {
-                tmpRect.set(line.bounds.left, line.bounds.top, line.bounds.right, line.bounds.bottom)
-                canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
+                if (drawLineHint) {
+                    tmpRect.set(line.bounds.left, line.bounds.top, line.bounds.right, line.bounds.bottom)
+                    canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
+                }
                 // Merge contiguous selected characters into a single smooth rounded rectangle.
                 val chars = line.chars
                 var i = 0
@@ -563,16 +653,39 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Scanning AGSL aurora overlay (Rule 5: time modulo 60s)
-        val shader = scanShader
-        if (isRecognizing && shader != null && width > 0 && height > 0) {
+        // Flyme outward-expanding radial wave (launch) & subtle rim glow (while OCR pending)
+        // Rule 5: time uniform always wraps modulo 60s.
+        if (width > 0 && height > 0) {
             val uTime = (SystemClock.uptimeMillis() % 60_000L) / 1000.0f
-            val progress = ((SystemClock.uptimeMillis() - scanStartUptime) % 1400L) / 1400.0f
-            shader.setFloatUniform("iResolution", width.toFloat(), height.toFloat())
-            shader.setFloatUniform("iTime", uTime)
-            shader.setFloatUniform("iProgress", progress)
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scanPaint)
-            postInvalidateOnAnimation()
+            val nightFlag = if (isNightMode) 1f else 0f
+            if (launchWaveActive) {
+                val shader = radialWaveShader
+                if (shader != null) {
+                    shader.setFloatUniform("iResolution", width.toFloat(), height.toFloat())
+                    shader.setFloatUniform("iProgress", launchWaveProgress)
+                    shader.setFloatUniform("iTime", uTime)
+                    shader.setFloatUniform("iNight", nightFlag)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), radialWavePaint)
+                } else {
+                    val rNorm = 0.05f + 1.43f * launchWaveProgress
+                    val cx = width * 0.5f
+                    val cy = height * 0.5f
+                    val rx = width * 0.55f * rNorm
+                    val ry = height * 0.52f * rNorm
+                    val fade = (1f - launchWaveProgress).coerceIn(0f, 1f)
+                    fallbackWavePaint.alpha = (180 * fade).toInt()
+                    canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, fallbackWavePaint)
+                }
+            } else if (isRecognizing) {
+                val rim = rimGlowShader
+                if (rim != null) {
+                    rim.setFloatUniform("iResolution", width.toFloat(), height.toFloat())
+                    rim.setFloatUniform("iTime", uTime)
+                    rim.setFloatUniform("iNight", nightFlag)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), rimGlowPaint)
+                    postInvalidateOnAnimation()
+                }
+            }
         }
     }
 
@@ -903,24 +1016,59 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
     companion object {
         // Time uniform is always wrapped modulo 60s before reaching AGSL (Rule 5).
-        private const val SCAN_AGSL = """
+        private const val RADIAL_WAVE_AGSL = """
+            uniform float2 iResolution;
+            uniform float iProgress;
+            uniform float iTime;
+            uniform float iNight;
+
+            half4 main(float2 fragCoord) {
+                float2 center = iResolution * 0.5;
+                float2 normScale = max(float2(iResolution.x * 0.55, iResolution.y * 0.52), float2(1.0));
+                float2 p = (fragCoord - center) / normScale;
+                float d = length(p);
+                float R = mix(0.05, 1.48, iProgress);
+
+                float ring = exp(-pow((d - R) / 0.075, 2.0));
+                float trail = exp(-max(0.0, R - d) / 0.26) * smoothstep(R + 0.03, R - 0.03, d);
+
+                float ang = fract(atan(p.y, p.x) / 6.2831853 + iTime * 0.22 + iProgress * 0.35);
+                float s1 = 0.5 + 0.5 * sin(ang * 6.2831853);
+                float s2 = 0.5 + 0.5 * cos(ang * 6.2831853);
+                float3 cyan = float3(0.22, 0.78, 1.00);
+                float3 blue = float3(0.24, 0.52, 1.00);
+                float3 violet = float3(0.56, 0.44, 1.00);
+                float3 col = mix(cyan, blue, s1);
+                col = mix(col, violet, s2 * 0.45);
+                col = mix(col, float3(0.95, 0.99, 1.0), ring * ring * 0.55);
+
+                float env = smoothstep(0.0, 0.08, iProgress) * (1.0 - smoothstep(0.72, 1.0, iProgress));
+                float maxAlpha = (iNight > 0.5) ? 0.58 : 0.46;
+                float alpha = clamp((ring * 0.52 + trail * 0.24) * env, 0.0, maxAlpha);
+                return half4(col * alpha, alpha);
+            }
+        """
+
+        private const val RIM_GLOW_AGSL = """
             uniform float2 iResolution;
             uniform float iTime;
-            uniform float iProgress;
+            uniform float iNight;
 
             half4 main(float2 fragCoord) {
                 float2 uv = fragCoord / max(iResolution, float2(1.0));
-                float band = exp(-pow((uv.y - iProgress) * 5.2, 2.0));
-                float wave = 0.5 + 0.5 * sin(uv.x * 5.0 + iTime * 3.14159);
-                float3 cyan = float3(0.06, 0.75, 0.97);
-                float3 blue = float3(0.29, 0.52, 1.00);
-                float3 purple = float3(0.76, 0.36, 1.00);
-                float3 col = mix(cyan, blue, uv.x);
-                col = mix(col, purple, wave * 0.45);
-                float edge = smoothstep(0.0, 0.04, uv.x) * smoothstep(1.0, 0.96, uv.x)
-                           * smoothstep(0.0, 0.04, uv.y) * smoothstep(1.0, 0.96, uv.y);
-                float rim = (1.0 - edge) * (0.28 + 0.25 * wave);
-                float alpha = clamp(band * 0.30 + rim, 0.0, 0.42);
+                float2 p = uv - float2(0.5);
+                float ang = fract(atan(p.y, p.x) / 6.2831853 + iTime * 0.25);
+                float wave = 0.5 + 0.5 * sin(ang * 6.2831853);
+                float breathe = 0.78 + 0.22 * sin(iTime * 3.14159);
+                float edge = smoothstep(0.0, 0.045, uv.x) * smoothstep(1.0, 0.955, uv.x)
+                           * smoothstep(0.0, 0.032, uv.y) * smoothstep(1.0, 0.968, uv.y);
+                float rim = (1.0 - edge) * breathe;
+                float3 cyan = float3(0.22, 0.78, 1.00);
+                float3 blue = float3(0.24, 0.52, 1.00);
+                float3 violet = float3(0.56, 0.44, 1.00);
+                float3 col = mix(mix(cyan, blue, wave), violet, (1.0 - wave) * 0.38);
+                float maxAlpha = (iNight > 0.5) ? 0.30 : 0.24;
+                float alpha = clamp(rim * maxAlpha, 0.0, maxAlpha);
                 return half4(col * alpha, alpha);
             }
         """

@@ -15,8 +15,9 @@ import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableContainer;
+import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.NinePatchDrawable;
 import android.graphics.drawable.PictureDrawable;
@@ -74,7 +75,9 @@ final class ScreenRecViewCollector {
     private static final int MAX_TEXT_LINES = 180;
     private static final int MAX_IMAGE_CANDIDATES = 24;
     private static final int MAX_OUTPUT_IMAGES = 8;
-    private static final int MIN_IMAGE_SIZE_PX = 150;
+    private static final int MIN_IMAGE_SIZE_PX = 130;
+    private static final int SMALL_ICON_THRESHOLD_PX = 220;
+    private static final int MAX_SKIP_LOGS = 5;
     private static final long MAX_SCAN_DURATION_MS = 35L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -84,30 +87,40 @@ final class ScreenRecViewCollector {
         return t;
     });
 
-    /** Chrome containers whose children must never be boxed as images. */
-    private static final String[] CHROME_CONTAINER_KEYWORDS = {
+    /** Chrome keywords that always mark non-content panels regardless of size. */
+    private static final String[] CHROME_ALWAYS_KEYWORDS = {
+            "floatingactionbutton", "emoji_panel", "emojipanel", "keyboard"
+    };
+
+    /** Bar-like chrome containers; only matched when bar-sized so full-screen wrappers aren't poisoned. */
+    private static final String[] CHROME_BAR_KEYWORDS = {
             "toolbar", "actionbar", "action_bar", "titlebar", "title_bar",
             "headerbar", "header_bar", "tablayout", "tab_bar", "tabbar",
             "bottomnavigation", "bottom_bar", "bottombar", "navigationbar",
-            "input", "composer", "emoji_panel", "emojipanel", "keyboard",
-            "floatingactionbutton", "statusbar", "status_bar", "navbar", "nav_bar"
+            "input", "composer", "statusbar", "status_bar", "navbar", "nav_bar"
     };
 
-    /** Image class / view-id blacklist inspired by OPPO & Flyme rules. */
-    private static final String[] IMAGE_BLACKLIST_KEYWORDS = {
+    /** Hard image class / view-id blacklist inspired by OPPO & Flyme rules. */
+    private static final String[] IMAGE_HARD_BLACKLIST = {
             "avatar", "portrait", "head_img", "headimg", "user_head", "userhead",
-            "face", "icon", "ic_", "logo", "badge", "indicator", "divider",
-            "line_", "shadow", "mask", "blur", "watermark", "wallpaper",
-            "chat_bg", "chatbg", "background", "bg_", "bubble", "btn_", "button",
-            "close", "back", "more", "menu", "send", "status_bar", "nav_bar",
-            "lottie", "pagview", "svga", "ripple", "loading", "placeholder", "spark"
+            "wallpaper", "chat_bg", "chatbg", "status_bar", "nav_bar",
+            "lottie", "pagview", "svga"
+    };
+
+    /** Small-icon blacklist applied only when the view is smaller than SMALL_ICON_THRESHOLD_PX. */
+    private static final String[] IMAGE_SMALL_BLACKLIST = {
+            "icon", "ic_", "logo", "badge", "indicator", "divider",
+            "btn_", "button", "close", "back", "more", "menu", "send"
     };
 
     /** Known real-media view classes that bypass aggressive chrome heuristics. */
     private static final String[] IMAGE_WHITELIST_CLASSES = {
             "ChatMessageCell", "BackupImageView", "URLImageView", "ChattingEmojiView",
             "SimpleDraweeView", "PhotoView", "SubsamplingScaleImageView", "BigImageView",
-            "ScaleImageView", "TouchImageView", "GifImageView", "PhotoImageView"
+            "ScaleImageView", "TouchImageView", "GifImageView", "PhotoImageView",
+            "AIOImageView", "BubbleImageView", "RoundImageView", "RoundedImageView",
+            "AsyncImageView", "NetworkImageView", "GlideImageView", "CoolapkImageView",
+            "MatrixImageView", "ShapeableImageView"
     };
 
     private static final String[] VIEWER_CLASSES = {
@@ -158,6 +171,9 @@ final class ScreenRecViewCollector {
         PortalLog.i(TAG, "view snapshot pkg=" + pkg + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
                 + " elapsed_ms=" + (System.currentTimeMillis() - start));
+        if (images.isEmpty() && !state.skipLogs.isEmpty()) {
+            PortalLog.i(TAG, "skipImg pkg=" + pkg + " " + state.skipLogs);
+        }
 
         if (texts.isEmpty() && images.isEmpty()) {
             return;
@@ -284,7 +300,7 @@ final class ScreenRecViewCollector {
         String clsName = view.getClass().getName();
         String simpleName = view.getClass().getSimpleName();
         String idName = safeResourceName(view);
-        boolean chromeHere = insideChrome || isChromeContainer(clsName, idName);
+        boolean chromeHere = insideChrome || isChromeContainer(clsName, idName, vw, vh, state.screenW, state.screenH);
 
         // 1. Telegram ChatMessageCell / BackupImageView direct extraction (exact ImageReceiver rect!)
         if (simpleName.contains("ChatMessageCell") || simpleName.contains("BackupImageView")) {
@@ -306,6 +322,9 @@ final class ScreenRecViewCollector {
         if (view instanceof ImageView) {
             if (!chromeHere && state.images.size() < MAX_IMAGE_CANDIDATES) {
                 extractImageView((ImageView) view, clsName, simpleName, idName, left, top, vw, vh, state);
+            } else if (chromeHere && vw >= 120 && vh >= 120) {
+                ImageView iv = (ImageView) view;
+                state.recordSkip(simpleName, idName, iv.getDrawable(), vw, vh, "chrome");
             }
             return;
         }
@@ -326,7 +345,7 @@ final class ScreenRecViewCollector {
         // 5. Leaf custom-drawn view: lightweight Flyme FindContentCanvas bitmap probe
         if (!chromeHere && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
                 && state.images.size() < MAX_IMAGE_CANDIDATES
-                && !isBlacklistedImageName(clsName, idName)
+                && !isBlacklistedImageName(clsName, idName, vw, vh)
                 && !isBackgroundBlurDrawable(view.getBackground())) {
             tryCanvasBitmapProbe(view, clsName, left, top, state);
         }
@@ -439,15 +458,17 @@ final class ScreenRecViewCollector {
     private static void extractImageView(ImageView iv, String clsName, String simpleName, String idName,
                                          int left, int top, int vw, int vh, CollectorState state) {
         boolean whitelisted = isWhitelistedImageClass(simpleName) || isWhitelistedImageClass(clsName);
-        if (!whitelisted && isBlacklistedImageName(clsName, idName)) {
+        Drawable drawable = iv.getDrawable();
+        if (!whitelisted && isBlacklistedImageName(clsName, idName, vw, vh)) {
+            state.recordSkip(simpleName, idName, drawable, vw, vh, "blacklist");
             return;
         }
-        Drawable drawable = iv.getDrawable();
         if (!isValidImageDrawable(drawable)) {
+            state.recordSkip(simpleName, idName, drawable, vw, vh, "drawable");
             return;
         }
         Rect rect = computeDrawnImageRect(iv, drawable, left, top, vw, vh);
-        addImageCandidate(rect, clsName, whitelisted, state);
+        addImageCandidate(rect, clsName, simpleName, idName, drawable, whitelisted, state);
     }
 
     private static Rect computeDrawnImageRect(ImageView iv, Drawable d, int left, int top, int vw, int vh) {
@@ -496,17 +517,25 @@ final class ScreenRecViewCollector {
     }
 
     private static void addImageCandidate(Rect raw, String clsName, boolean whitelisted, CollectorState state) {
+        addImageCandidate(raw, clsName, clsName, "", null, whitelisted, state);
+    }
+
+    private static void addImageCandidate(Rect raw, String clsName, String simpleName, String idName,
+                                          Drawable drawable, boolean whitelisted, CollectorState state) {
         Rect r = clipToSafe(raw, state);
         if (r == null) {
+            state.recordSkip(simpleName, idName, drawable, raw.width(), raw.height(), "clipped");
             return;
         }
         int w = r.width();
         int h = r.height();
         if (w < MIN_IMAGE_SIZE_PX || h < MIN_IMAGE_SIZE_PX) {
+            state.recordSkip(simpleName, idName, drawable, w, h, "minSize");
             return;
         }
         float aspect = (float) w / (float) h;
         if (aspect < 0.18f || aspect > 4.8f) {
+            state.recordSkip(simpleName, idName, drawable, w, h, "aspect");
             return;
         }
         // Filter small square chat avatars near the left/right screen margin.
@@ -516,6 +545,7 @@ final class ScreenRecViewCollector {
             boolean nearSide = r.left < marginPx || r.right > state.screenW - marginPx;
             boolean squareish = aspect >= 0.78f && aspect <= 1.28f;
             if (nearSide && squareish && w <= maxAvatarPx && h <= maxAvatarPx) {
+                state.recordSkip(simpleName, idName, drawable, w, h, "avatar");
                 return;
             }
         }
@@ -523,6 +553,7 @@ final class ScreenRecViewCollector {
         boolean isViewer = isViewerClass(clsName);
         float areaRatio = ((float) w * h) / (float) Math.max(1, state.screenW * (state.safeBottom - state.safeTop));
         if (!isViewer && (areaRatio >= 0.82f || (w >= state.screenW * 0.94f && h >= state.screenH * 0.78f))) {
+            state.recordSkip(simpleName, idName, drawable, w, h, "wallpaper");
             return;
         }
         state.images.add(new ImageCandidate(r, whitelisted));
@@ -573,7 +604,29 @@ final class ScreenRecViewCollector {
     }
 
     private static boolean isValidImageDrawable(Drawable d) {
-        if (d == null) {
+        return isValidImageDrawable(d, 0);
+    }
+
+    private static boolean isValidImageDrawable(Drawable d, int depth) {
+        if (d == null || depth > 4) {
+            return false;
+        }
+        if (d instanceof DrawableWrapper) {
+            return isValidImageDrawable(((DrawableWrapper) d).getDrawable(), depth + 1);
+        }
+        if (d instanceof DrawableContainer) {
+            Drawable current = d.getCurrent();
+            if (current != null && current != d) {
+                return isValidImageDrawable(current, depth + 1);
+            }
+        }
+        if (d instanceof LayerDrawable) {
+            LayerDrawable ld = (LayerDrawable) d;
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                if (isValidImageDrawable(ld.getDrawable(i), depth + 1)) {
+                    return true;
+                }
+            }
             return false;
         }
         if (d instanceof ColorDrawable || d instanceof GradientDrawable || d instanceof ShapeDrawable
@@ -591,31 +644,30 @@ final class ScreenRecViewCollector {
         if (d instanceof AnimatedImageDrawable || d instanceof PictureDrawable) {
             return true;
         }
-        if (d instanceof InsetDrawable) {
-            return isValidImageDrawable(((InsetDrawable) d).getDrawable());
-        }
-        if (d instanceof LayerDrawable) {
-            LayerDrawable ld = (LayerDrawable) d;
-            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
-                if (isValidImageDrawable(ld.getDrawable(i))) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        String name = d.getClass().getName();
-        return name.contains("URLDrawable") || name.contains("Bitmap")
-                || name.contains("Gif") || name.contains("Webp") || name.contains("Rounded");
+        // Blacklist-based acceptance for Fresco, Glide, Coil, QQ URLDrawable, and custom media drawables.
+        int iw = d.getIntrinsicWidth();
+        int ih = d.getIntrinsicHeight();
+        return (iw <= 0 || iw >= 48) && (ih <= 0 || ih >= 48);
     }
 
     private static boolean isBackgroundBlurDrawable(Drawable d) {
         return d != null && d.getClass().getName().contains("BackgroundBlurDrawable");
     }
 
-    private static boolean isChromeContainer(String clsName, String idName) {
+    private static boolean isChromeContainer(String clsName, String idName, int vw, int vh,
+                                             int screenW, int screenH) {
         String lowerCls = clsName.toLowerCase(Locale.US);
         String lowerId = idName.toLowerCase(Locale.US);
-        for (String kw : CHROME_CONTAINER_KEYWORDS) {
+        for (String kw : CHROME_ALWAYS_KEYWORDS) {
+            if (lowerCls.contains(kw) || lowerId.contains(kw)) {
+                return true;
+            }
+        }
+        boolean barSized = vh < screenH * 0.16f || vw < screenW * 0.22f;
+        if (!barSized) {
+            return false;
+        }
+        for (String kw : CHROME_BAR_KEYWORDS) {
             if (lowerCls.contains(kw) || lowerId.contains(kw)) {
                 return true;
             }
@@ -623,12 +675,19 @@ final class ScreenRecViewCollector {
         return false;
     }
 
-    private static boolean isBlacklistedImageName(String clsName, String idName) {
+    private static boolean isBlacklistedImageName(String clsName, String idName, int vw, int vh) {
         String lowerCls = clsName.toLowerCase(Locale.US);
         String lowerId = idName.toLowerCase(Locale.US);
-        for (String kw : IMAGE_BLACKLIST_KEYWORDS) {
+        for (String kw : IMAGE_HARD_BLACKLIST) {
             if (lowerCls.contains(kw) || lowerId.contains(kw)) {
                 return true;
+            }
+        }
+        if (vw < SMALL_ICON_THRESHOLD_PX || vh < SMALL_ICON_THRESHOLD_PX) {
+            for (String kw : IMAGE_SMALL_BLACKLIST) {
+                if (lowerCls.contains(kw) || lowerId.contains(kw)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -805,6 +864,7 @@ final class ScreenRecViewCollector {
         int nextPara;
         final List<TextEntry> texts = new ArrayList<>();
         final List<ImageCandidate> images = new ArrayList<>();
+        final List<String> skipLogs = new ArrayList<>();
         private final Set<String> seenTextKeys = new HashSet<>();
 
         CollectorState(int screenW, int screenH, float density, int safeTop, int safeBottom, long startMs) {
@@ -819,6 +879,15 @@ final class ScreenRecViewCollector {
         boolean dedupText(String text, Rect r) {
             String key = text + "@" + (r.left / 16) + "," + (r.top / 16);
             return seenTextKeys.add(key);
+        }
+
+        void recordSkip(String simpleCls, String idName, Drawable drawable, int w, int h, String reason) {
+            if (skipLogs.size() >= MAX_SKIP_LOGS || w < 120 || h < 120) {
+                return;
+            }
+            String dName = drawable != null ? drawable.getClass().getSimpleName() : "null";
+            String idPart = (idName != null && !idName.isEmpty()) ? idName : "-";
+            skipLogs.add(simpleCls + "/" + idPart + "/" + dName + "/" + w + "x" + h + "/" + reason);
         }
     }
 

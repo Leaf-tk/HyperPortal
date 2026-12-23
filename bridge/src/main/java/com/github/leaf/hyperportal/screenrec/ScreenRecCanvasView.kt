@@ -4,6 +4,7 @@ package com.github.leaf.hyperportal.screenrec
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -44,6 +45,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     interface Listener {
         fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean)
         fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF)
+        fun onImageTapped(imageRect: RectF, screenRect: RectF)
         fun onCropChanged(imageRect: RectF?, screenRect: RectF?)
         fun onBlankTap()
     }
@@ -53,7 +55,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private var screenshot: Bitmap? = null
     private var document: ScreenRecDocument = ScreenRecDocument.empty()
     private var qrHits: List<QrCodeScanner.QrHit> = emptyList()
+    private var detectedImages: List<RectF> = emptyList()
+    private var selectedImageIndex: Int = -1
     private val selectionEngine = FlymeSelectionEngine()
+    private val isNightMode: Boolean
+        get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 
     private var mode: Mode = Mode.TEXT
     private var isRecognizing: Boolean = true
@@ -88,11 +95,25 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private val dp: (Float) -> Float = { it * density }
 
     private val lineHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(18, 255, 255, 255)
+        color = if (isNightMode) Color.argb(20, 255, 255, 255) else Color.argb(18, 0, 0, 0)
         style = Paint.Style.FILL
     }
     private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(115, 56, 130, 246)
+        color = if (isNightMode) Color.argb(115, 56, 130, 246) else Color.argb(82, 41, 121, 255)
+        style = Paint.Style.FILL
+    }
+    private val imageStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isNightMode) Color.argb(170, 255, 255, 255) else Color.argb(165, 41, 121, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.8f)
+    }
+    private val imageSelectedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(245, 41, 121, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(3f)
+    }
+    private val imageSelectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(30, 41, 121, 255)
         style = Paint.Style.FILL
     }
     private val entityUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -222,6 +243,20 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         qrHits = hits
         contentPathDirty = true
         invalidate()
+    }
+
+    fun setDetectedImages(images: List<RectF>) {
+        detectedImages = images
+        selectedImageIndex = -1
+        contentPathDirty = true
+        invalidate()
+    }
+
+    fun clearSelectedImage() {
+        if (selectedImageIndex != -1) {
+            selectedImageIndex = -1
+            invalidate()
+        }
     }
 
     fun setMode(newMode: Mode) {
@@ -413,6 +448,17 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             )
             contentPath.addRoundRect(tmpRect, qrR, qrR, Path.Direction.CW)
         }
+        val imgPad = dp(4f)
+        val imgR = dp(10f)
+        for (img in detectedImages) {
+            tmpRect.set(
+                img.left - imgPad,
+                img.top - imgPad,
+                img.right + imgPad,
+                img.bottom + imgPad,
+            )
+            contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -437,26 +483,54 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 node.alpha = alpha
                 canvas.drawRenderNode(node)
             }
-            outerDimPaint.alpha = (if (mode == Mode.CROP) 92 else (48 * alpha).toInt())
+            outerDimPaint.alpha = if (mode == Mode.CROP) {
+                if (isNightMode) 96 else 72
+            } else {
+                ((if (isNightMode) 48 else 26) * alpha).toInt()
+            }
             canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
             canvas.restore()
         } else if (mode == Mode.CROP) {
-            outerDimPaint.alpha = 88
+            outerDimPaint.alpha = if (isNightMode) 92 else 68
             canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
         }
 
-        // 3. Text highlights & entities (TEXT mode)
+        // 3. Detected images, merged text highlights & entities (TEXT mode)
         if (mode == Mode.TEXT) {
-            val charRadius = dp(4f)
+            val imgCorner = dp(10f)
+            detectedImages.forEachIndexed { idx, img ->
+                if (idx == selectedImageIndex) {
+                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
+                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
+                } else {
+                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
+                }
+            }
+            val selRadius = dp(5f)
             val lineRadius = dp(5f)
             for (line in document.lines) {
                 tmpRect.set(line.bounds.left, line.bounds.top, line.bounds.right, line.bounds.bottom)
                 canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
-                for (ch in line.chars) {
-                    if (ch.selected) {
-                        tmpRect.set(ch.bounds.left, ch.bounds.top, ch.bounds.right, ch.bounds.bottom)
-                        canvas.drawRoundRect(tmpRect, charRadius, charRadius, selectedPaint)
+                // Merge contiguous selected characters into a single smooth rounded rectangle.
+                val chars = line.chars
+                var i = 0
+                while (i < chars.size) {
+                    if (!chars[i].selected) {
+                        i++
+                        continue
                     }
+                    val start = i
+                    var minTop = min(line.bounds.top, chars[i].bounds.top)
+                    var maxBottom = max(line.bounds.bottom, chars[i].bounds.bottom)
+                    while (i + 1 < chars.size && chars[i + 1].selected) {
+                        i++
+                        if (chars[i].bounds.top < minTop) minTop = chars[i].bounds.top
+                        if (chars[i].bounds.bottom > maxBottom) maxBottom = chars[i].bounds.bottom
+                    }
+                    val end = i
+                    tmpRect.set(chars[start].bounds.left, minTop, chars[end].bounds.right, maxBottom)
+                    canvas.drawRoundRect(tmpRect, selRadius, selRadius, selectedPaint)
+                    i++
                 }
             }
             for (entity in document.entities) {
@@ -588,6 +662,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
                 // Direct swipe-to-select (no long press)
                 if (selectionEngine.onDown(ix, iy)) {
+                    selectedImageIndex = -1
                     showMagnifier(event.x, event.y)
                     invalidate()
                     return true
@@ -632,11 +707,30 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     // Check QR badge tap first
                     val hit = qrHits.firstOrNull { it.bounds.contains(ix, iy) }
                     if (hit != null) {
+                        selectedImageIndex = -1
                         listener?.onQrTapped(hit, mapToScreen(hit.bounds))
+                        invalidate()
+                        return true
+                    }
+                    // Check detected image tap next (pops image menu without switching to Crop mode)
+                    val imgIdx = detectedImages.indexOfFirst { it.contains(ix, iy) }
+                    if (imgIdx >= 0) {
+                        if (selectionEngine.hasSelection()) {
+                            selectionEngine.clearSelection()
+                            listener?.onSelectionChanged("", null, false)
+                        }
+                        selectedImageIndex = imgIdx
+                        val imgRect = detectedImages[imgIdx]
+                        listener?.onImageTapped(RectF(imgRect), mapToScreen(imgRect))
+                        invalidate()
                         return true
                     }
                     // Short tap on blank clears selection (Flyme rule)
-                    if (selectionEngine.hasSelection()) {
+                    if (selectedImageIndex >= 0) {
+                        selectedImageIndex = -1
+                        invalidate()
+                        listener?.onBlankTap()
+                    } else if (selectionEngine.hasSelection()) {
                         clearSelection()
                     } else {
                         listener?.onBlankTap()

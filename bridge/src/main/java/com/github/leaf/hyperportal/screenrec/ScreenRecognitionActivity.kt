@@ -42,11 +42,16 @@ class ScreenRecognitionActivity : Activity() {
     private var frozenBitmap: Bitmap? = null
     private var ocrRequest: AicrOcrClient.Request? = null
     private var lastAnchor: RectF? = null
+    private var activeImageRect: RectF? = null
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var ocrFinished = false
     private var qrFinished = false
+    private var imgFinished = false
     private var ocrLineCount = 0
+    private var imgCount = 0
     private var qrCount = 0
+    private var safeTopPx = 0
+    private var safeBottomPx = 0
 
     private lateinit var packageProbe: AndroidSmartPackageProbe
     private lateinit var smartRules: SmartRuleStore.Rules
@@ -80,28 +85,43 @@ class ScreenRecognitionActivity : Activity() {
 
         registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
 
+        val dm = resources.displayMetrics
+        safeTopPx = resolveSystemBarHeight("status_bar_height", (dm.density * 36f).toInt())
+        safeBottomPx = bitmap.height - resolveSystemBarHeight("navigation_bar_height", (dm.density * 24f).toInt())
+
         val root = FrameLayout(this)
         canvasView = ScreenRecCanvasView(this).apply {
             setScreenshot(bitmap)
             setRecognizing(true)
             listener = object : ScreenRecCanvasView.Listener {
                 override fun onSelectionChanged(selectedText: String, screenAnchor: RectF?, allSelected: Boolean) {
+                    activeImageRect = null
                     lastAnchor = screenAnchor
                     val match = resolveSmartMatch(selectedText)
                     menuOverlay.showTextMenu(selectedText, screenAnchor, allSelected, match)
                 }
 
                 override fun onQrTapped(hit: QrCodeScanner.QrHit, screenRect: RectF) {
+                    activeImageRect = null
                     activeQrHit = hit
                     menuOverlay.showQrCard(hit)
                 }
 
+                override fun onImageTapped(imageRect: RectF, screenRect: RectF) {
+                    activeQrHit = null
+                    activeImageRect = imageRect
+                    menuOverlay.showImageMenu(screenRect)
+                }
+
                 override fun onCropChanged(imageRect: RectF?, screenRect: RectF?) {
+                    activeImageRect = null
                     menuOverlay.showCropMenu(screenRect)
                 }
 
                 override fun onBlankTap() {
+                    activeImageRect = null
                     menuOverlay.hideQrCard()
+                    menuOverlay.hideFloatingMenu()
                 }
             }
         }
@@ -125,6 +145,10 @@ class ScreenRecognitionActivity : Activity() {
         )
         root.setOnApplyWindowInsetsListener { _: View, insets: WindowInsets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            if (bars.top > 0) safeTopPx = bars.top
+            frozenBitmap?.let { bmp ->
+                safeBottomPx = bmp.height - bars.bottom.coerceAtLeast(0)
+            }
             menuOverlay.applySafeInsets(bars.top, bars.bottom)
             insets
         }
@@ -144,24 +168,45 @@ class ScreenRecognitionActivity : Activity() {
         ) { result, error ->
             if (isDestroyed || isFinishing) return@recognizeForScreenRec
             ocrFinished = true
-            if (result != null && result.lines.isNotEmpty()) {
-                bgExecutor.execute {
-                    val doc = ScreenRecDocument.buildFromOcr(result) { text ->
+            bgExecutor.execute {
+                val doc = if (result != null && result.lines.isNotEmpty()) {
+                    val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
                         SmartActionMatcher.match(text, smartRules, packageProbe)
                     }
-                    mainHandler.post {
-                        if (isDestroyed || isFinishing) return@post
-                        ocrLineCount = doc.lines.size
-                        canvasView.setDocument(doc)
-                        updateRecognitionDoneState()
+                    // Drop accidental status-bar / gesture-bar OCR hits (e.g. top-left clock).
+                    val filteredLines = fullDoc.lines.filter { line ->
+                        line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx
+                    }.mapIndexed { idx, line ->
+                        line.copy(
+                            lineIndex = idx,
+                            chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = idx, charIndex = ci) },
+                        )
                     }
+                    ScreenRecDocument(filteredLines, fullDoc.entities)
+                } else {
+                    if (error != null) {
+                        PortalLog.i(TAG, "OCR returned no text or error: ${error.message}")
+                    }
+                    ScreenRecDocument.empty()
                 }
-            } else {
-                if (error != null) {
-                    PortalLog.i(TAG, "OCR returned no text or error: ${error.message}")
+                val textBounds = doc.lines.map { it.bounds }
+                val minImgSize = resources.displayMetrics.density * 72f
+                val images = ScreenRecImageDetector.detect(
+                    bitmap = bitmap,
+                    ocrTextRects = textBounds,
+                    safeTopPx = safeTopPx,
+                    safeBottomPx = safeBottomPx,
+                    minSizePx = minImgSize,
+                )
+                mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
+                    ocrLineCount = doc.lines.size
+                    imgCount = images.size
+                    imgFinished = true
+                    canvasView.setDocument(doc)
+                    canvasView.setDetectedImages(images)
+                    updateRecognitionDoneState()
                 }
-                ocrLineCount = 0
-                updateRecognitionDoneState()
             }
         }
 
@@ -181,16 +226,24 @@ class ScreenRecognitionActivity : Activity() {
     }
 
     private fun updateRecognitionDoneState() {
-        if (ocrFinished && qrFinished) {
+        if (ocrFinished && qrFinished && imgFinished) {
             canvasView.setRecognizing(false)
-            val status = when {
-                ocrLineCount > 0 && qrCount > 0 -> "直接划字 · ${qrCount} 个二维码"
-                ocrLineCount > 0 -> "直接划字，可多段拼接"
-                qrCount > 0 -> "发现 ${qrCount} 个二维码 · 可切「框图」"
-                else -> "未识别到文字，可切「框图」自由裁剪"
+            val parts = ArrayList<String>()
+            if (ocrLineCount > 0) parts.add("直接划字")
+            if (imgCount > 0) parts.add("${imgCount} 张图可点选")
+            if (qrCount > 0) parts.add("${qrCount} 个二维码")
+            val status = if (parts.isEmpty()) {
+                "未识别到文字，可切「框图」自由裁剪"
+            } else {
+                parts.joinToString(" · ")
             }
             menuOverlay.setStatus(status)
         }
+    }
+
+    private fun resolveSystemBarHeight(name: String, fallback: Int): Int {
+        val id = resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else fallback
     }
 
     private fun resolveSmartMatch(selectedText: String): SmartActionMatcher.MatchResult? {
@@ -316,7 +369,7 @@ class ScreenRecognitionActivity : Activity() {
 
     private fun cropCurrent(): Bitmap? {
         val bmp = frozenBitmap ?: return null
-        val rect = canvasView.getCropImageRect() ?: return null
+        val rect = activeImageRect ?: canvasView.getCropImageRect() ?: return null
         return ScreenRecActionExecutor.cropBitmap(bmp, rect)
     }
 

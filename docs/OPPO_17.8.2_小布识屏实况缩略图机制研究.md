@@ -80,19 +80,25 @@
 
 ## 3. 移植到 HyperPortal（Android HyperOS）的取舍
 
+> **完整实现细节、目标 App 精确模型字段链、小红书本地缓存切片格式、网络/TUN 超时调优与踩坑记录**已统一整理到：
+> **`docs/全屏识别_Live图提取与MotionPhoto封装实现手册.md`**（以该手册和当前代码为准）。
+> 本节仅保留小布机制与 HyperPortal 实现的对应关系概览。
+
 我们在目标 App 进程内已有直接 Java `View` 引用（`ScreenRecViewCollector`），无需跨进程 `AssistStructure` / `OplusDirect` / `Anteater` 服务（HyperOS 没有 ColorOS 的 `com.coloros.favorite` 与规则服务端）：
 
-| 小布机制 | HyperPortal 落地方式 |
+| 小布机制 | HyperPortal 落地方式（当前实现） |
 |---|---|
-| `viewClassName` 精确匹配包含缩略图 `ImageView` | `ScreenRecViewCollector` 对可见 `ImageView` 使用 `LivePhotoRules.Rule` 三选一 OR（精确 `clsName in viewClassNames` / `behaviorClassName` / `widthList`+`heightList`）直接标为 Live 候选；普通非规则 `ImageView` 不受影响 |
+| `viewClassName` 精确匹配包含缩略图 `ImageView` | `ScreenRecViewCollector` 对可见 `ImageView` 使用 `LivePhotoRules.Rule` 三选一 OR（精确 `clsName in viewClassNames` / `behaviorClassName` / `widthList`+`heightList`）标为 Live 候选 |
 | 容器类 `viewClassName`（如 `CommentSinglePictureView`） | 作为 `standaloneAllowed=false` 锚点，只 IoU 合并进其内部可见图片框，**绝不单独再画一个重叠框** |
-| `assistCoverViewClassNames` 封面配对 | 保留并支持 `alpha=0`（自动播放中封面淡出）的封面作封面源；只合并进同矩形框 |
-| 按 `(url, rect)` 配回缩略图（Anteater `view_to_rect`） | 在目标进程内更直接：以该缩略图所在的 `cardRoot`（RecyclerView/ViewPager 的 item 根 View）+ 自身 tag/自定义字段为作用域做 Phase 0 模型采集，把每个模型（XHS `NoteImage`/`LivePhotoInfo`、抖音 `ImageUrlStruct.video`/`Video`）的 MP4 与封面 URL **成组保存**，再用缩略图当前 URL 的 token 匹配模型的 `uri`/`fileId`/封面 URL 实现一一对应；若作用域内有多个不同 MP4 模型且无 token 匹配，拒绝跨模型乱配，避免串视频 |
-| 原图封面 | 模型封面 URL 优先取 `NoteImage.urlSizeLarge` / `original` / `url` / `urlMultiLevel.high` 或 `LivePhotoInfo.image.firstFrame`、抖音 `ImageUrlStruct.urlList`/`watermarkFreeDownloadUrlList`；本地原图文件/Fresco 源 URL 补充；**当封面缺失时直接用 `MediaMetadataRetriever` 从已校验 MP4 抽第 0 帧**兜底，绝不用 `312x312` 小占位图盖过原图 |
-| `url` 判定 `n()` | `livePhotoVersion<=1` 必须含 `.mp4`；`>=2` 放宽非 `@FAIL:` 视频流 URL（仍排除常见静态图扩展/图床域名），且下载/本地读取均以 ISO-BMFF `ftyp` 魔数（排除 HEIF/AVIF 品牌）最终确认 |
-| 背景遮挡过滤（`Region` >50%） | 窗口与前台 resumed `Activity` 严格绑定（只遍历属于该 Activity 的窗口 DecorView/Dialog 窗口，不按面积回退选到底层 Activity）；`walk` 先序 `drawSeq` 记录图片/播放器面/不透明纯色面板遮挡源，用 `Region` 并集统计晚于候选绘制的遮挡面积，>55% 被覆盖则剔除 |
-| 实况角标与保存 | `isLivePhoto` 显示 `实况`，`MotionPhotoMuxer` 同时写入 `GCamera:MotionPhoto` + `MicroVideo` + `Container:Directory`，以 `image/jpeg` + `MVIMG_` 前缀存入相册（已验证可被相册识别） |
+| `assistCoverViewClassNames` 封面配对 | 支持 `alpha=0`（自动播放中封面淡出）的封面作 `coverView` 源；只合并进同矩形框，**封面引用自身绝不独立产生图片框** |
+| 按 `(url, rect)` 配回缩略图（Anteater `view_to_rect`） | 以缩略图所在 item 根 View（`cardRoot`）+ 自身 tag/字段为 Phase 0 作用域收集 `ModelHit`（MP4 与封面 URL 成组，共享 URL 的模型先合并成组）；抖音只采 `VideoUrlModel` 字段（不采封面 `UrlModel`）；按 URL token/hex ID、`adapterPosition`、`idRegular` 页码唯一匹配归属；**普通 `ImageView` 缩略图 `allowBroadSearch=false`，禁止全局 URL 兜底乱配**；只有真实 `TextureView`/`SurfaceView` 播放器锚点才允许广搜 Activity/Fragment |
+| 小红书本地视频获取 | 除模型 URL 外，直接读小红书自己进程内可读的 `rescache/live_photo_netcache/preload` 缓存（解析同名 `-map` 的 `total_file_size`/`entry_physical_pos` 切片，过完整 ISO BMFF box 校验），本地命中时零网络毫秒返回 |
+| 原图封面 | 模型高清封面 URL 优先（小红书 URL 做 `w/1920/format/jpg/q/92` 升级）+ 本地原图文件；长边 `<700px` 时用 `MediaMetadataRetriever` 从已验证 MP4 抽第 0 帧兜底，绝不用 `312x312` 小图标盖过原图 |
+| `url` 判定 `n()` 与下载 | `livePhotoVersion<=1` 必须含 `.mp4`；`>=2` 放宽非 `@FAIL:` URL 但仍硬排除图片特征（`douyinpic`、`~tplv-`、`imageview2`、`.image`、图片扩展名）。下载保留原 scheme，连接/读取超时按 TUN 代理链路调为 3s/6s，可信模型最多 3 个镜像 URL 并发竞速取首个完整 MP4；所有读取统一过 `isCompleteMp4`（box 链精确平铺且含 `moov`+`mdat`） |
+| 背景遮挡过滤与窗口绑定 | **遍历根严格用 `activity.getWindow().getDecorView()`**（不用同属 Activity Context 的 Dialog 浮层窗口）；`walk` 先序 `drawOrder` 记录后绘制的遮挡源，按未裁剪屏幕矩形 `rawRect` 用 `Region` 统计覆盖面积，**>45% 被覆盖则剔除**，并剔除短边 `<160px` 的裁剪残条；重叠去重保留更大候选并把 Live 引用合并过去 |
+| 实况角标与保存 | `isLivePhoto` 显示 `实况`，`MotionPhotoMuxer` 同时写入 `GCamera:MotionPhoto` + `MicroVideo` + `Container:Directory`，以 `image/jpeg` + `MVIMG_` 前缀存入相册（已验证可被小米相册识别并播放） |
 
 ### 后续排查入口
 
-- 日志 tag：`HyperPortal/ViewCol`（候选数 `liveCand`、遮挡跳过原因 `occluded`）、`DragSharePoC`（`screenrec-live mp4 found kind=card-file|model-url|file|url`、miss 时的 `models` / `rejectedUrls` 样本）、`PortalFileProvider`（`deliverViewImage ok ... live=true`）。
+- 日志 tag：`HyperPortal/ViewCol`（`wins`、`boxes`、`liveCand`、`skipImg` 遮挡/裁剪原因）、`DragSharePoC`（`screenrec-live mp4 found kind=xhs-preload-cache|model-local|model-curi|card-file|model-race|file|path|url`、miss 时的 `local-only miss` / `models` / `rejectedUrls`、`payload ready`）、`PortalFileProvider`（`deliverViewImage ok ... live=true` 或 `fallback static`）。
+- 完整排障步骤与二进制验证注意事项见 `docs/全屏识别_Live图提取与MotionPhoto封装实现手册.md` §8。

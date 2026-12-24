@@ -212,6 +212,22 @@ All build and deployment tasks are unified under `tools/`:
 - **`PortalSystemModule.java`**:
   - `hookDragState(XC_LoadPackage.LoadPackageParam lpparam)`: Attaches to `com.android.server.wm.DragState`.
   - `SurfaceControl.Transaction.setMatrix(...)`: Applies 3D rotation matrix to `mSurfaceControl`.
+- **全屏识别 Live 图（Motion Photo）链路**（只动 ScreenRec，勿改单指拖拽主流程；完整手册见
+  `docs/全屏识别_Live图提取与MotionPhoto封装实现手册.md`）：
+  - 规则：`tools/gen_live_rules.py` 从 `DirectService.db`（`scene='liveExtraction'`）生成纯 Java
+    `aes/src/dev/dragshare/catcher/LivePhotoRules.java`（含 `viewClassNames` / `behaviorClassNames` /
+    `assistCoverViewClassNames` / `widthList` / `heightList` / `livePhotoVersion` / `idRegular`）。
+  - 采集合并与遮挡过滤：`ScreenRecViewCollector.java`（严格遍历 `activity.getWindow().getDecorView()`，
+    缩略图 `ImageView` 命中 `viewClassNames` 也可成为 Live 候选但禁止全局 URL 乱配视频；重叠去重保留大图，
+    `assistCover` 与容器锚点绝不单独画框）。
+  - MP4 查找（全在后台线程）：`ScreenRecLivePhoto.java`（小红书模型链 + 本地 `live_photo_netcache` 预加载
+    缓存 `-map` 切片直读 + 多镜像并发竞速硬超时下载；抖音只采 `VideoUrlModel` 字段；所有来源过
+    `isCompleteMp4` box 链完整性校验；自己超时不冷却域名）。找不到 MP4 时回退原静态原图/GIF 管道。
+  - 合成与保存：`MotionPhotoMuxer.kt`（标准 Motion Photo v1 + MicroVideo XMP，MP4 紧跟 `FF D9`），
+    `PortalFileProvider` 通过 `view_image_video_pfd` / `view_image_is_live` 在 Binder 线程合成
+    `MVIMG_*.jpg`；`ScreenCaptureSessionStore.OriginalImage.isLivePhoto` 驱动 `"实况"` 角标与
+    `Pictures/HyperPortal` 下 `MVIMG_HyperPortal_*.jpg`（`image/jpeg`）保存。
+
 - **`TextSegmentationActivity.kt`**:
   - Compose BigBang overlay shell; launched from the SystemUI dock's “文本分词” target.
   - Word-chip selection/copy/search/share live in `BoomChipPage` / `BoomActionHandler`.

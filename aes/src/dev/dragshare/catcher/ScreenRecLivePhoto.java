@@ -370,10 +370,42 @@ final class ScreenRecLivePhoto {
                 -1, -1, liveView instanceof TextureView || liveView instanceof SurfaceView);
     }
 
+    /** Pre-built once-per-snapshot Activity + recursive Fragment Live Photo model index. */
+    static final class PageModelIndex {
+        final List<ModelHit> hits;
+
+        PageModelIndex(List<ModelHit> hits) {
+            this.hits = hits != null ? hits : Collections.<ModelHit>emptyList();
+        }
+    }
+
+    static PageModelIndex buildPageModelIndex(Activity activity, int livePhotoVersion) {
+        if (activity == null) return new PageModelIndex(Collections.<ModelHit>emptyList());
+        long now = SystemClock.uptimeMillis();
+        WalkState s = new WalkState(livePhotoVersion, now + 180L);
+        s.collectModels = true;
+        s.phaseDeadlineUptime = now + 150L;
+        scanCustomFieldsOf(s, activity, android.app.Activity.class.getName(), "act", 1, 40);
+        collectFragmentsOfActivity(s, activity);
+        runObjectWalk(s, 640);
+        s.collectModels = false;
+        pruneEmptyModelHits(s.modelHits);
+        mergeOverlappingModelHits(s.modelHits);
+        return new PageModelIndex(new ArrayList<>(s.modelHits));
+    }
+
     static Mp4Source findMp4(android.content.Context ctx, View liveView, View coverView,
                              Activity activity, int livePhotoVersion, long deadlineMs,
                              int adapterPosition, int currentPageIndex,
                              boolean allowBroadSearch) {
+        return findMp4(ctx, liveView, coverView, activity, livePhotoVersion, deadlineMs,
+                adapterPosition, currentPageIndex, allowBroadSearch, null);
+    }
+
+    static Mp4Source findMp4(android.content.Context ctx, View liveView, View coverView,
+                             Activity activity, int livePhotoVersion, long deadlineMs,
+                             int adapterPosition, int currentPageIndex,
+                             boolean allowBroadSearch, PageModelIndex pageIndex) {
         long overallStartMs = System.currentTimeMillis();
         long walkStartUptime = SystemClock.uptimeMillis();
         long overallWalkDeadline = walkStartUptime + WALK_BUDGET_MS + 60L;
@@ -385,39 +417,78 @@ final class ScreenRecLivePhoto {
         WalkState s = new WalkState(livePhotoVersion, overallWalkDeadline);
         Set<String> viewTokens = buildViewTokens(liveView, coverView);
 
-        // Phase 0: card-local scoped model matching (view tags/fields + item root).
-        View cardRoot = findCardRoot(liveView);
-        s.collectModels = true;
-        seedCardScopedRoots(s, liveView, coverView, cardRoot);
-        s.phaseDeadlineUptime = SystemClock.uptimeMillis() + 90L;
-        runObjectWalk(s, 320);
-        s.collectModels = false;
-        pruneEmptyModelHits(s.modelHits);
-        mergeOverlappingModelHits(s.modelHits);
+        // Phase 0a: strict view-own scope (liveView + coverView tags/fields ONLY).
+        // Prevents card/RecyclerView sibling items from polluting a single view-owned model
+        // (e.g. XHS CommentSinglePictureView holding its own CommentPictureInfo).
+        ModelHit bestHit = null;
+        boolean trusted = false;
+        WalkState sOwn = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 55L);
+        sOwn.collectModels = true;
+        sOwn.phaseDeadlineUptime = SystemClock.uptimeMillis() + 45L;
+        if (liveView != null) enqueueViewTagsAndFields(sOwn, liveView, "lv", 0);
+        if (coverView != null && coverView != liveView) {
+            enqueueViewTags(sOwn, coverView, "cv", 0);
+            scanCustomFieldsOf(sOwn, coverView, View.class.getName(), "cvf", 0, 20);
+        }
+        runObjectWalk(sOwn, 160);
+        sOwn.collectModels = false;
+        pruneEmptyModelHits(sOwn.modelHits);
+        mergeOverlappingModelHits(sOwn.modelHits);
+        if (!sOwn.modelHits.isEmpty()) {
+            ModelHit ownHit = selectModelHit(sOwn.modelHits, viewTokens, adapterPosition, currentPageIndex);
+            boolean ownTrusted = ownHit != null && (sOwn.modelHits.size() <= 1
+                    || ownHit.identityMatched || ownHit.positionMatched);
+            if (ownTrusted) {
+                bestHit = ownHit;
+                trusted = true;
+                s.modelHits.addAll(sOwn.modelHits);
+            }
+        }
 
-        ModelHit bestHit = selectModelHit(s.modelHits, viewTokens, adapterPosition, currentPageIndex);
-        boolean trusted = bestHit != null && (s.modelHits.size() <= 1
-                || bestHit.identityMatched || bestHit.positionMatched);
+        // Phase 0b: card-local scoped model matching (cardRoot + RV ViewHolder/Adapter or VP).
+        if (!trusted) {
+            View cardRoot = findCardRoot(liveView);
+            s.collectModels = true;
+            seedCardScopedRoots(s, liveView, coverView, cardRoot);
+            s.phaseDeadlineUptime = SystemClock.uptimeMillis() + 90L;
+            runObjectWalk(s, 320);
+            s.collectModels = false;
+            pruneEmptyModelHits(s.modelHits);
+            mergeOverlappingModelHits(s.modelHits);
 
-        // Phase 0b (thumbnails whose card scope held no unambiguous model, but which DO
-        // expose a Fresco/source image identity): match models from ancestor/Activity
-        // fields ONLY by exact URL token/hex-id identity to THIS view. Never positional or
-        // "only model in list" fallback here -> zero cross-photo video pairing.
+            bestHit = selectModelHit(s.modelHits, viewTokens, adapterPosition, currentPageIndex);
+            trusted = bestHit != null && (s.modelHits.size() <= 1
+                    || bestHit.identityMatched || bestHit.positionMatched);
+        }
+
+        // Phase 0b: exact URL token/hex-id match against ancestor/Activity models.
+        // Reuses shared PageModelIndex when available to avoid repeating full Activity BFS.
         if ((!trusted || bestHit == null) && !viewTokens.isEmpty()) {
-            WalkState s0b = new WalkState(livePhotoVersion,
-                    SystemClock.uptimeMillis() + 120L);
-            s0b.collectModels = true;
-            s0b.phaseDeadlineUptime = SystemClock.uptimeMillis() + 110L;
-            collectAncestorFields(s0b, liveView, 5);
-            if (coverView != null && coverView != liveView) collectAncestorFields(s0b, coverView, 4);
-            seedBroadRoots(s0b, liveView, coverView, activity);
-            runObjectWalk(s0b, 520);
-            s0b.collectModels = false;
-            pruneEmptyModelHits(s0b.modelHits);
-            mergeOverlappingModelHits(s0b.modelHits);
             List<ModelHit> identityHits = new ArrayList<>();
-            for (ModelHit mh : s0b.modelHits) {
-                if (hitMatchesTokens(mh, viewTokens)) identityHits.add(mh);
+            if (pageIndex != null) {
+                for (ModelHit mh : pageIndex.hits) {
+                    if (hitMatchesTokens(mh, viewTokens)) identityHits.add(mh);
+                }
+            }
+            if (identityHits.isEmpty()) {
+                WalkState s0b = new WalkState(livePhotoVersion,
+                        SystemClock.uptimeMillis() + (pageIndex != null ? 80L : 120L));
+                s0b.collectModels = true;
+                s0b.phaseDeadlineUptime = SystemClock.uptimeMillis() + (pageIndex != null ? 70L : 110L);
+                collectAncestorFields(s0b, liveView, 5);
+                if (coverView != null && coverView != liveView) collectAncestorFields(s0b, coverView, 4);
+                if (pageIndex == null) {
+                    seedBroadRoots(s0b, liveView, coverView, activity);
+                    runObjectWalk(s0b, 520);
+                } else {
+                    runObjectWalk(s0b, 260);
+                }
+                s0b.collectModels = false;
+                pruneEmptyModelHits(s0b.modelHits);
+                mergeOverlappingModelHits(s0b.modelHits);
+                for (ModelHit mh : s0b.modelHits) {
+                    if (hitMatchesTokens(mh, viewTokens)) identityHits.add(mh);
+                }
             }
             mergeOverlappingModelHits(identityHits);
             if (identityHits.size() == 1) {
@@ -508,6 +579,8 @@ final class ScreenRecLivePhoto {
                     + " trusted=" + trusted
                     + " adapterPos=" + adapterPosition + " pageIdx=" + currentPageIndex
                     + " urlsInBest=" + (bestHit != null ? bestHit.mp4Urls.size() : 0)
+                    + " tokens=" + viewTokens.size()
+                    + " pageHits=" + (pageIndex != null ? pageIndex.hits.size() : -1)
                     + " totalMs=" + (System.currentTimeMillis() - overallStartMs));
             return null;
         }
@@ -643,14 +716,159 @@ final class ScreenRecLivePhoto {
         if (cardRoot != null && cardRoot != liveView && cardRoot != coverView) {
             enqueueViewTagsAndFields(s, cardRoot, "card", 0);
         }
-        // Ancestor tags only (ViewHolder models are commonly stored as tags on parent items).
+        // Ancestor tags + intermediate custom ViewGroup fields up to cardRoot (e.g. XHS CommentSinglePictureView).
         View start = liveView != null ? liveView : coverView;
         if (start != null) {
+            boolean reachedCard = (cardRoot == null || start == cardRoot);
             ViewParent p = start.getParent();
             for (int level = 1; p instanceof ViewGroup && level <= 4; level++) {
-                enqueueViewTags(s, (ViewGroup) p, "pt" + level, 1);
-                p = p.getParent();
+                ViewGroup g = (ViewGroup) p;
+                enqueueViewTags(s, g, "pt" + level, 1);
+                if (!reachedCard) {
+                    scanCustomFieldsOf(s, g, ViewGroup.class.getName(), "pif" + level, 0, 16);
+                    if (g == cardRoot) reachedCard = true;
+                }
+                p = g.getParent();
             }
+        }
+        // Xiaobu-aligned RecyclerView ViewHolder / adapter lookup on cardRoot.
+        boolean inRecyclerView = false;
+        if (cardRoot != null) {
+            ViewParent cp = cardRoot.getParent();
+            if (cp instanceof ViewGroup && isRecyclerViewClass(cp.getClass())) {
+                inRecyclerView = true;
+                seedFromRecyclerView(s, (ViewGroup) cp, cardRoot);
+            }
+        }
+        // Ancestor ViewPager / HorizonViewPager / ViewPager2 adapter + current item lookup.
+        // Skip when already inside a RecyclerView item so comment-list thumbnails never
+        // pull in an outer page ViewPager (e.g. Douyin FlowPageActivity HorizonViewPager).
+        if (start != null && !inRecyclerView) {
+            seedFromAncestorViewPagers(s, start, 6);
+        }
+    }
+
+    private static boolean isRecyclerViewClass(Class<?> cls) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            String n = c.getName();
+            if ("androidx.recyclerview.widget.RecyclerView".equals(n)
+                    || "android.support.v7.widget.RecyclerView".equals(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void seedFromRecyclerView(WalkState s, ViewGroup rv, View itemView) {
+        Object vh = null;
+        try {
+            Method m = rv.getClass().getMethod("getChildViewHolder", View.class);
+            vh = m.invoke(rv, itemView);
+        } catch (Throwable ignored) {
+        }
+        if (vh == null) {
+            try {
+                ViewGroup.LayoutParams lp = itemView.getLayoutParams();
+                if (lp != null) vh = readFieldDirect(lp, "mViewHolder");
+            } catch (Throwable ignored) {
+            }
+        }
+        if (vh != null) {
+            scanCustomFieldsOf(s, vh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "vh", 0, 24);
+        }
+        try {
+            int pos = -1;
+            if (vh != null) {
+                pos = invokeIntMethod(vh, "getBindingAdapterPosition", -1);
+                if (pos < 0) pos = invokeIntMethod(vh, "getAdapterPosition", -1);
+            }
+            Method ga = rv.getClass().getMethod("getAdapter");
+            Object adapter = ga.invoke(rv);
+            if (adapter != null && pos >= 0) {
+                scanAdapterListAt(s, adapter, pos, "rvad");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void seedFromAncestorViewPagers(WalkState s, View start, int maxLevels) {
+        ViewParent p = start.getParent();
+        for (int level = 1; p instanceof ViewGroup && level <= maxLevels; level++) {
+            ViewGroup g = (ViewGroup) p;
+            String cn = g.getClass().getName();
+            if (cn.contains("ViewPager2")) {
+                int cur = invokeIntMethod(g, "getCurrentItem", -1);
+                if (cur >= 0) {
+                    for (int i = 0; i < g.getChildCount(); i++) {
+                        View child = g.getChildAt(i);
+                        if (child instanceof ViewGroup && isRecyclerViewClass(child.getClass())) {
+                            try {
+                                Method fv = child.getClass().getMethod("findViewHolderForAdapterPosition", int.class);
+                                Object vh = fv.invoke(child, cur);
+                                if (vh != null) {
+                                    scanCustomFieldsOf(s, vh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "vp2vh", 0, 24);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+                try {
+                    Object adapter = g.getClass().getMethod("getAdapter").invoke(g);
+                    if (adapter != null && cur >= 0) scanAdapterListAt(s, adapter, cur, "vp2ad");
+                } catch (Throwable ignored) {
+                }
+            } else if (cn.contains("ViewPager") || cn.contains("HorizonViewPager")) {
+                int cur = invokeIntMethod(g, "getCurrentItem", -1);
+                try {
+                    Object cv = g.getClass().getMethod("getCurrentView").invoke(g);
+                    if (cv instanceof View) {
+                        enqueueViewTags(s, (View) cv, "vpcv", 0);
+                        scanCustomFieldsOf(s, cv, ViewGroup.class.getName(), "vpcvf", 0, 16);
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Object adapter = g.getClass().getMethod("getAdapter").invoke(g);
+                    if (adapter != null && cur >= 0) scanAdapterListAt(s, adapter, cur, "vpad");
+                } catch (Throwable ignored) {
+                }
+            }
+            p = g.getParent();
+        }
+    }
+
+    private static int invokeIntMethod(Object target, String name, int fallback) {
+        try {
+            Object r = target.getClass().getMethod(name).invoke(target);
+            if (r instanceof Integer) return ((Integer) r).intValue();
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
+    private static void scanAdapterListAt(WalkState s, Object adapter, int pos, String prefix) {
+        try {
+            FieldPlan plan = getFieldPlan(adapter.getClass(), "androidx.recyclerview.widget.RecyclerView$Adapter");
+            for (int i = 0; i < Math.min(plan.fields.length, 24); i++) {
+                Field f = plan.fields[i];
+                if (!java.util.List.class.isAssignableFrom(f.getType())) continue;
+                try {
+                    Object listObj = f.get(adapter);
+                    if (listObj instanceof List) {
+                        List<?> list = (List<?>) listObj;
+                        if (pos >= 0 && pos < list.size()) {
+                            Object item = list.get(pos);
+                            if (item != null) {
+                                scanValue(item, 0, prefix + "." + f.getName() + "[" + pos + "]", s);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (s.timeExpired()) return;
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -694,7 +912,18 @@ final class ScreenRecLivePhoto {
 
     private static Set<String> buildViewTokens(View liveView, View coverView) {
         Set<String> tokens = new HashSet<>();
-        View[] targets = new View[]{liveView, coverView};
+        List<View> targets = new ArrayList<>(4);
+        if (liveView != null) targets.add(liveView);
+        if (coverView != null && coverView != liveView) targets.add(coverView);
+        if (liveView instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) liveView;
+            for (int i = 0; i < Math.min(vg.getChildCount(), 6); i++) {
+                View ch = vg.getChildAt(i);
+                if (ch instanceof android.widget.ImageView && !targets.contains(ch)) {
+                    targets.add(ch);
+                }
+            }
+        }
         for (View v : targets) {
             if (v == null) continue;
             try {
@@ -702,20 +931,22 @@ final class ScreenRecLivePhoto {
                 if (u != null) addModelTokenUrl(tokens, u);
             } catch (Throwable ignored) {
             }
-            // Also shallow Uri/String fields directly on the view (e.g. NoteXYImageView.d).
-            try {
-                Field[] fs = v.getClass().getDeclaredFields();
-                for (Field f : fs) {
-                    if (Modifier.isStatic(f.getModifiers())) continue;
-                    if (f.getType() != Uri.class && f.getType() != String.class) continue;
-                    try {
-                        f.setAccessible(true);
-                        Object val = f.get(v);
-                        if (val != null) addModelTokenUrl(tokens, val.toString());
-                    } catch (Throwable ignored) {
+            // Also shallow Uri/String fields on the view and its superclasses up to View.class.
+            for (Class<?> c = v.getClass(); c != null && c != Object.class && c != View.class && c != ViewGroup.class; c = c.getSuperclass()) {
+                try {
+                    Field[] fs = c.getDeclaredFields();
+                    for (Field f : fs) {
+                        if (Modifier.isStatic(f.getModifiers())) continue;
+                        if (f.getType() != Uri.class && f.getType() != String.class) continue;
+                        try {
+                            f.setAccessible(true);
+                            Object val = f.get(v);
+                            if (val != null) addModelTokenUrl(tokens, val.toString());
+                        } catch (Throwable ignored) {
+                        }
                     }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
             }
         }
         return tokens;
@@ -752,6 +983,10 @@ final class ScreenRecLivePhoto {
                             if (a.localPaths.contains(lp)) { share = true; break; }
                         }
                     }
+                    if (!share && a.identity != null && !a.identity.isEmpty()
+                            && b.identity != null && a.identity.equalsIgnoreCase(b.identity)) {
+                        share = true;
+                    }
                     if (share) {
                         for (String u : b.mp4Urls) if (!a.mp4Urls.contains(u)) a.mp4Urls.add(u);
                         for (String u : b.coverUrls) if (!a.coverUrls.contains(u)) a.coverUrls.add(u);
@@ -774,7 +1009,7 @@ final class ScreenRecLivePhoto {
                                           int adapterPos, int currentPageIndex) {
         if (hits == null || hits.isEmpty()) return null;
         ModelHit best = null;
-        int bestScore = -1;
+        int bestScore = Integer.MIN_VALUE;
         for (ModelHit mh : hits) {
             boolean tokMatch = hitMatchesTokens(mh, viewTokens);
             boolean posMatch = false;
@@ -890,6 +1125,12 @@ final class ScreenRecLivePhoto {
                             addModelMp4(mh.mp4Urls, (String) vu, 2); // explicit livePhotoData: ftyp verified on read
                             hasLiveVideo = true;
                         }
+                        Field lpdViF = findFieldFast(lpd.getClass(), "videoInfo");
+                        Object lpdVi = lpdViF != null ? lpdViF.get(lpd) : null;
+                        if (lpdVi instanceof String && ((String) lpdVi).length() > 16) {
+                            extractJsonVideoUrls((String) lpdVi, mh.mp4Urls, s.livePhotoVersion);
+                            if (!mh.mp4Urls.isEmpty()) hasLiveVideo = true;
+                        }
                         if (sw || hasLiveVideo) {
                             for (String fName : new String[]{"localVideoPath", "localPath"}) {
                                 Field lf = findFieldFast(lpd.getClass(), fName);
@@ -945,16 +1186,25 @@ final class ScreenRecLivePhoto {
                 Object lp = lpField != null ? lpField.get(v) : v;
                 collectXhsMp4Urls(lp, mh.mp4Urls, s.livePhotoVersion);
                 collectXhsCoverUrls(lp, mh.coverUrls);
+                addHttpStringsFromFields(v, new String[]{"livePhotoUrl"}, mh.mp4Urls);
+                if (lp != null && lp != v) {
+                    addHttpStringsFromFields(lp, new String[]{"livePhotoUrl", "url"}, mh.mp4Urls);
+                }
                 if (lpField != null) {
-                    addHttpStringsFromFields(v, new String[]{"urlSizeLarge", "original", "url"}, mh.coverUrls);
+                    addHttpStringsFromFields(v, new String[]{"url_size_large", "urlSizeLarge", "url_size_small", "original", "url", "image"}, mh.coverUrls);
                     Field mlF = findFieldFast(cls, "urlMultiLevel");
                     Object ml = mlF != null ? mlF.get(v) : null;
                     if (ml != null) {
                         addHttpStringsFromFields(ml, new String[]{"high", "medium"}, mh.coverUrls);
                     }
-                    Field fidF = findFieldFast(cls, "fileId");
-                    Object fid = fidF != null ? fidF.get(v) : null;
-                    if (fid instanceof String) mh.identity = (String) fid;
+                    for (String idName : new String[]{"fileId", "fileid", "largeImageFileId", "livePhotoVideoFileId"}) {
+                        Field fidF = findFieldFast(cls, idName);
+                        Object fid = fidF != null ? fidF.get(v) : null;
+                        if (fid instanceof String && !((String) fid).isEmpty()) {
+                            mh.identity = (String) fid;
+                            break;
+                        }
+                    }
                     Field idxF = findFieldFast(cls, "index");
                     if (idxF != null && idxF.getType() == int.class) {
                         mh.noteIndex = idxF.getInt(v);
@@ -968,21 +1218,53 @@ final class ScreenRecLivePhoto {
             return true;
         }
 
-        // B. Douyin ImageUrlStruct / photo-live struct (has 'video' + 'urlList'/'uri').
+        // B. Douyin ImageUrlStruct / CommentImageStruct (has 'video'/'liveVideo' + urlList/uri/originUrl/mediumUrl).
         Field videoF = findFieldFast(cls, "video");
-        if (videoF != null && videoF.getType() != String.class
-                && (findFieldFast(cls, "urlList") != null || findFieldFast(cls, "uri") != null)) {
+        Field liveVideoF = findFieldFast(cls, "liveVideo");
+        boolean hasDouyinVideo = (videoF != null && videoF.getType() != String.class)
+                || (liveVideoF != null && liveVideoF.getType() != String.class);
+        boolean hasDouyinCover = findFieldFast(cls, "urlList") != null
+                || findFieldFast(cls, "uri") != null
+                || findFieldFast(cls, "originUrl") != null
+                || findFieldFast(cls, "mediumUrl") != null
+                || findFieldFast(cls, "cropUrl") != null;
+        if (hasDouyinVideo && hasDouyinCover) {
             if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
             ModelHit mh = new ModelHit(objDepth);
             mh.listIndex = listIndex;
             try {
-                collectVideoMp4Urls(videoF.get(v), mh.mp4Urls, s.livePhotoVersion);
+                if (videoF != null && videoF.getType() != String.class) {
+                    collectVideoMp4Urls(videoF.get(v), mh.mp4Urls, s.livePhotoVersion);
+                }
+                if (liveVideoF != null && liveVideoF.getType() != String.class) {
+                    Object lvObj = liveVideoF.get(v);
+                    if (lvObj != null) {
+                        collectVideoMp4Urls(lvObj, mh.mp4Urls, s.livePhotoVersion);
+                        addListStringsFromField(lvObj, "urlList", mh.mp4Urls, false);
+                    }
+                }
                 addListStringsFromField(v, "urlList", mh.coverUrls, true);
                 addListStringsFromField(v, "watermarkFreeDownloadUrlList", mh.coverUrls, true);
                 addListStringsFromField(v, "downloadUrlList", mh.coverUrls, true);
+                for (String umField : new String[]{"originUrl", "mediumUrl", "cropUrl", "thumbUrl", "compressedUrlList"}) {
+                    Field umF = findFieldFast(cls, umField);
+                    Object umObj = umF != null ? umF.get(v) : null;
+                    if (umObj != null) {
+                        addListStringsFromField(umObj, "urlList", mh.coverUrls, true);
+                        if (mh.identity == null) {
+                            Field uUriF = findFieldFast(umObj.getClass(), "uri");
+                            Object uUri = uUriF != null ? uUriF.get(umObj) : null;
+                            if (uUri instanceof String && !((String) uUri).isEmpty()) mh.identity = (String) uUri;
+                        }
+                    }
+                }
                 Field uriF = findFieldFast(cls, "uri");
                 Object uri = uriF != null ? uriF.get(v) : null;
-                if (uri instanceof String) mh.identity = (String) uri;
+                if (uri instanceof String && !((String) uri).isEmpty()) mh.identity = (String) uri;
+                Field idxF = findFieldFast(cls, "index");
+                if (idxF != null && idxF.getType() == int.class) {
+                    mh.noteIndex = idxF.getInt(v);
+                }
             } catch (Throwable ignored) {
             }
             if (!mh.mp4Urls.isEmpty()) s.modelHits.add(mh);
@@ -1169,10 +1451,22 @@ final class ScreenRecLivePhoto {
         try {
             Field mf = findFieldFast(livePhotoInfo.getClass(), "media");
             Object media = mf != null ? mf.get(livePhotoInfo) : null;
-            if (media == null) return;
+            if (media == null) {
+                addHttpStringsFromFields(livePhotoInfo, new String[]{"url", "livePhotoUrl"}, out);
+                return;
+            }
+            String mcn = media.getClass().getName();
             Field sf = findFieldFast(media.getClass(), "stream");
             Object stream = sf != null ? sf.get(media) : null;
-            if (stream == null) return;
+            if (stream == null) {
+                if (mcn.contains("JsonObject") || "com.google.gson.l".equals(mcn)) {
+                    String raw = media.toString();
+                    if (raw != null && raw.length() > 16) {
+                        extractJsonVideoUrls(raw, out, livePhotoVersion);
+                    }
+                }
+                return;
+            }
             for (String codec : new String[]{"h264", "h265", "h266"}) {
                 Field cf = findFieldFast(stream.getClass(), codec);
                 Object listObj = cf != null ? cf.get(stream) : null;
@@ -1233,6 +1527,34 @@ final class ScreenRecLivePhoto {
                 Field uriF = findFieldFast(um.getClass(), "uri");
                 Object uriObj = uriF != null ? uriF.get(um) : null;
                 if (uriObj instanceof String) addModelMp4(out, (String) uriObj, livePhotoVersion);
+                Field dashF = findFieldFast(um.getClass(), "mDashVideoModelString");
+                Object dash = dashF != null ? dashF.get(um) : null;
+                if (dash instanceof String && ((String) dash).length() > 16) {
+                    extractJsonVideoUrls((String) dash, out, livePhotoVersion);
+                }
+                Field umBrF = findFieldFast(um.getClass(), "bitRate");
+                Object umBrObj = umBrF != null ? umBrF.get(um) : null;
+                if (umBrObj instanceof List) {
+                    List<?> rates = (List<?>) umBrObj;
+                    for (int i = 0; i < Math.min(rates.size(), 8); i++) {
+                        Object br = rates.get(i);
+                        if (br == null) continue;
+                        for (String key : new String[]{"playAddr", "playAddr265", "playAddrBytevc1", "downloadAddr"}) {
+                            Field pf = findFieldFast(br.getClass(), key);
+                            Object pa = pf != null ? pf.get(br) : null;
+                            if (pa == null) continue;
+                            Field paUl = findFieldFast(pa.getClass(), "urlList");
+                            Object paList = paUl != null ? paUl.get(pa) : null;
+                            if (paList instanceof List) {
+                                List<?> pUrls = (List<?>) paList;
+                                for (int j = 0; j < Math.min(pUrls.size(), 6); j++) {
+                                    Object o = pUrls.get(j);
+                                    if (o instanceof String) addModelMp4(out, (String) o, livePhotoVersion);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // bitRate list -> playAddr UrlModel
             Field bf = findFieldFast(videoObj.getClass(), "bitRate");
@@ -1369,15 +1691,31 @@ final class ScreenRecLivePhoto {
             Method m = activity.getClass().getMethod("getSupportFragmentManager");
             Object fm = m.invoke(activity);
             if (fm == null) return;
+            Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+            collectFragmentsRecursive(s, fm, 0, visited, new int[]{0});
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void collectFragmentsRecursive(WalkState s, Object fm, int depth,
+                                                  Set<Object> visited, int[] count) {
+        if (fm == null || depth > 3 || count[0] >= 24 || s.timeExpired()) return;
+        if (!visited.add(fm)) return;
+        try {
             Method getF = fm.getClass().getMethod("getFragments");
             Object listObj = getF.invoke(fm);
             if (!(listObj instanceof List)) return;
             List<?> frags = (List<?>) listObj;
-            int n = Math.min(frags.size(), 16);
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < frags.size() && count[0] < 24 && !s.timeExpired(); i++) {
                 Object frag = frags.get(i);
-                if (frag == null) continue;
-                scanCustomFieldsOf(s, frag, "androidx.fragment.app.Fragment", "f" + i, 1, 48);
+                if (frag == null || !visited.add(frag)) continue;
+                int idx = count[0]++;
+                scanCustomFieldsOf(s, frag, "androidx.fragment.app.Fragment", "f" + idx, 1, 48);
+                try {
+                    Object cfm = frag.getClass().getMethod("getChildFragmentManager").invoke(frag);
+                    if (cfm != null) collectFragmentsRecursive(s, cfm, depth + 1, visited, count);
+                } catch (Throwable ignored) {
+                }
             }
         } catch (Throwable ignored) {
         }

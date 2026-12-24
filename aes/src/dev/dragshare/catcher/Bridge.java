@@ -13710,6 +13710,17 @@ public final class Bridge {
             View liveView, View coverView, int livePhotoVersion, Activity activity,
             long deadlineMs, int adapterPosition, int currentPageIndex,
             boolean allowBroadSearch) {
+        return resolveScreenRecImageOnBg(ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH,
+                liveView, coverView, livePhotoVersion, activity, deadlineMs,
+                adapterPosition, currentPageIndex, allowBroadSearch, null);
+    }
+
+    static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH,
+            View liveView, View coverView, int livePhotoVersion, Activity activity,
+            long deadlineMs, int adapterPosition, int currentPageIndex,
+            boolean allowBroadSearch, ScreenRecLivePhoto.PageModelIndex pageIndex) {
         if (liveView == null) {
             return resolveScreenRecImageOnBgInternal(
                     ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
@@ -13720,7 +13731,7 @@ public final class Bridge {
         try {
             mp4 = ScreenRecLivePhoto.findMp4(ctx, liveView,
                     coverView != null ? coverView : view, activity, livePhotoVersion,
-                    liveDeadline, adapterPosition, currentPageIndex, allowBroadSearch);
+                    liveDeadline, adapterPosition, currentPageIndex, allowBroadSearch, pageIndex);
         } catch (Throwable t) {
             PortalLog.w(TAG, "screenrec-live findMp4 error", t);
         }

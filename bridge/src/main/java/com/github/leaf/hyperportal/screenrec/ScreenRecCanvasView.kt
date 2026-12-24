@@ -124,21 +124,26 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
     private val imageStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isNightMode) Color.argb(68, 255, 255, 255) else Color.argb(54, 41, 121, 255)
+        color = Color.argb(235, 255, 255, 255)
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.0f)
+        strokeWidth = dp(1.25f)
+    }
+    private val imageEdgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isNightMode) Color.argb(90, 0, 0, 0) else Color.argb(38, 0, 0, 0)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.2f)
     }
     private val imageSelectedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 41, 121, 255)
+        color = Color.argb(248, 255, 255, 255)
         style = Paint.Style.STROKE
-        strokeWidth = dp(2.6f)
+        strokeWidth = dp(2.2f)
     }
     private val imageSelectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(28, 41, 121, 255)
+        color = Color.argb(18, 255, 255, 255)
         style = Paint.Style.FILL
     }
     private val entityUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(210, 88, 166, 255)
+        color = Color.argb(220, 64, 158, 255)
         style = Paint.Style.STROKE
         strokeWidth = dp(1.5f)
         strokeCap = Paint.Cap.ROUND
@@ -554,14 +559,14 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
             return
         }
-        val pad = dp(5f)
-        val r = dp(6f)
+        val pad = dp(3f)
+        val r = dp(4.5f)
         for (line in document.lines) {
             tmpRect.set(
                 line.bounds.left - pad,
-                line.bounds.top - pad * 0.6f,
+                line.bounds.top - pad * 0.55f,
                 line.bounds.right + pad,
-                line.bounds.bottom + pad * 0.6f,
+                line.bounds.bottom + pad * 0.55f,
             )
             contentPath.addRoundRect(tmpRect, r, r, Path.Direction.CW)
         }
@@ -576,8 +581,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             )
             contentPath.addRoundRect(tmpRect, qrR, qrR, Path.Direction.CW)
         }
-        val imgPad = dp(4f)
-        val imgR = dp(10f)
+        val imgPad = dp(0.5f)
+        val imgR = dp(9f)
         detectedImages.forEachIndexed { idx, img ->
             // Text-heavy screenshots stay blurred outside their text lines until explicitly tapped.
             if (idx == selectedImageIndex || !isTextHeavyImage(img)) {
@@ -662,12 +667,14 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
         // 3. Detected images, merged text highlights & entities (TEXT mode)
         if (mode == Mode.TEXT) {
-            val imgCorner = dp(10f)
+            val imgCorner = dp(9f)
             detectedImages.forEachIndexed { idx, img ->
                 if (idx == selectedImageIndex) {
+                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
                 } else if (!isTextHeavyImage(img)) {
+                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
                     canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
                 }
             }
@@ -703,7 +710,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
             for (entity in document.entities) {
                 if (entity.matchResult == null) continue
-                val y = entity.bounds.bottom + dp(1.5f)
+                if (entity.bounds.width <= dp(6f)) continue
+                val y = entity.bounds.bottom + dp(1.0f)
                 canvas.drawLine(entity.bounds.left, y, entity.bounds.right, y, entityUnderlinePaint)
             }
             // 4. QR overlays
@@ -746,6 +754,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                     val screenRect = mapToScreen(imgRect)
                     if (screenRect.width() < dp(64f) || screenRect.height() < dp(44f)) continue
                     val (label, isAnimated) = badge
+                    // Breeno-style: keep unselected static thumbnails clean with no floating pill badge.
+                    if (!isAnimated && idx != selectedImageIndex) continue
                     val tw = imageBadgeTextPaint.measureText(label)
                     val bw = (tw + padX * 2f).coerceAtLeast(dp(34f))
                     val bl = screenRect.left + margin

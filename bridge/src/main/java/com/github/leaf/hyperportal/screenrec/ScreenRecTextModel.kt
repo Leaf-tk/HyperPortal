@@ -148,15 +148,16 @@ class ScreenRecDocument(
             // 2. Per-line SmartActionMatcher check (links/phone/email/address/schedule)
             for (line in lines) {
                 val trimmed = line.text.trim()
-                if (trimmed.length < 2) continue
+                if (trimmed.length < 2 || isUiNoiseEntityText(trimmed)) continue
                 val match = if (trimmed.length >= 4) {
                     smartMatcher(trimmed)
                 } else {
                     SmartActionMatcher.matchSchedule(trimmed)
                 } ?: continue
-                val key = "$trimmed@${line.bounds.left.toInt() / 8},${line.bounds.top.toInt() / 8}"
+                val span = resolveEntitySpanBounds(line, match)
+                val key = "${span.first}@${span.second.left.toInt() / 8},${span.second.top.toInt() / 8}"
                 if (seen.add(key)) {
-                    entities.add(RecEntity(trimmed, line.bounds, line.lineIndex, 0, trimmed.length, match))
+                    entities.add(RecEntity(span.first, span.second, line.lineIndex, span.third.first, span.third.second, match))
                 }
             }
             collectAdjacentScheduleEntities(lines, entities, seen)
@@ -200,16 +201,18 @@ class ScreenRecDocument(
                 }
                 val lineIdx = lines.size
                 lines.add(RecLine(lineIdx, vl.paragraphIndex, text, vl.bounds, chars, isParaEnd))
-                if (text.length >= 2) {
+                if (text.length >= 2 && !isUiNoiseEntityText(text)) {
                     val match = if (text.length >= 4) {
                         smartMatcher(text)
                     } else {
                         SmartActionMatcher.matchSchedule(text)
                     }
                     if (match != null) {
-                        val key = "$text@${vl.bounds.left.toInt() / 8},${vl.bounds.top.toInt() / 8}"
+                        val builtLine = lines[lineIdx]
+                        val span = resolveEntitySpanBounds(builtLine, match)
+                        val key = "${span.first}@${span.second.left.toInt() / 8},${span.second.top.toInt() / 8}"
                         if (seenEntities.add(key)) {
-                            entities.add(RecEntity(text, vl.bounds, lineIdx, 0, text.length, match))
+                            entities.add(RecEntity(span.first, span.second, lineIdx, span.third.first, span.third.second, match))
                         }
                     }
                 }
@@ -314,6 +317,41 @@ class ScreenRecDocument(
                     break
                 }
             }
+        }
+
+        private val UI_NOISE_ENTITY_REGEX = Regex("""^(\u5c55\u5f00\s*\d+\s*\u6761\u56de\u590d.*|\u6536\u8d77.*\u56de\u590d.*|\d+[\u4e07\u5343\u767ekKmM+]*)$""")
+        private val SCHEDULE_SPAN_REGEX = Regex("""(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*(?:\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?|[\-/]\s*\d{1,2})(?!\d)|(?:\u4eca\u5929|\u660e\u5929|\u540e\u5929|\u5927\u540e\u5929|\u5468[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\u661f\u671f[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\d{1,2}:\d{2})""")
+
+        private fun isUiNoiseEntityText(text: String): Boolean {
+            val t = text.trim()
+            return t.isEmpty() || UI_NOISE_ENTITY_REGEX.matches(t)
+        }
+
+        private fun resolveEntitySpanBounds(
+            line: RecLine,
+            match: SmartActionMatcher.MatchResult,
+        ): Triple<String, FRect, Pair<Int, Int>> {
+            val raw = line.text
+            if (match.type == SmartActionMatcher.TYPE_SCHEDULE) {
+                val m = SCHEDULE_SPAN_REGEX.find(raw)
+                if (m != null) {
+                    val s = m.range.first
+                    val e = m.range.last + 1
+                    val rect = sliceLineBounds(line, s, e)
+                    return Triple(raw.substring(s, e), rect, s to e)
+                }
+            }
+            return Triple(raw.trim(), line.bounds, 0 to raw.trim().length)
+        }
+
+        private fun sliceLineBounds(line: RecLine, start: Int, end: Int): FRect {
+            val chars = line.chars
+            if (chars.isEmpty() || start < 0 || end <= start) return line.bounds
+            val sIdx = start.coerceIn(0, chars.lastIndex)
+            val eIdx = (end - 1).coerceIn(sIdx, chars.lastIndex)
+            val cl = chars[sIdx].bounds.left
+            val cr = chars[eIdx].bounds.right
+            return if (cr > cl) FRect(cl, line.bounds.top, cr, line.bounds.bottom) else line.bounds
         }
 
         private fun toFRect(box: FloatArray?, polygon: FloatArray?): FRect? =

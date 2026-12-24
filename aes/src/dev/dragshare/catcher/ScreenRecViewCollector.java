@@ -103,6 +103,11 @@ final class ScreenRecViewCollector {
         t.setDaemon(true);
         return t;
     });
+    private static final ExecutorService ORIGINAL_WORKER_POOL = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "HyperPortal-ViewOrig");
+        t.setDaemon(true);
+        return t;
+    });
 
     /** Chrome keywords that always mark non-content panels regardless of size. */
     private static final String[] CHROME_ALWAYS_KEYWORDS = {
@@ -294,84 +299,124 @@ final class ScreenRecViewCollector {
 
     private static void deliverOriginalImages(
             Context ctx, String token, List<ImageSourceRecord> records) {
-        long deadline = System.currentTimeMillis() + MAX_ORIGINALS_DEADLINE_MS;
+        final long deadline = System.currentTimeMillis() + MAX_ORIGINALS_DEADLINE_MS;
+        final java.util.Map<String, ScreenRecLivePhoto.PageModelIndex> pageIndexMap =
+                new java.util.HashMap<>();
         for (ImageSourceRecord rec : records) {
-            long remaining = deadline - System.currentTimeMillis();
-            boolean isLive = rec.liveViewRef != null;
-            if (remaining < (isLive ? 4500L : 2000L)) {
-                PortalLog.i(TAG, "deliverOriginalImages budget exhausted at idx=" + rec.index
-                        + " live=" + isLive + " remainingMs=" + remaining);
-                continue;
+            if (rec.liveViewRef == null || rec.activityRef == null) continue;
+            Activity act = rec.activityRef.get();
+            if (act == null) continue;
+            String key = System.identityHashCode(act) + ":" + rec.livePhotoVersion;
+            if (!pageIndexMap.containsKey(key)) {
+                try {
+                    pageIndexMap.put(key,
+                            ScreenRecLivePhoto.buildPageModelIndex(act, rec.livePhotoVersion));
+                } catch (Throwable t) {
+                    PortalLog.w(TAG, "buildPageModelIndex failed", t);
+                    pageIndexMap.put(key, null);
+                }
             }
-            Bridge.ScreenRecImagePayload payload = null;
-            ParcelFileDescriptor pfd = null;
-            ParcelFileDescriptor videoPfd = null;
-            try {
-                View liveView = rec.liveViewRef != null ? rec.liveViewRef.get() : null;
-                View coverView = rec.coverViewRef != null ? rec.coverViewRef.get() : null;
-                Activity act = rec.activityRef != null ? rec.activityRef.get() : null;
-                if (isLive) {
-                    payload = Bridge.resolveScreenRecImageOnBg(
-                            ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
-                            rec.rect.width(), rec.rect.height(),
-                            liveView, coverView, rec.livePhotoVersion, act,
-                            Math.min(System.currentTimeMillis() + 11500L, deadline),
-                            rec.adapterPosition, rec.currentPageIndex, rec.allowBroadSearch);
-                } else {
-                    payload = Bridge.resolveScreenRecImageOnBg(
-                            ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
-                            rec.rect.width(), rec.rect.height());
+        }
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(records.size());
+        for (final ImageSourceRecord rec : records) {
+            Activity actForKey = rec.activityRef != null ? rec.activityRef.get() : null;
+            final ScreenRecLivePhoto.PageModelIndex sharedIndex = (actForKey != null && rec.liveViewRef != null)
+                    ? pageIndexMap.get(System.identityHashCode(actForKey) + ":" + rec.livePhotoVersion)
+                    : null;
+            ORIGINAL_WORKER_POOL.execute(() -> {
+                try {
+                    deliverSingleOriginalImage(ctx, token, rec, deadline, sharedIndex);
+                } finally {
+                    latch.countDown();
                 }
-                if (payload == null) {
-                    continue;
-                }
-                pfd = openPayloadPfd(ctx, payload);
-                if (pfd == null) {
-                    continue;
-                }
-                Bundle bundle = new Bundle();
-                bundle.putInt("view_image_index", rec.index);
-                bundle.putParcelable("view_image_pfd", pfd);
-                bundle.putString("view_image_mime", payload.mime != null ? payload.mime : "image/png");
-                bundle.putBoolean("view_image_animated", payload.isAnimated);
-                bundle.putInt("view_image_width", payload.width);
-                bundle.putInt("view_image_height", payload.height);
-                bundle.putString("view_image_source", payload.source != null ? payload.source : "");
-                if (payload.mp4File != null || (payload.mp4Bytes != null && payload.mp4Bytes.length > 0)) {
-                    videoPfd = openMp4Pfd(ctx, payload);
-                    if (videoPfd != null) {
-                        bundle.putParcelable("view_image_video_pfd", videoPfd);
-                        bundle.putBoolean("view_image_is_live", true);
-                        bundle.putString("view_image_mime", "image/jpeg");
-                        bundle.putBoolean("view_image_animated", false);
-                        PortalLog.i(TAG, "deliverOriginalImages live candidate idx=" + rec.index
-                                + " mp4Pfd ready");
-                    }
-                }
-                Bundle resp = ctx.getContentResolver().call(
-                        Uri.parse(PROVIDER_URI), METHOD_DELIVER_IMAGE, token, bundle);
-                if (resp == null || !resp.getBoolean("accepted", false)) {
-                    // Continue delivering remaining candidates: one rejected image must not
-                    // starve every other original image on the screen.
-                    PortalLog.w(TAG, "deliverOriginalImages rejected idx=" + rec.index
-                            + " mime=" + payload.mime + " src=" + payload.source
-                            + " live=" + (videoPfd != null) + " respNull=" + (resp == null));
-                    continue;
-                }
-            } catch (Throwable t) {
-                PortalLog.w(TAG, "deliverOriginalImages failed idx=" + rec.index, t);
-            } finally {
-                if (pfd != null) {
-                    try {
-                        pfd.close();
-                    } catch (Throwable ignored) {
-                    }
-                }
+            });
+        }
+        try {
+            long waitMs = Math.max(1000L, deadline - System.currentTimeMillis() + 500L);
+            latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void deliverSingleOriginalImage(
+            Context ctx, String token, ImageSourceRecord rec, long deadline,
+            ScreenRecLivePhoto.PageModelIndex pageIndex) {
+        long remaining = deadline - System.currentTimeMillis();
+        boolean isLive = rec.liveViewRef != null;
+        if (remaining < (isLive ? 4500L : 2000L)) {
+            PortalLog.i(TAG, "deliverOriginalImages budget exhausted at idx=" + rec.index
+                    + " live=" + isLive + " remainingMs=" + remaining);
+            return;
+        }
+        Bridge.ScreenRecImagePayload payload = null;
+        ParcelFileDescriptor pfd = null;
+        ParcelFileDescriptor videoPfd = null;
+        try {
+            View liveView = rec.liveViewRef != null ? rec.liveViewRef.get() : null;
+            View coverView = rec.coverViewRef != null ? rec.coverViewRef.get() : null;
+            Activity act = rec.activityRef != null ? rec.activityRef.get() : null;
+            if (isLive) {
+                payload = Bridge.resolveScreenRecImageOnBg(
+                        ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
+                        rec.rect.width(), rec.rect.height(),
+                        liveView, coverView, rec.livePhotoVersion, act,
+                        Math.min(System.currentTimeMillis() + 11500L, deadline),
+                        rec.adapterPosition, rec.currentPageIndex, rec.allowBroadSearch,
+                        pageIndex);
+            } else {
+                payload = Bridge.resolveScreenRecImageOnBg(
+                        ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
+                        rec.rect.width(), rec.rect.height());
+            }
+            if (payload == null) {
+                return;
+            }
+            pfd = openPayloadPfd(ctx, payload);
+            if (pfd == null) {
+                return;
+            }
+            Bundle bundle = new Bundle();
+            bundle.putInt("view_image_index", rec.index);
+            bundle.putParcelable("view_image_pfd", pfd);
+            bundle.putString("view_image_mime", payload.mime != null ? payload.mime : "image/png");
+            bundle.putBoolean("view_image_animated", payload.isAnimated);
+            bundle.putInt("view_image_width", payload.width);
+            bundle.putInt("view_image_height", payload.height);
+            bundle.putString("view_image_source", payload.source != null ? payload.source : "");
+            if (payload.mp4File != null || (payload.mp4Bytes != null && payload.mp4Bytes.length > 0)) {
+                videoPfd = openMp4Pfd(ctx, payload);
                 if (videoPfd != null) {
-                    try {
-                        videoPfd.close();
-                    } catch (Throwable ignored) {
-                    }
+                    bundle.putParcelable("view_image_video_pfd", videoPfd);
+                    bundle.putBoolean("view_image_is_live", true);
+                    bundle.putString("view_image_mime", "image/jpeg");
+                    bundle.putBoolean("view_image_animated", false);
+                    PortalLog.i(TAG, "deliverOriginalImages live candidate idx=" + rec.index
+                            + " mp4Pfd ready");
+                }
+            }
+            Bundle resp = ctx.getContentResolver().call(
+                    Uri.parse(PROVIDER_URI), METHOD_DELIVER_IMAGE, token, bundle);
+            if (resp == null || !resp.getBoolean("accepted", false)) {
+                PortalLog.w(TAG, "deliverOriginalImages rejected idx=" + rec.index
+                        + " mime=" + payload.mime + " src=" + payload.source
+                        + " live=" + (videoPfd != null) + " respNull=" + (resp == null));
+                return;
+            }
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "deliverOriginalImages failed idx=" + rec.index, t);
+        } finally {
+            if (pfd != null) {
+                try {
+                    pfd.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (videoPfd != null) {
+                try {
+                    videoPfd.close();
+                } catch (Throwable ignored) {
                 }
             }
         }

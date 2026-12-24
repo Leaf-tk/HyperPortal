@@ -83,6 +83,13 @@ public final class PortalSystemModule {
     private static final ExecutorService sScreenRecExecutor = Executors.newSingleThreadExecutor();
     private static final String ACTION_CAPTURE_SCREEN_FOR_RECOGNITION =
             "com.github.leaf.hyperportal.ACTION_CAPTURE_SCREEN_FOR_RECOGNITION";
+    private static final String ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE =
+            "com.github.leaf.hyperportal.ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE";
+    private static final String XIAOAI_PACKAGE = "com.miui.voiceassist";
+    private static final String XIAOAI_TRANSLATION_RECEIVER =
+            "com.xiaomi.voiceassistant.lookout.translate.TranslationReceiver";
+    private static final String XIAOAI_ACTION_TRANSLATION =
+            "com.xiaomi.voiceassistant.ACTION_TRANSLATION";
     private static final String ACTION_COLLECT_VIEW_SNAPSHOT =
             "com.github.leaf.hyperportal.ACTION_COLLECT_VIEW_SNAPSHOT";
     private static final String SCREENREC_ACTIVITY_CLASS =
@@ -2659,6 +2666,7 @@ public final class PortalSystemModule {
             filter.addAction(ACTION_GRANT_SELFTEST);
             filter.addAction("com.github.leaf.hyperportal.GRANT_CLONE_STAGING");
             filter.addAction(ACTION_CAPTURE_SCREEN_FOR_RECOGNITION);
+            filter.addAction(ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE);
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
@@ -2674,6 +2682,18 @@ public final class PortalSystemModule {
                         }
                         log(PortalLog.INFO, TAG, "screenrec capture request uid=" + senderUid + " token=" + token);
                         sScreenRecExecutor.execute(() -> handleScreenRecCapture(context, token, senderUid));
+                        return;
+                    }
+                    if (intent != null && ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE.equals(intent.getAction())) {
+                        final int senderUid = getSentFromUid();
+                        if (!isHyperPortalCaller(context, senderUid)) {
+                            log(PortalLog.WARN, TAG, "reject xiaoai screen translate from uid=" + senderUid);
+                            return;
+                        }
+                        boolean dispatched = dispatchXiaoAiScreenTranslate(context, senderUid);
+                        if (dispatched && isOrderedBroadcast()) {
+                            setResultCode(android.app.Activity.RESULT_OK);
+                        }
                         return;
                     }
                     if (intent != null && "com.github.leaf.hyperportal.GRANT_CLONE_STAGING".equals(intent.getAction())) {
@@ -2731,6 +2751,39 @@ public final class PortalSystemModule {
             sReceiverRegistered = true;
         } catch (Throwable t) {
             log(PortalLog.WARN, TAG, "ensureConfigReceiver failed: " + t);
+        }
+    }
+
+    private static boolean dispatchXiaoAiScreenTranslate(Context ctx, int senderUid) {
+        if (ctx == null) return false;
+        long identity = android.os.Binder.clearCallingIdentity();
+        try {
+            Intent target = new Intent(XIAOAI_ACTION_TRANSLATION);
+            target.setComponent(new ComponentName(XIAOAI_PACKAGE, XIAOAI_TRANSLATION_RECEIVER));
+            target.putExtra("type", "screen");
+            target.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND);
+            List<android.content.pm.ResolveInfo> receivers =
+                    ctx.getPackageManager().queryBroadcastReceivers(target, 0);
+            if (receivers == null || receivers.isEmpty()) {
+                log(PortalLog.WARN, TAG, "XiaoAi TranslationReceiver not resolved");
+                return false;
+            }
+            try {
+                android.os.UserHandle user = android.os.UserHandle.getUserHandleForUid(senderUid);
+                Method sendAsUser = Context.class.getMethod(
+                        "sendBroadcastAsUser", Intent.class, android.os.UserHandle.class);
+                sendAsUser.invoke(ctx, target, user);
+            } catch (Throwable reflectErr) {
+                log(PortalLog.WARN, TAG, "sendBroadcastAsUser failed, using sendBroadcast: " + reflectErr);
+                ctx.sendBroadcast(target);
+            }
+            log(PortalLog.INFO, TAG, "dispatched XiaoAi screen translation uid=" + senderUid);
+            return true;
+        } catch (Throwable t) {
+            log(PortalLog.WARN, TAG, "dispatchXiaoAiScreenTranslate failed: " + t);
+            return false;
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
         }
     }
 

@@ -2,6 +2,8 @@
 package com.github.leaf.hyperportal.screenrec
 
 import android.app.Activity
+import android.app.BroadcastOptions
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -13,6 +15,8 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.widget.Toast
@@ -42,6 +46,10 @@ object ScreenRecActionExecutor {
 
     private const val XIAOAI_PACKAGE = "com.miui.voiceassist"
     private const val XIAOAI_SHARE_ACTIVITY = "com.xiaomi.voiceassistant.ShareReceiverActivity"
+    private const val XIAOAI_TRANSLATION_RECEIVER =
+        "com.xiaomi.voiceassistant.lookout.translate.TranslationReceiver"
+    private const val XIAOAI_ACTION_TRANSLATION =
+        "com.xiaomi.voiceassistant.ACTION_TRANSLATION"
     private const val XIAOMI_AI_TRANSLATE_PKG = "com.xiaomi.aiasst.vision"
     private const val XIAOMI_AI_TRANSLATE_SERVICE =
         "com.xiaomi.aiasst.vision.control.translation.AiTranslateService"
@@ -206,11 +214,73 @@ object ScreenRecActionExecutor {
     }
 
     /**
-     * Launches Xiaomi's native full-screen overlay translation (`com.xiaomi.scanner`),
-     * matching `com.xiaomi.aiasst.vision`'s `La6/o1;->p` (new) and `La6/o1;->q` (fallback).
-     * Callers should dismiss any full-screen overlay first so the underlying screen is captured.
+     * Launches Xiaomi's NEW continuous full-screen translation hosted in `com.miui.voiceassist`
+     * by relaying the signature-protected `com.xiaomi.voiceassistant.ACTION_TRANSLATION` broadcast
+     * (`type=screen`) through `PortalSystemModule` in `system_server` (which holds
+     * `com.xiaomi.voiceassist.TRANSLATION` via `android.uid.system`).
+     * Automatically falls back to the legacy `com.xiaomi.scanner` screen-translate path if the
+     * receiver is missing or the relay is not yet loaded (e.g. before a reboot).
      */
-    fun launchFullScreenTranslate(context: Context): Boolean {
+    fun launchFullScreenTranslate(
+        context: Context,
+        onFallback: () -> Unit = {},
+    ) {
+        val appCtx = context.applicationContext
+        val probeIntent = Intent(XIAOAI_ACTION_TRANSLATION).apply {
+            component = ComponentName(XIAOAI_PACKAGE, XIAOAI_TRANSLATION_RECEIVER)
+        }
+        val resolved = try {
+            appCtx.packageManager.queryBroadcastReceivers(probeIntent, 0).isNotEmpty()
+        } catch (_: Throwable) {
+            false
+        }
+        if (!resolved) {
+            if (!launchLegacyScannerFullScreenTranslate(appCtx)) {
+                onFallback()
+            }
+            return
+        }
+        try {
+            val relayIntent = Intent(ScreenRecognitionContract.ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE)
+                .setPackage("android")
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            // Required on Android 14+ so system_server's BroadcastReceiver.getSentFromUid() sees our UID.
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            val resultReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (resultCode == Activity.RESULT_OK) {
+                        PortalLog.i(TAG, "XiaoAi full-screen translate dispatched via system_server")
+                        return
+                    }
+                    PortalLog.w(TAG, "XiaoAi full-screen translate relay returned code=$resultCode, falling back")
+                    if (!launchLegacyScannerFullScreenTranslate(appCtx)) {
+                        onFallback()
+                    }
+                }
+            }
+            appCtx.sendOrderedBroadcast(
+                relayIntent,
+                null,
+                options,
+                resultReceiver,
+                Handler(Looper.getMainLooper()),
+                Activity.RESULT_CANCELED,
+                null,
+                null,
+            )
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "XiaoAi relay broadcast failed, falling back to scanner", t)
+            if (!launchLegacyScannerFullScreenTranslate(appCtx)) {
+                onFallback()
+            }
+        }
+    }
+
+    /**
+     * Launches Xiaomi's legacy full-screen overlay translation (`com.xiaomi.scanner`),
+     * matching `com.xiaomi.aiasst.vision`'s `La6/o1;->p` (new) and `La6/o1;->q` (fallback).
+     */
+    private fun launchLegacyScannerFullScreenTranslate(context: Context): Boolean {
         val serviceIntent = Intent().apply {
             component = ComponentName(XIAOMI_SCANNER_PKG, XIAOMI_SCREEN_CAPTURE_SERVICE)
             putExtra("is_back_to_popwindow", 2)

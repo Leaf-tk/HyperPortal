@@ -450,14 +450,14 @@ class ScreenRecognitionActivity : Activity() {
             val fallbackText = canvasView.getSelectedText().ifBlank { canvasView.getAllRecognizedText() }
             finish()
             Handler(Looper.getMainLooper()).postDelayed({
-                if (!ScreenRecActionExecutor.launchFullScreenTranslate(appCtx)) {
+                ScreenRecActionExecutor.launchFullScreenTranslate(appCtx) {
                     if (fallbackText.isNotBlank()) {
                         ScreenRecActionExecutor.translateText(appCtx, fallbackText)
                     } else {
                         Toast.makeText(appCtx, "未找到全屏翻译入口", Toast.LENGTH_SHORT).show()
                     }
                 }
-            }, 120L)
+            }, 180L)
         }
 
         override fun onCopyText() {

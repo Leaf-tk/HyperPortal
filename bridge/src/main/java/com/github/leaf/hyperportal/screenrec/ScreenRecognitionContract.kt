@@ -13,6 +13,8 @@ object ScreenRecognitionContract {
         "com.github.leaf.hyperportal.ACTION_START_SCREEN_RECOGNITION"
     const val ACTION_CAPTURE_SCREEN_FOR_RECOGNITION =
         "com.github.leaf.hyperportal.ACTION_CAPTURE_SCREEN_FOR_RECOGNITION"
+    const val ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE =
+        "com.github.leaf.hyperportal.ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE"
     const val ACTION_COLLECT_VIEW_SNAPSHOT =
         "com.github.leaf.hyperportal.ACTION_COLLECT_VIEW_SNAPSHOT"
 

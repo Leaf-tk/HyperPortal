@@ -29,10 +29,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
@@ -81,11 +83,31 @@ final class ScreenRecLivePhoto {
         final File file;
         final byte[] bytes;
         final String desc;
+        final String coverUrl;
 
         Mp4Source(File file, byte[] bytes, String desc) {
+            this(file, bytes, desc, null);
+        }
+
+        Mp4Source(File file, byte[] bytes, String desc, String coverUrl) {
             this.file = file;
             this.bytes = bytes;
             this.desc = desc;
+            this.coverUrl = coverUrl;
+        }
+    }
+
+    /** A single live model object (XHS NoteImage/LivePhotoInfo, Douyin ImageUrlStruct/Video)
+     * whose MP4 URLs and cover URLs belong together — never mix URLs across two hits. */
+    private static final class ModelHit {
+        final List<String> mp4Urls = new ArrayList<>();
+        final List<String> coverUrls = new ArrayList<>();
+        String identity; // uri or fileId
+        int minObjDepth;
+        boolean identityMatched;
+
+        ModelHit(int depth) {
+            this.minObjDepth = depth;
         }
     }
 
@@ -131,6 +153,9 @@ final class ScreenRecLivePhoto {
         int stringsScanned;
         boolean walkExpired;
         byte[] foundBytesInMemory;
+        boolean collectModels;
+        final List<ModelHit> modelHits = new ArrayList<>();
+        final IdentityHashMap<Object, Boolean> modelSeen = new IdentityHashMap<>();
         final IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
         @SuppressWarnings("unchecked")
         final ArrayDeque<WalkItem>[] buckets = new ArrayDeque[]{new ArrayDeque<>(), new ArrayDeque<>(), new ArrayDeque<>(), new ArrayDeque<>()};
@@ -260,42 +285,97 @@ final class ScreenRecLivePhoto {
                              Activity activity, int livePhotoVersion, long deadlineMs) {
         long overallStartMs = System.currentTimeMillis();
         long walkStartUptime = SystemClock.uptimeMillis();
-        long overallWalkDeadline = walkStartUptime + WALK_BUDGET_MS;
+        long overallWalkDeadline = walkStartUptime + WALK_BUDGET_MS + 80L;
         long nowWall = System.currentTimeMillis();
         if (nowWall >= deadlineMs || liveView == null) return null;
         long effectiveDeadline = Math.min(deadlineMs, nowWall + 6000L);
 
         WalkState s = new WalkState(livePhotoVersion, overallWalkDeadline);
+        String coverUrlHint = null;
 
-        // Phase 1: item-local roots (liveView/coverView tags & custom fields, ancestor tags).
-        seedViewLocalRoots(s, liveView, coverView);
-        runObjectWalk(s);
-        if (s.foundBytesInMemory != null) {
-            logFound(new Mp4Source(null, s.foundBytesInMemory, "memory"), livePhotoVersion, walkStartUptime, "bytes");
-            return new Mp4Source(null, s.foundBytesInMemory, "memory");
+        // Phase 0: card-local scoped model matching. Restricted to this candidate's own
+        // view tags/fields + item root (ViewHolder.itemView) tags/fields so a multi-item
+        // page cannot mix one thumbnail's cover with a sibling thumbnail's video.
+        View cardRoot = findCardRoot(liveView);
+        s.collectModels = true;
+        seedCardScopedRoots(s, liveView, coverView, cardRoot);
+        s.phaseDeadlineUptime = SystemClock.uptimeMillis() + 90L;
+        runObjectWalk(s, 320);
+        s.collectModels = false;
+
+        Set<String> viewTokens = buildViewTokens(liveView, coverView);
+        ModelHit bestHit = selectModelHit(s.modelHits, viewTokens);
+        boolean ambiguousModels = countDistinctMp4Urls(s.modelHits) > 1;
+        String selectedModelUrl = null;
+        if (bestHit != null) {
+            coverUrlHint = firstNonEmpty(bestHit.coverUrls);
+            if (!ambiguousModels || bestHit.identityMatched) {
+                selectedModelUrl = pickBestModelMp4Url(bestHit, livePhotoVersion);
+            } else {
+                PortalLog.i(TAG, "screenrec-live ambiguous card models count=" + s.modelHits.size()
+                        + " skipping cross-model mp4");
+            }
         }
 
-        // Phase 2: broader roots (ancestor custom fields, Activity & Fragment model fields).
-        if (!s.timeExpired()) {
+        // Probe card-local files found in Phase 0 (bounded, fast local reads) first.
+        int localProbes0 = 0;
+        for (File f : s.localFiles) {
+            if (System.currentTimeMillis() > effectiveDeadline || localProbes0++ >= 16) break;
+            Mp4Source fromFile = tryLocalFile(f);
+            if (fromFile != null) {
+                Mp4Source res = new Mp4Source(fromFile.file, fromFile.bytes, fromFile.desc, coverUrlHint);
+                logFound(res, livePhotoVersion, walkStartUptime, "card-file");
+                return res;
+            }
+        }
+
+        if (selectedModelUrl != null && ctx != null) {
+            Mp4Source dl = downloadMp4(selectedModelUrl,
+                    Math.min(effectiveDeadline, System.currentTimeMillis() + 2600L));
+            if (dl != null) {
+                Mp4Source res = new Mp4Source(dl.file, dl.bytes, "modelMp4", coverUrlHint);
+                logFound(res, livePhotoVersion, walkStartUptime, "model-url");
+                return res;
+            }
+        }
+
+        // Phase 1: item-local generic walk (tags & fields on view and nearby ancestors).
+        if (SystemClock.uptimeMillis() < overallWalkDeadline) {
             s.clearQueues();
-            seedBroadRoots(s, liveView, coverView, activity);
-            runObjectWalk(s);
+            s.phaseDeadlineUptime = Math.min(overallWalkDeadline, SystemClock.uptimeMillis() + 60L);
+            seedViewLocalRoots(s, liveView, coverView);
+            runObjectWalk(s, MAX_OBJECT_NODES);
             if (s.foundBytesInMemory != null) {
-                Mp4Source res = new Mp4Source(null, s.foundBytesInMemory, "memory");
+                Mp4Source res = new Mp4Source(null, s.foundBytesInMemory, "memory", coverUrlHint);
                 logFound(res, livePhotoVersion, walkStartUptime, "bytes");
                 return res;
             }
         }
 
-        // Pass 2 (local disk): ftyp magic probes on collected File / path candidates.
+        // Phase 2: broader roots (ancestor custom fields, Activity & Fragment model fields).
+        if (SystemClock.uptimeMillis() < overallWalkDeadline
+                && System.currentTimeMillis() < effectiveDeadline) {
+            s.clearQueues();
+            s.phaseDeadlineUptime = overallWalkDeadline;
+            seedBroadRoots(s, liveView, coverView, activity);
+            runObjectWalk(s, MAX_OBJECT_NODES);
+            if (s.foundBytesInMemory != null) {
+                Mp4Source res = new Mp4Source(null, s.foundBytesInMemory, "memory", coverUrlHint);
+                logFound(res, livePhotoVersion, walkStartUptime, "bytes");
+                return res;
+            }
+        }
+
+        // Pass 2 (local disk): ftyp magic probes on remaining local File / path candidates.
         int probes = 0;
         for (File f : s.localFiles) {
             if (System.currentTimeMillis() > effectiveDeadline || probes >= MAX_LOCAL_FILE_PROBES) break;
             probes++;
             Mp4Source fromFile = tryLocalFile(f);
             if (fromFile != null) {
-                logFound(fromFile, livePhotoVersion, walkStartUptime, "file");
-                return fromFile;
+                Mp4Source res = new Mp4Source(fromFile.file, fromFile.bytes, fromFile.desc, coverUrlHint);
+                logFound(res, livePhotoVersion, walkStartUptime, "file");
+                return res;
             }
         }
         for (String path : s.localPaths) {
@@ -304,8 +384,9 @@ final class ScreenRecLivePhoto {
             File f = fileFromPathString(path);
             Mp4Source fromFile = tryLocalFile(f);
             if (fromFile != null) {
-                logFound(fromFile, livePhotoVersion, walkStartUptime, "path");
-                return fromFile;
+                Mp4Source res = new Mp4Source(fromFile.file, fromFile.bytes, fromFile.desc, coverUrlHint);
+                logFound(res, livePhotoVersion, walkStartUptime, "path");
+                return res;
             }
         }
 
@@ -325,7 +406,7 @@ final class ScreenRecLivePhoto {
                 Mp4Source dl = downloadMp4(uc.url, Math.min(effectiveDeadline, now + PER_DOWNLOAD_TIMEOUT_MS));
                 if (dl != null) {
                     Mp4Source res = new Mp4Source(dl.file, dl.bytes,
-                            "url#" + tried + " score=" + uc.score);
+                            "url#" + tried + " score=" + uc.score, coverUrlHint);
                     logFound(res, livePhotoVersion, walkStartUptime, "url");
                     return res;
                 } else {
@@ -335,7 +416,6 @@ final class ScreenRecLivePhoto {
             }
         }
 
-        // Diagnostic: print a few rejected URLs + paths so we can learn new URL patterns.
         StringBuilder diag = new StringBuilder();
         int shown = 0;
         for (String u : s.diagRejectedUrls) {
@@ -345,13 +425,383 @@ final class ScreenRecLivePhoto {
         PortalLog.i(TAG, "screenrec-live mp4 miss liveView="
                 + (liveView != null ? liveView.getClass().getSimpleName() : "null")
                 + " act=" + (activity != null ? activity.getClass().getSimpleName() : "null")
-                + " v=" + livePhotoVersion + " objNodes=" + s.objectNodes
+                + " v=" + livePhotoVersion + " models=" + s.modelHits.size()
+                + " objNodes=" + s.objectNodes
                 + " strings=" + s.stringsScanned + " urls=" + s.urls.size()
                 + " localFiles=" + s.localFiles.size() + " localPaths=" + s.localPaths.size()
                 + " walkMs=" + (SystemClock.uptimeMillis() - walkStartUptime)
                 + " totalMs=" + (System.currentTimeMillis() - overallStartMs)
                 + (diag.length() > 0 ? " rejectedUrls=" + diag : ""));
         return null;
+    }
+
+    // ---------------------------------------------------------------------
+    // Phase 0: card-scoped exact model pairing helpers
+    // ---------------------------------------------------------------------
+
+    private static View findCardRoot(View v) {
+        if (v == null) return null;
+        View best = v;
+        ViewParent p = v.getParent();
+        for (int level = 1; p instanceof ViewGroup && level <= 8; level++) {
+            ViewGroup g = (ViewGroup) p;
+            String simple = g.getClass().getSimpleName();
+            String full = g.getClass().getName();
+            if (simple.contains("RecyclerView") || simple.contains("ViewPager")
+                    || simple.contains("ListView") || simple.contains("GridView")
+                    || full.contains("androidx.recyclerview") || full.contains("androidx.viewpager")) {
+                break;
+            }
+            best = g;
+            p = g.getParent();
+        }
+        return best;
+    }
+
+    private static void seedCardScopedRoots(WalkState s, View liveView, View coverView, View cardRoot) {
+        if (liveView != null) {
+            enqueueViewTagsAndFields(s, liveView, "lv", 0);
+        }
+        if (coverView != null && coverView != liveView) {
+            enqueueViewTags(s, coverView, "cv", 0);
+            scanCustomFieldsOf(s, coverView, View.class.getName(), "cvf", 0, 20);
+        }
+        if (cardRoot != null && cardRoot != liveView && cardRoot != coverView) {
+            enqueueViewTagsAndFields(s, cardRoot, "card", 0);
+        }
+        // Ancestor tags only (ViewHolder models are commonly stored as tags on parent items).
+        View start = liveView != null ? liveView : coverView;
+        if (start != null) {
+            ViewParent p = start.getParent();
+            for (int level = 1; p instanceof ViewGroup && level <= 4; level++) {
+                enqueueViewTags(s, (ViewGroup) p, "pt" + level, 1);
+                p = p.getParent();
+            }
+        }
+    }
+
+    private static void addModelTokenUrl(Set<String> tokens, String raw) {
+        if (raw == null) return;
+        String s = raw.trim();
+        if (s.isEmpty()) return;
+        int q = s.indexOf('?');
+        String path = q >= 0 ? s.substring(0, q) : s;
+        // Keep path tail segments (>=10 chars) for substring matching inside CDN URLs.
+        String[] segs = path.split("/");
+        for (String seg : segs) {
+            if (seg == null) continue;
+            int dot = seg.lastIndexOf('.');
+            String stem = dot > 6 ? seg.substring(0, dot) : seg;
+            if (stem.length() >= 10 && stem.length() <= 128) tokens.add(stem);
+        }
+        if (path.length() >= 10 && path.length() <= 180 && path.indexOf(' ') < 0) {
+            tokens.add(path);
+        }
+    }
+
+    private static Set<String> buildViewTokens(View liveView, View coverView) {
+        Set<String> tokens = new HashSet<>();
+        View[] targets = new View[]{liveView, coverView};
+        for (View v : targets) {
+            if (v == null) continue;
+            try {
+                String u = Bridge.findRemoteImageUrl(v);
+                if (u != null) addModelTokenUrl(tokens, u);
+            } catch (Throwable ignored) {
+            }
+            // Also shallow Uri/String fields directly on the view (e.g. NoteXYImageView.d).
+            try {
+                Field[] fs = v.getClass().getDeclaredFields();
+                for (Field f : fs) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    if (f.getType() != Uri.class && f.getType() != String.class) continue;
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(v);
+                        if (val != null) addModelTokenUrl(tokens, val.toString());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean hitMatchesTokens(ModelHit mh, Set<String> viewTokens) {
+        if (mh == null || viewTokens == null || viewTokens.isEmpty()) return false;
+        Set<String> modelTokens = new HashSet<>();
+        if (mh.identity != null) addModelTokenUrl(modelTokens, mh.identity);
+        for (String cu : mh.coverUrls) addModelTokenUrl(modelTokens, cu);
+        for (String vt : viewTokens) {
+            for (String mt : modelTokens) {
+                if (mt.length() >= 12 && vt.length() >= 12 && (vt.contains(mt) || mt.contains(vt))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static ModelHit selectModelHit(List<ModelHit> hits, Set<String> viewTokens) {
+        if (hits == null || hits.isEmpty()) return null;
+        ModelHit best = null;
+        int bestScore = -1;
+        for (ModelHit mh : hits) {
+            boolean tokMatch = hitMatchesTokens(mh, viewTokens);
+            mh.identityMatched = tokMatch;
+            int score = 0;
+            if (tokMatch) score += 100;
+            if (mh.minObjDepth <= 1) score += 20;
+            score -= Math.min(15, mh.minObjDepth);
+            if (score > bestScore) {
+                bestScore = score;
+                best = mh;
+            }
+        }
+        return best;
+    }
+
+    private static int countDistinctMp4Urls(List<ModelHit> hits) {
+        Set<String> distinct = new HashSet<>();
+        for (ModelHit mh : hits) distinct.addAll(mh.mp4Urls);
+        return distinct.size();
+    }
+
+    private static String firstNonEmpty(List<String> urls) {
+        for (String u : urls) {
+            if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) return u;
+        }
+        return null;
+    }
+
+    private static String pickBestModelMp4Url(ModelHit mh, int livePhotoVersion) {
+        int best = 0;
+        String bestUrl = null;
+        for (String u : mh.mp4Urls) {
+            int sc = scoreVideoUrl(u, "livePhoto.mp4.url", livePhotoVersion);
+            if (sc > best) {
+                best = sc;
+                bestUrl = u;
+            }
+        }
+        return bestUrl;
+    }
+
+    private static void addModelMp4(List<String> sink, String raw, int livePhotoVersion) {
+        if (raw == null || sink.size() >= 10) return;
+        String u = raw.trim();
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return;
+        if (u.startsWith("@FAIL:")) return;
+        String lower = u.toLowerCase(Locale.US);
+        for (String ext : IMAGE_EXTENSIONS) {
+            if (lower.contains(ext) && !lower.contains(".mp4")) return;
+        }
+        if (livePhotoVersion <= 1 && !lower.contains(".mp4")) return;
+        if (!sink.contains(u)) sink.add(u);
+    }
+
+    private static boolean tryCollectModelHit(Object v, int objDepth, String hint, WalkState s) {
+        Class<?> cls = v.getClass();
+        // A. XHS NoteImage (field 'livePhoto') / LivePhotoInfo (field 'media' of VideoMedia).
+        Field lpField = findFieldFast(cls, "livePhoto");
+        boolean isLiveInfo = hasVideoMediaField(cls);
+        if (lpField != null || isLiveInfo) {
+            if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
+            ModelHit mh = new ModelHit(objDepth);
+            try {
+                Object lp = lpField != null ? lpField.get(v) : v;
+                collectXhsMp4Urls(lp, mh.mp4Urls, s.livePhotoVersion);
+                collectXhsCoverUrls(lp, mh.coverUrls);
+                if (lpField != null) {
+                    // NoteImage cover fields (original high-res still image of the thumbnail).
+                    addHttpStringsFromFields(lpField.get(v) == null ? v : v,
+                            new String[]{"urlSizeLarge", "original", "url"}, mh.coverUrls);
+                    Field mlF = findFieldFast(cls, "urlMultiLevel");
+                    Object ml = mlF != null ? mlF.get(v) : null;
+                    if (ml != null) {
+                        addHttpStringsFromFields(ml, new String[]{"high", "medium"}, mh.coverUrls);
+                    }
+                    Field fidF = findFieldFast(cls, "fileId");
+                    Object fid = fidF != null ? fidF.get(v) : null;
+                    if (fid instanceof String) mh.identity = (String) fid;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (!mh.mp4Urls.isEmpty()) {
+                s.modelHits.add(mh);
+            }
+            return true;
+        }
+
+        // B. Douyin ImageUrlStruct / photo-live struct (has 'video' + 'urlList'/'uri').
+        Field videoF = findFieldFast(cls, "video");
+        if (videoF != null && videoF.getType() != String.class
+                && (findFieldFast(cls, "urlList") != null || findFieldFast(cls, "uri") != null)) {
+            if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
+            ModelHit mh = new ModelHit(objDepth);
+            try {
+                collectVideoMp4Urls(videoF.get(v), mh.mp4Urls, s.livePhotoVersion);
+                addListStringsFromField(v, "urlList", mh.coverUrls, true);
+                addListStringsFromField(v, "watermarkFreeDownloadUrlList", mh.coverUrls, true);
+                addListStringsFromField(v, "downloadUrlList", mh.coverUrls, true);
+                Field uriF = findFieldFast(cls, "uri");
+                Object uri = uriF != null ? uriF.get(v) : null;
+                if (uri instanceof String) mh.identity = (String) uri;
+            } catch (Throwable ignored) {
+            }
+            if (!mh.mp4Urls.isEmpty()) s.modelHits.add(mh);
+            return true;
+        }
+
+        // C. Bare Video model (has UrlModel-typed fields, and not a View).
+        if (!(v instanceof View) && findUrlModelFields(cls).length > 0) {
+            if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
+            ModelHit mh = new ModelHit(objDepth);
+            collectVideoMp4Urls(v, mh.mp4Urls, s.livePhotoVersion);
+            if (!mh.mp4Urls.isEmpty()) s.modelHits.add(mh);
+            return true;
+        }
+        return false;
+    }
+
+    private static void addHttpStringsFromFields(Object target, String[] names, List<String> out) {
+        if (target == null) return;
+        for (String n : names) {
+            try {
+                Field f = findFieldFast(target.getClass(), n);
+                Object val = f != null ? f.get(target) : null;
+                if (val instanceof String) {
+                    String s = (String) val;
+                    if (s.startsWith("http://") || s.startsWith("https://")) {
+                        boolean dup = false;
+                        for (String ex : out) if (ex.equals(s)) { dup = true; break; }
+                        if (!dup && out.size() < 8) out.add(s);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void addListStringsFromField(Object target, String fieldName,
+                                               List<String> out, boolean excludeMp4) {
+        try {
+            Field f = findFieldFast(target.getClass(), fieldName);
+            Object val = f != null ? f.get(target) : null;
+            if (!(val instanceof List)) return;
+            List<?> list = (List<?>) val;
+            for (int i = 0; i < Math.min(list.size(), 4) && out.size() < 8; i++) {
+                Object o = list.get(i);
+                if (o instanceof String) {
+                    String s = ((String) o).trim();
+                    if (!s.startsWith("http://") && !s.startsWith("https://")) continue;
+                    if (excludeMp4 && s.toLowerCase(Locale.US).contains(".mp4")) continue;
+                    boolean dup = false;
+                    for (String ex : out) if (ex.equals(s)) { dup = true; break; }
+                    if (!dup) out.add(s);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void collectXhsMp4Urls(Object livePhotoInfo, List<String> out, int livePhotoVersion) {
+        if (livePhotoInfo == null) return;
+        try {
+            Field mf = findFieldFast(livePhotoInfo.getClass(), "media");
+            Object media = mf != null ? mf.get(livePhotoInfo) : null;
+            if (media == null) return;
+            Field sf = findFieldFast(media.getClass(), "stream");
+            Object stream = sf != null ? sf.get(media) : null;
+            if (stream == null) return;
+            for (String codec : new String[]{"h264", "h265", "h266"}) {
+                Field cf = findFieldFast(stream.getClass(), codec);
+                Object listObj = cf != null ? cf.get(stream) : null;
+                if (!(listObj instanceof List)) continue;
+                List<?> items = (List<?>) listObj;
+                int n = Math.min(items.size(), 8);
+                for (int i = 0; i < n; i++) {
+                    Object item = items.get(i);
+                    if (item == null) continue;
+                    Field urlF = findFieldFast(item.getClass(), "url");
+                    Object url = urlF != null ? urlF.get(item) : null;
+                    if (url instanceof String) addModelMp4(out, (String) url, livePhotoVersion);
+                    Field buF = findFieldFast(item.getClass(), "backupUrls");
+                    Object bu = buF != null ? buF.get(item) : null;
+                    if (bu instanceof List) {
+                        List<?> buList = (List<?>) bu;
+                        for (int j = 0; j < Math.min(buList.size(), 4); j++) {
+                            Object u2 = buList.get(j);
+                            if (u2 instanceof String) addModelMp4(out, (String) u2, livePhotoVersion);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void collectXhsCoverUrls(Object livePhotoInfo, List<String> out) {
+        if (livePhotoInfo == null) return;
+        try {
+            Field imgF = findFieldFast(livePhotoInfo.getClass(), "image");
+            Object img = imgF != null ? imgF.get(livePhotoInfo) : null;
+            if (img != null) {
+                addHttpStringsFromFields(img, new String[]{"firstFrame", "thumbnail", "originGifUrl"}, out);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void collectVideoMp4Urls(Object videoObj, List<String> out, int livePhotoVersion) {
+        if (videoObj == null) return;
+        try {
+            Field[] urlModelFields = findUrlModelFields(videoObj.getClass());
+            for (Field uf : urlModelFields) {
+                String fn = uf.getName().toLowerCase(Locale.US);
+                if (fn.contains("cover") || fn.contains("background")) continue;
+                Object um = uf.get(videoObj);
+                if (um == null) continue;
+                Field ul = findFieldFast(um.getClass(), "urlList");
+                Object listObj = ul != null ? ul.get(um) : null;
+                if (listObj instanceof List) {
+                    List<?> urls = (List<?>) listObj;
+                    for (int i = 0; i < Math.min(urls.size(), 8); i++) {
+                        Object o = urls.get(i);
+                        if (o instanceof String) addModelMp4(out, (String) o, livePhotoVersion);
+                    }
+                }
+                Field uriF = findFieldFast(um.getClass(), "uri");
+                Object uriObj = uriF != null ? uriF.get(um) : null;
+                if (uriObj instanceof String) addModelMp4(out, (String) uriObj, livePhotoVersion);
+            }
+            // bitRate list -> playAddr UrlModel
+            Field bf = findFieldFast(videoObj.getClass(), "bitRate");
+            Object bObj = bf != null ? bf.get(videoObj) : null;
+            if (bObj instanceof List) {
+                List<?> rates = (List<?>) bObj;
+                for (int i = 0; i < Math.min(rates.size(), 8); i++) {
+                    Object br = rates.get(i);
+                    if (br == null) continue;
+                    for (String key : new String[]{"playAddr", "downloadAddr"}) {
+                        Field pf = findFieldFast(br.getClass(), key);
+                        Object pa = pf != null ? pf.get(br) : null;
+                        if (pa == null) continue;
+                        Field ul = findFieldFast(pa.getClass(), "urlList");
+                        Object listObj = ul != null ? ul.get(pa) : null;
+                        if (listObj instanceof List) {
+                            List<?> urls = (List<?>) listObj;
+                            for (int j = 0; j < Math.min(urls.size(), 6); j++) {
+                                Object o = urls.get(j);
+                                if (o instanceof String) addModelMp4(out, (String) o, livePhotoVersion);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void logFound(Mp4Source s, int version, long walkStartUptime, String kind) {
@@ -500,9 +950,9 @@ final class ScreenRecLivePhoto {
     // Priority object walk (pure field reads; Fresco getSourceUri only)
     // ---------------------------------------------------------------------
 
-    private static void runObjectWalk(WalkState s) {
+    private static void runObjectWalk(WalkState s, int maxNodes) {
         int nodes = 0;
-        while (nodes < MAX_OBJECT_NODES) {
+        while (nodes < maxNodes) {
             if (s.foundBytesInMemory != null || s.timeExpired()) return;
             WalkItem item = pollNext(s);
             if (item == null) return;
@@ -659,6 +1109,11 @@ final class ScreenRecLivePhoto {
         }
 
         if (isSkippedObjectClass(cn)) {
+            return;
+        }
+
+        if (s.collectModels && tryCollectModelHit(v, objDepth, hint, s)) {
+            if (s.foundBytesInMemory != null || s.timeExpired()) return;
             return;
         }
 
@@ -1057,6 +1512,9 @@ final class ScreenRecLivePhoto {
         }
 
         boolean explicitMp4 = lower.contains(".mp4");
+        // Xiaobu AnimationUtils n()/o(): livePhotoVersion <= 1 requires ".mp4" in URL;
+        // livePhotoVersion >= 2 accepts non-@FAIL stream URLs (excluding obvious still images).
+        if (livePhotoVersion <= 1 && !explicitMp4) return 0;
         // Pure static image URL (extension or known image-only host / image CDN transform query).
         for (String ext : IMAGE_EXTENSIONS) {
             if (path.endsWith(ext) && !explicitMp4) return 0;

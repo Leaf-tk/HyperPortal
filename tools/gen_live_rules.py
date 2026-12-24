@@ -4,7 +4,7 @@
 Each output row is pipe separated so the AES hook needs no asset loading at runtime
 (the AES APK is repacked by swapping dex files only):
 
-    pkg | activity | behaviorCsv | viewCsv | assistCsv | livePhotoVersion
+    pkg | activity | behaviorCsv | viewCsv | assistCsv | livePhotoVersion | widthCsv | heightCsv
 
 - ``activity``: ``pageControlName`` (``*`` when wildcard / ``-1`` / blank).
 - ``behaviorCsv``: ``behaviorClassName`` (matches ``getAccessibilityClassName()`` or
@@ -12,6 +12,8 @@ Each output row is pipe separated so the AES hook needs no asset loading at runt
 - ``viewCsv``: union of ``viewClassName`` and ``viewClassNameV2`` (order-preserving).
 - ``assistCsv``: ``assistCoverViewClassNames`` (sibling/overlapping cover ImageViews).
 - ``livePhotoVersion``: ``livePhotoVersion`` (defaults to 1; <=0 normalized to 1).
+- ``widthCsv`` / ``heightCsv``: ``widthList`` / ``heightList`` parallel arrays
+  (Xiaobu ``AnimationAdaptRule`` OR-criterion on ViewNode width/height).
 
 usage:
     python tools/gen_live_rules.py [--src PATH] [--out PATH]
@@ -100,9 +102,22 @@ def parse_rows(db_path):
                 version = 1
             if version <= 0:
                 version = 1
+            widths = []
+            heights = []
+            raw_w = item.get("widthList")
+            raw_h = item.get("heightList")
+            if isinstance(raw_w, list) and isinstance(raw_h, list) and len(raw_w) == len(raw_h):
+                for wv, hv in zip(raw_w, raw_h):
+                    try:
+                        widths.append(int(wv))
+                        heights.append(int(hv))
+                    except (TypeError, ValueError):
+                        pass
             row = "|".join([
                 pkg, activity, csv_of(behavior), csv_of(views),
                 csv_of(assist), str(version),
+                ",".join(str(x) for x in widths),
+                ",".join(str(x) for x in heights),
             ])
             if row not in parsed:
                 parsed.add(row)
@@ -132,7 +147,7 @@ def emit(rows, out_path):
         " * Regenerate with: python tools/gen_live_rules.py",
         " * Source: ColorOS 17 DirectService.db scene_rule (scene='liveExtraction').",
         " * Row format:",
-        " *   pkg|activity|behaviorCsv|viewCsv|assistCsv|livePhotoVersion",
+        " *   pkg|activity|behaviorCsv|viewCsv|assistCsv|livePhotoVersion|widthCsv|heightCsv",
         " *",
         " * Pure Java (no Android imports) so it runs in the AES dex and JVM unit tests.",
         " */",
@@ -159,16 +174,33 @@ def emit(rows, out_path):
         "        public final String[] viewClassNames;",
         "        public final String[] assistCoverViewClassNames;",
         "        public final int livePhotoVersion;",
+        "        public final int[] widthList;",
+        "        public final int[] heightList;",
         "",
         "        private Rule(String packageName, String activityName,",
         "                     String[] behaviorClassNames, String[] viewClassNames,",
-        "                     String[] assistCoverViewClassNames, int livePhotoVersion) {",
+        "                     String[] assistCoverViewClassNames, int livePhotoVersion,",
+        "                     int[] widthList, int[] heightList) {",
         "            this.packageName = packageName;",
         "            this.activityName = activityName;",
         "            this.behaviorClassNames = behaviorClassNames;",
         "            this.viewClassNames = viewClassNames;",
         "            this.assistCoverViewClassNames = assistCoverViewClassNames;",
         "            this.livePhotoVersion = livePhotoVersion;",
+        "            this.widthList = widthList;",
+        "            this.heightList = heightList;",
+        "        }",
+        "",
+        "        /** Xiaobu checkAnimation size branch: width/height pair match (either orientation). */",
+        "        public boolean matchesWidthHeight(int w, int h) {",
+        "            if (widthList == null || heightList == null) return false;",
+        "            int n = Math.min(widthList.length, heightList.length);",
+        "            for (int i = 0; i < n; i++) {",
+        "                int lw = widthList[i];",
+        "                int lh = heightList[i];",
+        "                if ((w == lw && h == lh) || (w == lh && h == lw)) return true;",
+        "            }",
+        "            return false;",
         "        }",
         "",
         "        public boolean matchesActivity(String activity) {",
@@ -251,7 +283,23 @@ def emit(rows, out_path):
         "            }",
         "        }",
         "        if (version <= 0) version = 1;",
-        "        return new Rule(pkg, activity, behavior, views, assist, version);",
+        "        int[] widths = parseInts(parts.length > 6 ? parts[6] : \"\");",
+        "        int[] heights = parseInts(parts.length > 7 ? parts[7] : \"\");",
+        "        return new Rule(pkg, activity, behavior, views, assist, version, widths, heights);",
+        "    }",
+        "",
+        "    private static int[] parseInts(String csv) {",
+        "        if (csv == null || csv.isEmpty()) return new int[0];",
+        "        String[] parts = csv.split(\",\", -1);",
+        "        int[] out = new int[parts.length];",
+        "        for (int i = 0; i < parts.length; i++) {",
+        "            try {",
+        "                out[i] = Integer.parseInt(parts[i]);",
+        "            } catch (NumberFormatException ignored) {",
+        "                out[i] = 0;",
+        "            }",
+        "        }",
+        "        return out;",
         "    }",
         "",
         "    private static String[] splitCsv(String csv) {",

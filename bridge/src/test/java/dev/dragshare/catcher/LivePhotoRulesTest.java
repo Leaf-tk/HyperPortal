@@ -65,6 +65,24 @@ public class LivePhotoRulesTest {
                 "com.xingin.matrix.notedetail.imagecontent.imagegallery.util.NoteXYImageView"));
         assertEquals(1, r.livePhotoVersion);
         assertTrue(r.isLiveClass("com.xingin.matrix.notedetail.imagecontent.imagegallery.util.NoteXYImageView"));
+        // widthList=[1080,1440] heightList=[1440,1080] parsed and matched in either orientation
+        assertTrue(r.matchesWidthHeight(1080, 1440));
+        assertTrue(r.matchesWidthHeight(1440, 1080));
+        assertFalse(r.matchesWidthHeight(406, 540));
+        assertFalse(r.matchesWidthHeight(1220, 1626));
+    }
+
+    @Test
+    public void douyinViewClassIncludesThumbnailImageViewsForLiveCandidateMatching() {
+        List<LivePhotoRules.Rule> rules = LivePhotoRules.matchRules(
+                "com.ss.android.ugc.aweme", "com.bytedance.ies.ugc.aweme.photos.detail.flow.page.FlowPageActivity");
+        assertFalse(rules.isEmpty());
+        LivePhotoRules.Rule r = rules.get(0);
+        assertTrue(r.hasViewClass("com.ss.android.ugc.aweme.base.ui.RemoteImageView"));
+        assertTrue(r.hasViewClass("com.ss.android.ugc.aweme.feed.widget.CoverImageView"));
+        assertTrue(r.hasAssistCoverClass("com.ss.android.ugc.aweme.base.ui.RemoteImageView"));
+        // Note: rules carry livePhotoVersion=2 for Douyin non-.mp4 video CDN URLs
+        assertEquals(2, r.livePhotoVersion);
     }
 
     @Test

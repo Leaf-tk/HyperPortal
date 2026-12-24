@@ -2734,7 +2734,7 @@ public final class Bridge {
      * field; it lives in DraweeHolder -> controller -> ImageRequest. A
      * bounded identity-walk recovers it without linking against Fresco.
      */
-    private static String findRemoteImageUrl(View view) {
+    static String findRemoteImageUrl(View view) {
         if (view == null || !isImageLikeView(view)) {
             return null;
         }
@@ -13688,11 +13688,22 @@ public final class Bridge {
             Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
             int screenRectW, int screenRectH,
             View liveView, View coverView, int livePhotoVersion, Activity activity) {
+        return resolveScreenRecImageOnBg(ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH,
+                liveView, coverView, livePhotoVersion, activity,
+                System.currentTimeMillis() + 3600L);
+    }
+
+    static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH,
+            View liveView, View coverView, int livePhotoVersion, Activity activity,
+            long deadlineMs) {
         if (liveView == null) {
             return resolveScreenRecImageOnBgInternal(
                     ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
         }
-        final long liveDeadline = System.currentTimeMillis() + 3600L;
+        final long now = System.currentTimeMillis();
+        final long liveDeadline = Math.max(now + 800L, Math.min(deadlineMs, now + 3000L));
         ScreenRecLivePhoto.Mp4Source mp4 = null;
         try {
             mp4 = ScreenRecLivePhoto.findMp4(ctx, liveView,
@@ -13711,7 +13722,7 @@ public final class Bridge {
 
         View coverTarget = coverView != null ? coverView : (view != null ? view : liveView);
         ScreenRecImagePayload cover = resolveScreenRecLiveCoverOnBg(
-                ctx, coverTarget, fastBitmap, liveView);
+                ctx, coverTarget, liveView, fastBitmap, mp4.coverUrl, mp4);
         if (cover == null) {
             // Last-resort: standard pipeline for cover, still never drop static image.
             cover = resolveScreenRecImageOnBgInternal(
@@ -13723,6 +13734,7 @@ public final class Bridge {
             cover.mp4File = mp4.file;
             PortalLog.i(TAG, "screenrec-live payload ready coverMime=" + cover.mime
                     + " cover=" + cover.width + "x" + cover.height
+                    + " src=" + cover.source
                     + " mp4Bytes=" + (mp4.bytes != null ? mp4.bytes.length : mp4.file.length()));
             return cover;
         }
@@ -13731,69 +13743,107 @@ public final class Bridge {
                 ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
     }
 
-    /** Fast still-cover resolution for a confirmed Live Photo (no animated-GIF chase). */
+    /**
+     * High-quality still-cover resolution for a confirmed Live Photo.
+     * Prefers original-resolution cover (model cover URL -> local original file ->
+     * Fresco source URL) over low-res in-memory placeholders, and falls back to
+     * extracting frame 0 directly from the verified MP4 if no image cover exists.
+     */
     private static ScreenRecImagePayload resolveScreenRecLiveCoverOnBg(
-            Context ctx, View coverTarget, Bitmap fastBitmap, View liveView) {
+            Context ctx, View coverTarget, View liveProbeView, Bitmap fastBitmap,
+            String modelCoverUrl, ScreenRecLivePhoto.Mp4Source mp4) {
         final long maxFileBytes = 25L * 1024L * 1024L;
-        // 1. Local original file from cover view (zero re-encode).
+        ScreenRecImagePayload bestRemoteOrFile = null;
+
+        // 1. Model cover URL (original / large still URL paired with this MP4).
+        if (modelCoverUrl != null && (modelCoverUrl.startsWith("http://") || modelCoverUrl.startsWith("https://"))) {
+            ScreenRecImagePayload p = downloadCoverCandidate(modelCoverUrl, 1900, "cover-model");
+            if (p != null) bestRemoteOrFile = p;
+        }
+
+        // 2. Local original file from cover view (zero re-encode, often original bytes).
         try {
-            if (coverTarget != null) {
-                Object candidate = findFileCandidate(coverTarget);
+            View fileTarget = coverTarget != null ? coverTarget : liveProbeView;
+            if (fileTarget != null) {
+                Object candidate = findFileCandidate(fileTarget);
                 ScreenRecImagePayload fromCand = payloadFromFileCandidate(ctx, candidate, maxFileBytes);
-                if (fromCand != null) return fromCand;
+                if (fromCand != null && isBetterCover(fromCand, bestRemoteOrFile)) {
+                    bestRemoteOrFile = fromCand;
+                }
             }
         } catch (Throwable ignored) {
         }
-        // 2. In-memory cover drawable bitmap captured on main thread.
+
+        // 3. Fresco/source remote cover URL — fetch if we don't already have a high-res cover
+        //    (>= screenRectW*1.2 or >= 900px), or only try if no local/file cover yet.
+        try {
+            if (bestRemoteOrFile == null || bestRemoteOrFile.width < 900) {
+                String url = coverTarget != null ? findRemoteImageUrl(coverTarget) : null;
+                if (url == null && liveProbeView != null && liveProbeView != coverTarget) {
+                    url = findRemoteImageUrl(liveProbeView);
+                }
+                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))
+                        && (modelCoverUrl == null || !url.equals(modelCoverUrl))) {
+                    ScreenRecImagePayload p = downloadCoverCandidate(url, 1800, "cover-remote");
+                    if (p != null && isBetterCover(p, bestRemoteOrFile)) {
+                        bestRemoteOrFile = p;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // If we got a remote/file cover of reasonable size, use it.
+        if (bestRemoteOrFile != null
+                && (bestRemoteOrFile.width >= 240 || bestRemoteOrFile.height >= 240)) {
+            return bestRemoteOrFile;
+        }
+
+        // 4. In-memory bitmap fallbacks (skip tiny loading icons like 312x312 when possible).
+        ScreenRecImagePayload bmpPayload = null;
         try {
             if (fastBitmap != null && !fastBitmap.isRecycled()
                     && fastBitmap.getWidth() >= 64 && fastBitmap.getHeight() >= 64) {
                 Bitmap sw = toSoftwareBitmap(fastBitmap);
                 if (sw != null && !sw.isRecycled()) {
-                    return new ScreenRecImagePayload(null, null, sw, "image/png", false,
+                    bmpPayload = new ScreenRecImagePayload(null, null, sw, "image/png", false,
                             sw.getWidth(), sw.getHeight(), "cover-bitmap");
                 }
             }
         } catch (Throwable ignored) {
         }
-        // 3. Custom ImageView bitmap extraction (non-standard drawables).
         try {
-            if (coverTarget != null) {
-                Bitmap custom = extractCustomBitmap(coverTarget);
-                if (custom != null && !custom.isRecycled()
-                        && custom.getWidth() >= 64 && custom.getHeight() >= 64) {
+            if (bmpPayload == null || bmpPayload.width < 360) {
+                View bmpTarget = coverTarget != null ? coverTarget : liveProbeView;
+                Bitmap custom = bmpTarget != null ? extractCustomBitmap(bmpTarget) : null;
+                if (custom != null && !custom.isRecycled() && custom.getWidth() >= 64) {
                     Bitmap sw = toSoftwareBitmap(custom);
-                    if (sw != null && !sw.isRecycled()) {
-                        return new ScreenRecImagePayload(null, null, sw, "image/png", false,
-                                sw.getWidth(), sw.getHeight(), "cover-custom");
-                    }
+                    ScreenRecImagePayload cp = new ScreenRecImagePayload(null, null, sw, "image/png",
+                            false, sw.getWidth(), sw.getHeight(), "cover-custom");
+                    if (isBetterCover(cp, bmpPayload)) bmpPayload = cp;
                 }
             }
         } catch (Throwable ignored) {
         }
-        // 4. Remote cover URL with tight timeout (never stall session for cover).
-        try {
-            if (coverTarget != null) {
-                String url = findRemoteImageUrl(coverTarget);
-                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                    byte[] data = downloadScreenRecImageTight(url, 20L * 1024L * 1024L, 1600);
-                    if (data != null && data.length > 32) {
-                        String mime = CaptureTiming.detectImageMimeFromMagic(data, data.length);
-                        if (mime != null) {
-                            int[] dims = decodeBoundsOf(null, data);
-                            return new ScreenRecImagePayload(null, data, null, mime, false,
-                                    dims[0], dims[1], "cover-remote");
-                        }
-                    }
-                }
+
+        // 5. Extract exact frame 0 from MP4 — guaranteed to match the video stream.
+        Bitmap frame = extractFirstFrameFromMp4(ctx, mp4);
+        if (frame != null) {
+            ScreenRecImagePayload fp = new ScreenRecImagePayload(null, null, frame, "image/jpeg",
+                    false, frame.getWidth(), frame.getHeight(), "mp4-frame");
+            if (bmpPayload == null || isBetterCover(fp, bmpPayload)
+                    || bmpPayload.width < 300) {
+                return fp;
             }
-        } catch (Throwable ignored) {
         }
-        // 5. TextureView pixels.
+        if (bmpPayload != null) return bmpPayload;
+        if (bestRemoteOrFile != null) return bestRemoteOrFile;
+
+        // 6. Last resort: TextureView pixels.
         try {
-            if (liveView instanceof TextureView) {
-                Bitmap tb = ((TextureView) liveView).getBitmap();
-                if (tb != null && !tb.isRecycled() && tb.getWidth() >= 64 && tb.getHeight() >= 64) {
+            if (liveProbeView instanceof TextureView) {
+                Bitmap tb = ((TextureView) liveProbeView).getBitmap();
+                if (tb != null && !tb.isRecycled() && tb.getWidth() >= 64) {
                     return new ScreenRecImagePayload(null, null, tb, "image/png", false,
                             tb.getWidth(), tb.getHeight(), "texture");
                 }
@@ -13801,6 +13851,70 @@ public final class Bridge {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    private static boolean isBetterCover(ScreenRecImagePayload a, ScreenRecImagePayload b) {
+        if (a == null) return false;
+        if (b == null) return true;
+        long pa = (long) a.width * a.height;
+        long pb = (long) b.width * b.height;
+        return pa > pb * 1.05;
+    }
+
+    private static ScreenRecImagePayload downloadCoverCandidate(String url, int timeoutMs, String source) {
+        try {
+            byte[] data = downloadScreenRecImageTight(url, 20L * 1024L * 1024L, timeoutMs);
+            if (data == null || data.length <= 32) return null;
+            String mime = CaptureTiming.detectImageMimeFromMagic(data, data.length);
+            if (mime == null) return null;
+            int[] dims = decodeBoundsOf(null, data);
+            if (dims[0] < 64 || dims[1] < 64) return null;
+            return new ScreenRecImagePayload(null, data, null, mime, false, dims[0], dims[1], source);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Bitmap extractFirstFrameFromMp4(Context ctx, ScreenRecLivePhoto.Mp4Source mp4) {
+        android.media.MediaMetadataRetriever mmr = null;
+        File tmp = null;
+        try {
+            mmr = new android.media.MediaMetadataRetriever();
+            if (mp4.file != null && mp4.file.isFile()) {
+                mmr.setDataSource(mp4.file.getAbsolutePath());
+            } else if (mp4.bytes != null && mp4.bytes.length > 0) {
+                tmp = File.createTempFile("hp_sr_frame_", ".mp4", ctx.getCacheDir());
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                    fos.write(mp4.bytes);
+                    fos.flush();
+                }
+                mmr.setDataSource(tmp.getAbsolutePath());
+            } else {
+                return null;
+            }
+            Bitmap frame = null;
+            try {
+                frame = mmr.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } catch (Throwable ignored) {
+            }
+            if (frame == null) {
+                try {
+                    frame = mmr.getFrameAtTime();
+                } catch (Throwable ignored) {
+                }
+            }
+            return frame;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (mmr != null) {
+                try { mmr.release(); } catch (Throwable ignored) {}
+            }
+            if (tmp != null) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
     }
 
     private static byte[] downloadScreenRecImageTight(String urlStr, long maxBytes, int timeoutMs) {

@@ -85,16 +85,26 @@ final class ScreenRecLivePhoto {
         final byte[] bytes;
         final String desc;
         final String coverUrl;
+        final List<String> coverUrls;
 
         Mp4Source(File file, byte[] bytes, String desc) {
-            this(file, bytes, desc, null);
+            this(file, bytes, desc, null, null);
         }
 
         Mp4Source(File file, byte[] bytes, String desc, String coverUrl) {
+            this(file, bytes, desc, coverUrl, null);
+        }
+
+        Mp4Source(File file, byte[] bytes, String desc, String coverUrl, List<String> coverUrls) {
             this.file = file;
             this.bytes = bytes;
             this.desc = desc;
             this.coverUrl = coverUrl;
+            this.coverUrls = coverUrls;
+        }
+
+        Mp4Source withCoverUrls(List<String> urls) {
+            return new Mp4Source(file, bytes, desc, coverUrl, urls);
         }
     }
 
@@ -117,12 +127,29 @@ final class ScreenRecLivePhoto {
         }
     }
 
+    private static final java.util.concurrent.ThreadFactory sDaemonThreadFactory =
+            new java.util.concurrent.ThreadFactory() {
+                private final java.util.concurrent.atomic.AtomicInteger seq =
+                        new java.util.concurrent.atomic.AtomicInteger();
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "hp-live-io-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                }
+            };
+
+    /** Fixed small pool for serial helpers; prevents unbounded thread growth. */
     private static final java.util.concurrent.ExecutorService sIoPool =
-            java.util.concurrent.Executors.newCachedThreadPool(r -> {
-                Thread t = new Thread(r, "hp-live-io");
-                t.setDaemon(true);
-                return t;
-            });
+            java.util.concurrent.Executors.newFixedThreadPool(4, sDaemonThreadFactory);
+
+    /** Dedicated bounded pool for parallel mirror races (<= 3 sockets per race). */
+    private static final java.util.concurrent.ThreadPoolExecutor sRacePool =
+            new java.util.concurrent.ThreadPoolExecutor(4, 10, 30L,
+                    java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<Runnable>(32),
+                    sDaemonThreadFactory,
+                    new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     /** Hard wall-clock bounded execution; interrupts and lets caller release resources on timeout. */
     static <T> T runHardTimeout(long timeoutMs, final java.util.concurrent.Callable<T> task) {
@@ -162,9 +189,9 @@ final class ScreenRecLivePhoto {
         return true;
     }
 
-    private static void markHostFailed(String url) {
+    private static void markHostHttpRejected(String url) {
         String h = extractHost(url);
-        if (!h.isEmpty()) sFailedHostUntil.put(h, System.currentTimeMillis() + 120_000L);
+        if (!h.isEmpty()) sFailedHostUntil.put(h, System.currentTimeMillis() + 30_000L);
     }
 
     private static final class WalkItem {
@@ -349,91 +376,136 @@ final class ScreenRecLivePhoto {
                              boolean allowBroadSearch) {
         long overallStartMs = System.currentTimeMillis();
         long walkStartUptime = SystemClock.uptimeMillis();
-        long overallWalkDeadline = walkStartUptime + WALK_BUDGET_MS + 80L;
+        long overallWalkDeadline = walkStartUptime + WALK_BUDGET_MS + 60L;
         long nowWall = System.currentTimeMillis();
         if (nowWall >= deadlineMs || liveView == null) return null;
-        long effectiveDeadline = Math.min(deadlineMs, nowWall + 3800L);
+        // Hard cap per candidate well inside session TTL; Bridge passes its own cap too.
+        long effectiveDeadline = Math.min(deadlineMs, nowWall + 8200L);
 
         WalkState s = new WalkState(livePhotoVersion, overallWalkDeadline);
-        String coverUrlHint = null;
+        Set<String> viewTokens = buildViewTokens(liveView, coverView);
 
-        // Phase 0: card-local scoped model matching. Restricted to this candidate's own
-        // view tags/fields + item root (ViewHolder.itemView) tags/fields so a multi-item
-        // page cannot mix one thumbnail's cover with a sibling thumbnail's video.
+        // Phase 0: card-local scoped model matching (view tags/fields + item root).
         View cardRoot = findCardRoot(liveView);
         s.collectModels = true;
         seedCardScopedRoots(s, liveView, coverView, cardRoot);
         s.phaseDeadlineUptime = SystemClock.uptimeMillis() + 90L;
         runObjectWalk(s, 320);
         s.collectModels = false;
-
+        pruneEmptyModelHits(s.modelHits);
         mergeOverlappingModelHits(s.modelHits);
-        Set<String> viewTokens = buildViewTokens(liveView, coverView);
+
         ModelHit bestHit = selectModelHit(s.modelHits, viewTokens, adapterPosition, currentPageIndex);
-        int modelGroups = s.modelHits.size();
-        boolean trusted = bestHit != null && (modelGroups <= 1
+        boolean trusted = bestHit != null && (s.modelHits.size() <= 1
                 || bestHit.identityMatched || bestHit.positionMatched);
-        if (bestHit != null) {
-            coverUrlHint = firstNonEmpty(bestHit.coverUrls);
+
+        // Phase 0b (thumbnails whose card scope held no unambiguous model, but which DO
+        // expose a Fresco/source image identity): match models from ancestor/Activity
+        // fields ONLY by exact URL token/hex-id identity to THIS view. Never positional or
+        // "only model in list" fallback here -> zero cross-photo video pairing.
+        if ((!trusted || bestHit == null) && !viewTokens.isEmpty()) {
+            WalkState s0b = new WalkState(livePhotoVersion,
+                    SystemClock.uptimeMillis() + 120L);
+            s0b.collectModels = true;
+            s0b.phaseDeadlineUptime = SystemClock.uptimeMillis() + 110L;
+            collectAncestorFields(s0b, liveView, 5);
+            if (coverView != null && coverView != liveView) collectAncestorFields(s0b, coverView, 4);
+            seedBroadRoots(s0b, liveView, coverView, activity);
+            runObjectWalk(s0b, 520);
+            s0b.collectModels = false;
+            pruneEmptyModelHits(s0b.modelHits);
+            mergeOverlappingModelHits(s0b.modelHits);
+            List<ModelHit> identityHits = new ArrayList<>();
+            for (ModelHit mh : s0b.modelHits) {
+                if (hitMatchesTokens(mh, viewTokens)) identityHits.add(mh);
+            }
+            mergeOverlappingModelHits(identityHits);
+            if (identityHits.size() == 1) {
+                bestHit = identityHits.get(0);
+                bestHit.identityMatched = true;
+                trusted = true;
+            }
         }
 
-        if (trusted && ctx != null) {
-            // 1. Local cached video path on the live model (zero network IO).
+        List<String> coverUrls = bestHit != null ? bestHit.coverUrls : null;
+        String coverUrlHint = bestHit != null ? firstNonEmpty(bestHit.coverUrls) : null;
+        List<String> candidateMp4Urls = trusted && bestHit != null
+                ? pickBestModelMp4Urls(bestHit, livePhotoVersion, 4) : new ArrayList<String>();
+
+        // 1. Local cache on model paths (zero network IO).
+        if (bestHit != null) {
             for (String lp : bestHit.localPaths) {
                 if (System.currentTimeMillis() > effectiveDeadline) break;
                 Mp4Source fromFile = tryLocalFile(fileFromPathString(lp));
                 if (fromFile != null) {
-                    Mp4Source res = new Mp4Source(fromFile.file, fromFile.bytes, fromFile.desc, coverUrlHint);
+                    Mp4Source res = fromFile.withCoverUrls(coverUrls);
                     logFound(res, livePhotoVersion, walkStartUptime, "model-local");
                     return res;
                 }
             }
-            // 2. content:// URI on the live model (bounded hard-timeout read + ftyp check).
             for (String uriStr : bestHit.contentUris) {
                 long now = System.currentTimeMillis();
                 if (now >= effectiveDeadline) break;
-                Mp4Source fromUri = readContentUriMp4(ctx, uriStr, Math.min(1000L, effectiveDeadline - now));
+                Mp4Source fromUri = readContentUriMp4(ctx, uriStr, Math.min(1200L, effectiveDeadline - now));
                 if (fromUri != null) {
-                    Mp4Source res = new Mp4Source(fromUri.file, fromUri.bytes, uriStr, coverUrlHint);
+                    Mp4Source res = fromUri.withCoverUrls(coverUrls);
                     logFound(res, livePhotoVersion, walkStartUptime, "model-curi");
-                    return res;
-                }
-            }
-            // 3. Remote mirror URLs from THIS model (hard-bounded per-URL download, host cooldown).
-            List<String> urls = pickBestModelMp4Urls(bestHit, livePhotoVersion, 3);
-            int tried = 0;
-            for (String u : urls) {
-                long now = System.currentTimeMillis();
-                if (now >= effectiveDeadline || tried >= 3) break;
-                tried++;
-                long budget = Math.min(1400L, effectiveDeadline - now);
-                Mp4Source dl = downloadMp4(u, Math.min(effectiveDeadline, now + budget));
-                if (dl != null) {
-                    Mp4Source res = new Mp4Source(dl.file, dl.bytes, "modelMp4", coverUrlHint);
-                    logFound(res, livePhotoVersion, walkStartUptime, "model-url");
                     return res;
                 }
             }
         }
 
-        // Card-local File objects found in Phase 0 (e.g. tag holds a local File directly).
+        // Card-local File objects (tag holds a local File directly).
         int localProbes0 = 0;
         for (File f : s.localFiles) {
             if (System.currentTimeMillis() > effectiveDeadline || localProbes0++ >= 8) break;
             Mp4Source fromFile = tryLocalFile(f);
             if (fromFile != null) {
-                Mp4Source res = new Mp4Source(fromFile.file, fromFile.bytes, fromFile.desc, coverUrlHint);
+                Mp4Source res = fromFile.withCoverUrls(coverUrls);
                 logFound(res, livePhotoVersion, walkStartUptime, "card-file");
                 return res;
             }
         }
 
-        // Thumbnail / non-surface candidates NEVER fall back to global page URLs:
-        // doing so pairs another photo's MP4 with a static thumbnail (and stalls session).
+        // 2. XHS live_photo_netcache preload cache (local file, zero network, works even
+        //    for thumbnails whose model lived in Activity/Fragment). Try trusted model
+        //    URLs first; for broad-surface anchors try any .mp4 URL already seen on card.
+        List<String> cacheProbeUrls = new ArrayList<>(candidateMp4Urls);
+        if (allowBroadSearch && cacheProbeUrls.size() < 4) {
+            for (UrlCandidate uc : s.urls) {
+                if (cacheProbeUrls.size() >= 4) break;
+                if (uc.url.toLowerCase(Locale.US).contains(".mp4") && !cacheProbeUrls.contains(uc.url)) {
+                    cacheProbeUrls.add(uc.url);
+                }
+            }
+        }
+        if (ctx != null && !cacheProbeUrls.isEmpty()) {
+            Mp4Source cached = tryXhsPreloadCache(ctx, cacheProbeUrls);
+            if (cached != null) {
+                Mp4Source res = cached.withCoverUrls(coverUrls);
+                logFound(res, livePhotoVersion, walkStartUptime, "xhs-preload-cache");
+                return res;
+            }
+        }
+
+        // 3. Parallel mirror race for trusted model MP4 URLs (<=3 URLs concurrently,
+        //    first complete MP4 wins; respects real TUN/proxy TTFB ~1-2.5s).
+        if (ctx != null && !candidateMp4Urls.isEmpty()) {
+            long raceBudget = Math.min(5600L, effectiveDeadline - System.currentTimeMillis());
+            Mp4Source raced = raceDownloadMp4(candidateMp4Urls, raceBudget);
+            if (raced != null) {
+                Mp4Source res = raced.withCoverUrls(coverUrls);
+                logFound(res, livePhotoVersion, walkStartUptime, "model-race");
+                return res;
+            }
+        }
+
+        // Thumbnails never use global page URLs (would pair sibling videos with wrong covers).
         if (!allowBroadSearch) {
             PortalLog.i(TAG, "screenrec-live local-only miss liveView="
                     + (liveView != null ? liveView.getClass().getSimpleName() : "null")
-                    + " models=" + modelGroups + " trusted=" + trusted
+                    + " modelGroups=" + s.modelHits.size()
+                    + " trusted=" + trusted
                     + " adapterPos=" + adapterPosition + " pageIdx=" + currentPageIndex
                     + " urlsInBest=" + (bestHit != null ? bestHit.mp4Urls.size() : 0)
                     + " totalMs=" + (System.currentTimeMillis() - overallStartMs));
@@ -586,19 +658,38 @@ final class ScreenRecLivePhoto {
         if (raw == null) return;
         String s = raw.trim();
         if (s.isEmpty()) return;
+        // Direct hex stream / content IDs (>=24 hex chars) anywhere in URL or URI string.
+        java.util.regex.Matcher hm = HEX_ID_PATTERN.matcher(s);
+        while (hm.find()) {
+            tokens.add(hm.group().toLowerCase(Locale.US));
+        }
         int q = s.indexOf('?');
         String path = q >= 0 ? s.substring(0, q) : s;
-        // Keep path tail segments (>=10 chars) for substring matching inside CDN URLs.
         String[] segs = path.split("/");
         for (String seg : segs) {
             if (seg == null) continue;
+            int tilde = seg.indexOf('~');
+            if (tilde > 0) seg = seg.substring(0, tilde);
             int dot = seg.lastIndexOf('.');
             String stem = dot > 6 ? seg.substring(0, dot) : seg;
-            if (stem.length() >= 10 && stem.length() <= 128) tokens.add(stem);
+            if (stem.length() >= 16 && stem.length() <= 96 && isAlnumToken(stem)) {
+                tokens.add(stem.toLowerCase(Locale.US));
+            }
         }
-        if (path.length() >= 10 && path.length() <= 180 && path.indexOf(' ') < 0) {
-            tokens.add(path);
+    }
+
+    private static final java.util.regex.Pattern HEX_ID_PATTERN =
+            java.util.regex.Pattern.compile("[0-9a-fA-F]{24,40}");
+
+    private static boolean isAlnumToken(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9')
+                    && c != '_' && c != '-') {
+                return false;
+            }
         }
+        return true;
     }
 
     private static Set<String> buildViewTokens(View liveView, View coverView) {
@@ -635,12 +726,8 @@ final class ScreenRecLivePhoto {
         Set<String> modelTokens = new HashSet<>();
         if (mh.identity != null) addModelTokenUrl(modelTokens, mh.identity);
         for (String cu : mh.coverUrls) addModelTokenUrl(modelTokens, cu);
-        for (String vt : viewTokens) {
-            for (String mt : modelTokens) {
-                if (mt.length() >= 12 && vt.length() >= 12 && (vt.contains(mt) || mt.contains(vt))) {
-                    return true;
-                }
-            }
+        for (String mt : modelTokens) {
+            if (viewTokens.contains(mt)) return true;
         }
         return false;
     }
@@ -740,16 +827,31 @@ final class ScreenRecLivePhoto {
         return out;
     }
 
+    private static boolean looksLikeImageUrl(String lowerUrl) {
+        if (lowerUrl == null) return true;
+        int q = lowerUrl.indexOf('?');
+        String path = q >= 0 ? lowerUrl.substring(0, q) : lowerUrl;
+        for (String ext : IMAGE_EXTENSIONS) {
+            if (path.endsWith(ext)) return true;
+        }
+        if (lowerUrl.contains("douyinpic.com") || lowerUrl.contains("~tplv-")
+                || lowerUrl.contains("imageview2") || lowerUrl.contains(".image")
+                || lowerUrl.contains("sns-webpic") || lowerUrl.contains("sns-note-")
+                || lowerUrl.contains("sns-avatar") || lowerUrl.contains("/avatar/")
+                || lowerUrl.contains("watermark_image")) {
+            return true;
+        }
+        return false;
+    }
+
     private static void addModelMp4(List<String> sink, String raw, int livePhotoVersion) {
         if (raw == null || sink.size() >= 12) return;
         String u = raw.trim();
-        if (u.startsWith("http://")) u = "https://" + u.substring(7);
+        // Preserve original scheme; HTTPS conversion is done per-request only if needed.
         if (!(u.startsWith("http://") || u.startsWith("https://"))) return;
         if (u.startsWith("@FAIL:")) return;
         String lower = u.toLowerCase(Locale.US);
-        for (String ext : IMAGE_EXTENSIONS) {
-            if (lower.contains(ext) && !lower.contains(".mp4")) return;
-        }
+        if (looksLikeImageUrl(lower)) return;
         if (livePhotoVersion <= 1 && !lower.contains(".mp4")) return;
         if (!sink.contains(u)) sink.add(u);
     }
@@ -766,7 +868,7 @@ final class ScreenRecLivePhoto {
             ModelHit mh = new ModelHit(objDepth);
             mh.listIndex = listIndex;
             try {
-                addHttpStringsFromFields(v, new String[]{"originalPicUrl", "picUrl"}, mh.coverUrls);
+                addHttpStringsFromFields(v, new String[]{"originalPicUrl", "original", "picUrl", "url"}, mh.coverUrls);
                 Field fidF = findFieldFast(cls, "fileId");
                 Object fid = fidF != null ? fidF.get(v) : null;
                 if (fid instanceof String) mh.identity = (String) fid;
@@ -807,23 +909,22 @@ final class ScreenRecLivePhoto {
                     }
                 }
 
-                if (!hasLiveVideo) {
-                    // Fallback matching XHS CommentPictureInfo.u():
-                    // live iff videoInfo non-blank or localMediaTypePart2 == LIVE_PHOTO.
-                    Field viF = findFieldFast(cls, "videoInfo");
-                    Object vi = viF != null ? viF.get(v) : null;
-                    boolean viNonBlank = vi instanceof String && ((String) vi).trim().length() > 0;
-                    boolean isLiveEnum = false;
-                    Field ltF = findFieldFast(cls, "localMediaTypePart2");
-                    Object lt = ltF != null ? ltF.get(v) : null;
-                    if (lt instanceof Enum) isLiveEnum = "LIVE_PHOTO".equals(((Enum<?>) lt).name());
-                    if (viNonBlank || isLiveEnum) {
-                        if (viNonBlank) extractJsonVideoUrls((String) vi, mh.mp4Urls, s.livePhotoVersion);
-                        // animatedUrl is often GIF/WebP sticker -> only accept when genuinely .mp4
-                        Field auF = findFieldFast(cls, "animatedUrl");
-                        Object au = auF != null ? auF.get(v) : null;
-                        if (au instanceof String) addModelMp4(mh.mp4Urls, (String) au, 1);
-                    }
+                // Always include videoInfo stream URLs when available (livePhotoData videoUrl
+                // is frequently empty while videoInfo JSON holds stream.h265[].backup_urls).
+                Field viF = findFieldFast(cls, "videoInfo");
+                Object vi = viF != null ? viF.get(v) : null;
+                boolean viNonBlank = vi instanceof String && ((String) vi).trim().length() > 0;
+                boolean isLiveEnum = false;
+                Field ltF = findFieldFast(cls, "localMediaTypePart2");
+                Object lt = ltF != null ? ltF.get(v) : null;
+                if (lt instanceof Enum) isLiveEnum = "LIVE_PHOTO".equals(((Enum<?>) lt).name());
+                if (!hasLiveVideo && (viNonBlank || isLiveEnum)) {
+                    if (viNonBlank) extractJsonVideoUrls((String) vi, mh.mp4Urls, s.livePhotoVersion);
+                    Field auF = findFieldFast(cls, "animatedUrl");
+                    Object au = auF != null ? auF.get(v) : null;
+                    if (au instanceof String) addModelMp4(mh.mp4Urls, (String) au, 1);
+                } else if (viNonBlank && mh.mp4Urls.size() < 3) {
+                    extractJsonVideoUrls((String) vi, mh.mp4Urls, s.livePhotoVersion);
                 }
             } catch (Throwable ignored) {
             }
@@ -888,8 +989,8 @@ final class ScreenRecLivePhoto {
             return true;
         }
 
-        // C. Bare Video model (has UrlModel-typed fields, and not a View).
-        if (!(v instanceof View) && findUrlModelFields(cls).length > 0) {
+        // C. Bare Video model (has VideoUrlModel-typed fields, not base cover UrlModel, not a View).
+        if (!(v instanceof View) && findVideoUrlModelFields(cls).length > 0) {
             if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
             ModelHit mh = new ModelHit(objDepth);
             mh.listIndex = listIndex;
@@ -897,15 +998,70 @@ final class ScreenRecLivePhoto {
             if (!mh.mp4Urls.isEmpty()) s.modelHits.add(mh);
             return true;
         }
+
+        // D. Field-signature fallback for obfuscated / custom media models (e.g. XHS big-image
+        // item model holding String videoInfo JSON + original/url cover fields).
+        if (!(v instanceof View) && !isSkippedObjectClass(cls.getName())
+                && !v.getClass().getName().startsWith("com.facebook.")) {
+            Field viF = findFieldFast(cls, "videoInfo");
+            boolean hasVideoInfo = viF != null && (viF.getType() == String.class);
+            Field lpF = findFieldFast(cls, "livePhoto");
+            if (hasVideoInfo || lpF != null) {
+                if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
+                ModelHit mh = new ModelHit(objDepth);
+                mh.listIndex = listIndex;
+                try {
+                    if (hasVideoInfo) {
+                        Object vi = viF.get(v);
+                        if (vi instanceof String && ((String) vi).length() > 16) {
+                            extractJsonVideoUrls((String) vi, mh.mp4Urls, s.livePhotoVersion);
+                        }
+                    }
+                    if (mh.mp4Urls.isEmpty() && lpF != null) {
+                        Object lp = lpF.get(v);
+                        if (lp != null) collectXhsMp4Urls(lp, mh.mp4Urls, s.livePhotoVersion);
+                    }
+                    addHttpStringsFromFields(v, new String[]{
+                            "original", "urlSizeLarge", "originalPicUrl", "picUrl", "originImg", "url"}, mh.coverUrls);
+                    Field mlF = findFieldFast(cls, "urlMultiLevel");
+                    Object ml = mlF != null ? mlF.get(v) : null;
+                    if (ml != null) {
+                        addHttpStringsFromFields(ml, new String[]{"high", "medium"}, mh.coverUrls);
+                    }
+                    Field idF = findFieldFast(cls, "fileId");
+                    if (idF == null) idF = findFieldFast(cls, "uri");
+                    Object idv = idF != null ? idF.get(v) : null;
+                    if (idv instanceof String) mh.identity = (String) idv;
+                } catch (Throwable ignored) {
+                }
+                if (!mh.mp4Urls.isEmpty() && !mh.coverUrls.isEmpty()) {
+                    s.modelHits.add(mh);
+                }
+            }
+        }
         return false;
     }
 
+    private static final java.util.regex.Pattern JSON_URL_PATTERN =
+            java.util.regex.Pattern.compile("https?://[^\\s\"'<>\\]\\[}]{10,1800}");
+
     private static void extractJsonVideoUrls(String json, List<String> out, int livePhotoVersion) {
-        try {
-            Object root = json.trim().startsWith("[")
-                    ? new org.json.JSONArray(json) : new org.json.JSONObject(json);
-            collectJsonUrlsRecursive(root, "", out, livePhotoVersion, 0);
-        } catch (Throwable ignored) {
+        if (json == null || json.isEmpty()) return;
+        String clean = json.indexOf("\\/") >= 0 ? json.replace("\\/", "/") : json;
+        java.util.regex.Matcher m = JSON_URL_PATTERN.matcher(clean);
+        while (m.find() && out.size() < 12) {
+            String u = m.group();
+            // Trim trailing JSON punctuation if present (e.g. commas handled by regex exclusion? comma can be in query)
+            while (u.endsWith(",") || u.endsWith(";")) u = u.substring(0, u.length() - 1);
+            addModelMp4(out, u, livePhotoVersion);
+        }
+        if (out.isEmpty()) {
+            try {
+                Object root = clean.trim().startsWith("[")
+                        ? new org.json.JSONArray(clean) : new org.json.JSONObject(clean);
+                collectJsonUrlsRecursive(root, "", out, livePhotoVersion, 0);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -948,7 +1104,7 @@ final class ScreenRecLivePhoto {
                 }
             }
         });
-        if (bytes != null && bytes.length >= MIN_VIDEO_BYTES && isMp4(bytes, bytes.length)) {
+        if (bytes != null && bytes.length >= MIN_VIDEO_BYTES && isCompleteMp4(bytes, bytes.length)) {
             return new Mp4Source(null, bytes, "content-uri");
         }
         return null;
@@ -1059,7 +1215,7 @@ final class ScreenRecLivePhoto {
     private static void collectVideoMp4Urls(Object videoObj, List<String> out, int livePhotoVersion) {
         if (videoObj == null) return;
         try {
-            Field[] urlModelFields = findUrlModelFields(videoObj.getClass());
+            Field[] urlModelFields = findVideoUrlModelFields(videoObj.getClass());
             for (Field uf : urlModelFields) {
                 String fn = uf.getName().toLowerCase(Locale.US);
                 if (fn.contains("cover") || fn.contains("background")) continue;
@@ -1661,6 +1817,38 @@ final class ScreenRecLivePhoto {
         return out.toArray(new Field[0]);
     }
 
+    /** Only VideoUrlModel (Douyin's play address model), NOT base UrlModel (cover/still images). */
+    private static Field[] findVideoUrlModelFields(Class<?> cls) {
+        List<Field> out = new ArrayList<>();
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            Field[] declared;
+            try {
+                declared = c.getDeclaredFields();
+            } catch (Throwable ignored) {
+                continue;
+            }
+            for (Field f : declared) {
+                if (Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
+                if (!isVideoUrlModelClass(f.getType())) continue;
+                try {
+                    f.setAccessible(true);
+                    out.add(f);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out.toArray(new Field[0]);
+    }
+
+    private static boolean isVideoUrlModelClass(Class<?> t) {
+        if (t == null || t.isPrimitive()) return false;
+        for (Class<?> c = t; c != null && c != Object.class; c = c.getSuperclass()) {
+            String sn = c.getSimpleName();
+            if ("VideoUrlModel".equals(sn) || sn.equals("PlayAddrModel")) return true;
+        }
+        return false;
+    }
+
     private static boolean isUrlModelClass(Class<?> t) {
         if (t == null || t.isPrimitive()) return false;
         String n = t.getName();
@@ -1802,6 +1990,7 @@ final class ScreenRecLivePhoto {
         if (!(u.startsWith("http://") || u.startsWith("https://"))) return 0;
         if (u.length() < 10 || u.length() > 2048) return 0;
         String lower = u.toLowerCase(Locale.US);
+        if (looksLikeImageUrl(lower)) return 0;
         int q = lower.indexOf('?');
         String path = q >= 0 ? lower.substring(0, q) : lower;
         String query = q >= 0 ? lower.substring(q + 1) : "";
@@ -1826,12 +2015,10 @@ final class ScreenRecLivePhoto {
         for (String ext : IMAGE_EXTENSIONS) {
             if (path.endsWith(ext) && !explicitMp4) return 0;
         }
-        if (!explicitMp4) {
-            if (host.contains("douyinpic") || host.contains("sns-img")
-                    || host.contains("sns-webpic") || host.contains("sns-note-i")
-                    || host.contains("qpic.cn") || query.contains("imageview2")) {
-                return 0;
-            }
+        if (host.contains("douyinpic") || host.contains("sns-img")
+                || host.contains("sns-webpic") || host.contains("sns-note-i")
+                || host.contains("qpic.cn") || query.contains("imageview2")) {
+            return 0;
         }
 
         String hint = fieldHint != null ? fieldHint.toLowerCase(Locale.US) : "";
@@ -1865,9 +2052,10 @@ final class ScreenRecLivePhoto {
             score -= 35;
         }
 
-        if (livePhotoVersion >= 2 && score >= 20) {
-            // Douyin v2 scheme: accept non-image video/model stream URLs broadly.
-            score = Math.max(score, 60);
+        if (livePhotoVersion >= 2 && score >= 30) {
+            // Douyin v2 scheme: accept non-image video/model stream URLs broadly
+            // (video CDN /api/play etc.), never plain object-storage image-like URLs.
+            score = Math.max(score, 55);
         }
         return score >= 50 ? score : 0;
     }
@@ -1902,12 +2090,357 @@ final class ScreenRecLivePhoto {
             if (!f.isFile() || !f.canRead()) return null;
             long len = f.length();
             if (len < MIN_VIDEO_BYTES || len > MAX_VIDEO_BYTES) return null;
-            byte[] head = readFileHead(f, 16);
-            if (!isMp4(head, head != null ? head.length : 0)) return null;
-            return new Mp4Source(f, null, f.getAbsolutePath());
+            byte[] bytes = readFileSlice(f, 0L, (int) len);
+            if (!isCompleteMp4(bytes, bytes != null ? bytes.length : 0)) return null;
+            return new Mp4Source(null, bytes, f.getAbsolutePath());
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static byte[] readFileSlice(File f, long offset, int count) {
+        java.io.RandomAccessFile raf = null;
+        try {
+            raf = new java.io.RandomAccessFile(f, "r");
+            raf.seek(offset);
+            byte[] out = new byte[count];
+            int off = 0;
+            while (off < count) {
+                int n = raf.read(out, off, count - off);
+                if (n < 0) break;
+                off += n;
+            }
+            return off == count ? out : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (raf != null) try { raf.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * Structural MP4 completeness check (ISO BMFF): top-level box chain must tile
+     * [0, length) exactly with ftyp + moov + mdat present. Rejects partial 1MB
+     * pre-allocated slices and truncated network downloads without needing moov parse.
+     */
+    static boolean isCompleteMp4(byte[] data, int length) {
+        if (!isMp4(data, length)) return false;
+        int len = Math.min(length, data.length);
+        long pos = 0;
+        boolean hasMoov = false;
+        boolean hasMdat = false;
+        int boxCount = 0;
+        while (pos + 8 <= len && boxCount < 64) {
+            int idx = (int) pos;
+            long size = ((long) (data[idx] & 0xFF) << 24) | ((long) (data[idx + 1] & 0xFF) << 16)
+                    | ((long) (data[idx + 2] & 0xFF) << 8) | (data[idx + 3] & 0xFFL);
+            byte t0 = data[idx + 4], t1 = data[idx + 5], t2 = data[idx + 6], t3 = data[idx + 7];
+            long hdr = 8;
+            if (size == 1) {
+                if (pos + 16 > len) return false;
+                size = ((long) (data[idx + 8] & 0xFF) << 56) | ((long) (data[idx + 9] & 0xFF) << 48)
+                        | ((long) (data[idx + 10] & 0xFF) << 40) | ((long) (data[idx + 11] & 0xFF) << 32)
+                        | ((long) (data[idx + 12] & 0xFF) << 24) | ((long) (data[idx + 13] & 0xFF) << 16)
+                        | ((long) (data[idx + 14] & 0xFF) << 8) | (data[idx + 15] & 0xFFL);
+                hdr = 16;
+            } else if (size == 0) {
+                size = len - pos;
+            }
+            if (size < hdr || pos + size > len) return false;
+            if (t0 == 'm' && t1 == 'o' && t2 == 'o' && t3 == 'v') hasMoov = true;
+            if (t0 == 'm' && t1 == 'd' && t2 == 'a' && t3 == 't') hasMdat = true;
+            pos += size;
+            boxCount++;
+            if (pos == len) break;
+        }
+        return pos == len && hasMoov && hasMdat;
+    }
+
+    private static void pruneEmptyModelHits(List<ModelHit> hits) {
+        if (hits == null || hits.isEmpty()) return;
+        for (int i = hits.size() - 1; i >= 0; i--) {
+            ModelHit mh = hits.get(i);
+            if (mh.mp4Urls.isEmpty() && mh.localPaths.isEmpty() && mh.contentUris.isEmpty()) {
+                hits.remove(i);
+            }
+        }
+    }
+
+    private static Map<String, Long> parseMapKeyValues(byte[] raw) {
+        Map<String, Long> out = new HashMap<>();
+        if (raw == null) return out;
+        String s = new String(raw, StandardCharsets.UTF_8);
+        String[] lines = s.split("\\n");
+        for (String line : lines) {
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            String k = line.substring(0, colon).trim();
+            String v = line.substring(colon + 1).trim();
+            try {
+                out.put(k, Long.parseLong(v));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Reads XHS's own Live Photo preload cache stored in the app's external files dir
+     * (rescache/live_photo_netcache/preload) — readable directly inside XHS's process
+     * without root and without network. Uses the '-map' sidecar metadata to slice exact
+     * MP4 bytes out of pre-allocated 1MB cache files, verifying complete box tiling.
+     */
+    private static Mp4Source tryXhsPreloadCache(android.content.Context ctx, List<String> urls) {
+        long start = System.currentTimeMillis();
+        try {
+            File extFiles = ctx.getExternalFilesDir(null);
+            List<File> dirs = new ArrayList<>();
+            if (extFiles != null) {
+                dirs.add(new File(extFiles, "rescache/live_photo_netcache/preload"));
+            }
+            dirs.add(new File(ctx.getCacheDir(), "live_photo_netcache/preload"));
+
+            Set<String> cacheNames = new HashSet<>();
+            Set<String> hexIds = new HashSet<>();
+            for (String u : urls) {
+                if (u == null || u.toLowerCase(Locale.US).indexOf("xhscdn") < 0) continue;
+                String path;
+                try {
+                    path = Uri.parse(u).getPath();
+                } catch (Throwable t) {
+                    path = null;
+                }
+                if (path == null || path.isEmpty()) continue;
+                String clean = path.startsWith("/") ? path.substring(1) : path;
+                if (clean.endsWith(".mp4")) clean = clean.substring(0, clean.length() - 4);
+                String cacheName = clean.replace('/', '_');
+                if (!cacheName.isEmpty() && cacheName.length() < 200) cacheNames.add(cacheName);
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("[0-9a-fA-F]{24,40}").matcher(cacheName);
+                while (m.find()) hexIds.add(m.group().toLowerCase(Locale.US));
+            }
+            if (cacheNames.isEmpty() && hexIds.isEmpty()) return null;
+
+            for (File dir : dirs) {
+                if (System.currentTimeMillis() - start > 80L) break;
+                if (!dir.isDirectory()) continue;
+                Set<File> candidates = new java.util.LinkedHashSet<>();
+                for (String cn : cacheNames) {
+                    File f = new File(dir, cn);
+                    if (f.isFile()) candidates.add(f);
+                }
+                if (candidates.isEmpty() && !hexIds.isEmpty()) {
+                    File[] listed = dir.listFiles();
+                    if (listed != null) {
+                        for (File f : listed) {
+                            String name = f.getName().toLowerCase(Locale.US);
+                            if (name.endsWith("-map") || !f.isFile()) continue;
+                            for (String hex : hexIds) {
+                                if (name.contains(hex)) { candidates.add(f); break; }
+                            }
+                            if (candidates.size() >= 6) break;
+                        }
+                    }
+                }
+                for (File dataFile : candidates) {
+                    if (System.currentTimeMillis() - start > 80L) break;
+                    Mp4Source hit = readMappedCacheSlice(dataFile);
+                    if (hit != null) return hit;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Mp4Source readMappedCacheSlice(File dataFile) {
+        try {
+            if (dataFile == null || !dataFile.isFile() || !dataFile.canRead()) return null;
+            File mapFile = new File(dataFile.getParentFile(), dataFile.getName() + "-map");
+            if (!mapFile.isFile() || mapFile.length() > 4096) return null;
+            Map<String, Long> kv = parseMapKeyValues(readFileHead(mapFile, 2048));
+            Long totalL = kv.get("total_file_size");
+            Long cachedL = kv.get("cache_file_size");
+            Long logicalL = kv.get("entry_logical_pos");
+            Long amountL = kv.get("entry_data_amount");
+            Long physL = kv.get("entry_physical_pos");
+            if (totalL == null || cachedL == null) return null;
+            long total = totalL;
+            long cached = cachedL;
+            long logical = logicalL != null ? logicalL : 0L;
+            long amount = amountL != null ? amountL : total;
+            long phys = physL != null ? physL : 0L;
+            if (total < MIN_VIDEO_BYTES || total > MAX_VIDEO_BYTES) return null;
+            if (cached < total) return null; // partial preload — never return truncated video
+            if (logical != 0L || amount < total) return null;
+            if (phys < 0L || phys + total > dataFile.length()) return null;
+            byte[] bytes = readFileSlice(dataFile, phys, (int) total);
+            if (!isCompleteMp4(bytes, bytes != null ? bytes.length : 0)) return null;
+            return new Mp4Source(null, bytes, "xhs-preload");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Races up to 3 mirror URLs concurrently and returns the FIRST structurally complete
+     * MP4. Critical on TUN proxy / VPN links where TLS handshake is ~0.7s, TTFB ~1-1.5s
+     * and 300KB download takes 2.5-4s: parallel mirrors finish in max(best latency) instead
+     * of sum(serial latencies), and generous connect/read timeouts avoid aborting at TTFB.
+     */
+    private static Mp4Source raceDownloadMp4(List<String> urls, long budgetMs) {
+        if (urls == null || urls.isEmpty() || budgetMs < 300L) return null;
+        List<String> candidates = new ArrayList<>();
+        for (String u : urls) {
+            if (u == null) continue;
+            if (isHostCoolingDown(u)) continue;
+            boolean dup = false;
+            for (String c : candidates) if (c.equals(u)) { dup = true; break; }
+            if (!dup) candidates.add(u);
+            if (candidates.size() >= 3) break;
+        }
+        if (candidates.isEmpty()) return null;
+
+        final long start = System.currentTimeMillis();
+        final long deadline = start + budgetMs;
+        final java.util.concurrent.ExecutorCompletionService<Mp4Source> ecs =
+                new java.util.concurrent.ExecutorCompletionService<>(sRacePool);
+        final List<java.util.concurrent.Future<Mp4Source>> futures = new ArrayList<>();
+        final List<java.util.concurrent.atomic.AtomicReference<HttpURLConnection>> conns = new ArrayList<>();
+
+        try {
+            for (final String u : candidates) {
+                final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> ref =
+                        new java.util.concurrent.atomic.AtomicReference<>();
+                conns.add(ref);
+                final long perUrlDeadline = deadline;
+                try {
+                    futures.add(ecs.submit(new java.util.concurrent.Callable<Mp4Source>() {
+                        @Override
+                        public Mp4Source call() {
+                            return downloadMp4Connected(u, perUrlDeadline, ref);
+                        }
+                    }));
+                } catch (Throwable ignored) {
+                    break; // pool saturated -> run with what was submitted
+                }
+            }
+            if (futures.isEmpty()) return null;
+            int remainingResults = futures.size();
+            while (remainingResults > 0) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0L) break;
+                java.util.concurrent.Future<Mp4Source> done;
+                try {
+                    done = ecs.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                if (done == null) break; // timeout
+                remainingResults--;
+                try {
+                    Mp4Source r = done.get();
+                    if (r != null) {
+                        r = new Mp4Source(r.file, r.bytes,
+                                "race(urls=" + candidates.size() + ",costMs="
+                                        + (System.currentTimeMillis() - start) + ")");
+                        return r;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return null;
+        } finally {
+            for (java.util.concurrent.Future<Mp4Source> f : futures) {
+                try { f.cancel(true); } catch (Throwable ignored) {}
+            }
+            for (java.util.concurrent.atomic.AtomicReference<HttpURLConnection> ref : conns) {
+                HttpURLConnection c = ref.get();
+                if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static Mp4Source downloadMp4Connected(String targetUrl, long deadlineWallMs,
+                                                  java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef) {
+        HttpURLConnection conn = null;
+        try {
+            long budget = deadlineWallMs - System.currentTimeMillis();
+            if (budget < 250L) return null;
+            URL url = new URL(targetUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            if (connRef != null) connRef.set(conn);
+            // Sized for TUN proxy links: TLS ~0.7s, TTFB ~1.1-2.5s -> connect 3s, read 6s.
+            int connectTimeout = (int) Math.min(3000L, Math.max(800L, budget));
+            int readTimeout = (int) Math.min(6000L, Math.max(1500L, budget));
+            conn.setConnectTimeout(connectTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setInstanceFollowRedirects(true);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            conn.setRequestProperty("Accept", "*/*");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                if (code == 403 || code == 404 || code == 410) markHostHttpRejected(targetUrl);
+                PortalLog.i(TAG, "screenrec-live http code=" + code + " url=" + shortUrl(targetUrl));
+                return null;
+            }
+            long contentLen = conn.getContentLengthLong();
+            if (contentLen > MAX_VIDEO_BYTES) return null;
+            InputStream in = null;
+            try {
+                in = conn.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream(
+                        contentLen > 0 && contentLen < MAX_VIDEO_BYTES ? (int) contentLen : 256 * 1024);
+                byte[] buf = new byte[65536];
+                long total = 0L;
+                int n;
+                int headBytes = 0;
+                byte[] headProbe = new byte[16];
+                while ((n = in.read(buf)) > 0) {
+                    if (Thread.currentThread().isInterrupted()) return null;
+                    total += n;
+                    if (total > MAX_VIDEO_BYTES) return null;
+                    if (headBytes < 16) {
+                        int copy = Math.min(16 - headBytes, n);
+                        System.arraycopy(buf, 0, headProbe, headBytes, copy);
+                        headBytes += copy;
+                        if (headBytes >= 12 && !isMp4(headProbe, headBytes)) {
+                            PortalLog.i(TAG, "screenrec-live dl not ftyp url=" + shortUrl(targetUrl));
+                            return null;
+                        }
+                    }
+                    out.write(buf, 0, n);
+                }
+                byte[] data = out.toByteArray();
+                if (data.length < MIN_VIDEO_BYTES || !isCompleteMp4(data, data.length)) {
+                    PortalLog.i(TAG, "screenrec-live dl incomplete-mp4 size=" + data.length
+                            + " url=" + shortUrl(targetUrl));
+                    return null;
+                }
+                return new Mp4Source(null, data, "download");
+            } finally {
+                if (in != null) try { in.close(); } catch (Throwable ignored) {}
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable t) {
+            PortalLog.i(TAG, "screenrec-live dl err " + t.getClass().getSimpleName()
+                    + " url=" + shortUrl(targetUrl));
+            return null;
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static Mp4Source downloadMp4(String urlStr, long deadlineWallMs) {
+        if (urlStr == null) return null;
+        if (isHostCoolingDown(urlStr)) return null;
+        List<String> one = new ArrayList<>();
+        one.add(urlStr);
+        long budget = Math.min(5600L, deadlineWallMs - System.currentTimeMillis());
+        return raceDownloadMp4(one, budget);
     }
 
     private static byte[] extractMp4FromByteBuffer(ByteBuffer src) {
@@ -1940,93 +2473,6 @@ final class ScreenRecLivePhoto {
                 || "avif".equals(brand) || "avis".equals(brand));
     }
 
-    private static Mp4Source downloadMp4(String urlStr, long deadlineWallMs) {
-        if (urlStr == null) return null;
-        // Xiaobu converts all animation URLs to https:// before downloading.
-        String cleanUrl = urlStr.startsWith("http://") ? "https://" + urlStr.substring(7) : urlStr;
-        if (isHostCoolingDown(cleanUrl)) return null;
-        long hardBudget = Math.min(2800L, deadlineWallMs - System.currentTimeMillis());
-        if (hardBudget < 200L) return null;
-        final String targetUrl = cleanUrl;
-        final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        final boolean[] preRespError = new boolean[]{false};
-
-        Mp4Source result = runHardTimeout(hardBudget, new java.util.concurrent.Callable<Mp4Source>() {
-            @Override
-            public Mp4Source call() throws Exception {
-                HttpURLConnection conn = null;
-                try {
-                    URL url = new URL(targetUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    connRef.set(conn);
-                    int ioTimeout = (int) Math.min(1200L, Math.max(400L, hardBudget));
-                    conn.setConnectTimeout(ioTimeout);
-                    conn.setReadTimeout(ioTimeout);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-                    conn.setRequestProperty("Accept", "*/*");
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        PortalLog.i(TAG, "screenrec-live http code=" + code + " url=" + shortUrl(targetUrl));
-                        return null;
-                    }
-                    long contentLen = conn.getContentLengthLong();
-                    if (contentLen > MAX_VIDEO_BYTES) return null;
-                    InputStream in = null;
-                    try {
-                        in = conn.getInputStream();
-                        ByteArrayOutputStream out = new ByteArrayOutputStream(256 * 1024);
-                        byte[] buf = new byte[65536];
-                        long total = 0L;
-                        int n;
-                        int headBytes = 0;
-                        byte[] headProbe = new byte[16];
-                        while ((n = in.read(buf)) > 0) {
-                            if (Thread.currentThread().isInterrupted()) return null;
-                            total += n;
-                            if (total > MAX_VIDEO_BYTES) return null;
-                            if (headBytes < 16) {
-                                int copy = Math.min(16 - headBytes, n);
-                                System.arraycopy(buf, 0, headProbe, headBytes, copy);
-                                headBytes += copy;
-                                if (headBytes >= 12 && !isMp4(headProbe, headBytes)) {
-                                    PortalLog.i(TAG, "screenrec-live dl not ftyp url=" + shortUrl(targetUrl));
-                                    return null;
-                                }
-                            }
-                            out.write(buf, 0, n);
-                        }
-                        byte[] data = out.toByteArray();
-                        if (data.length < MIN_VIDEO_BYTES || !isMp4(data, data.length)) return null;
-                        return new Mp4Source(null, data, "download");
-                    } finally {
-                        if (in != null) try { in.close(); } catch (Throwable ignored) {}
-                        try { conn.disconnect(); } catch (Throwable ignored) {}
-                    }
-                } catch (Throwable t) {
-                    preRespError[0] = true;
-                    PortalLog.i(TAG, "screenrec-live dl err " + t.getClass().getSimpleName()
-                            + " url=" + shortUrl(targetUrl));
-                    return null;
-                } finally {
-                    if (conn != null) {
-                        try { conn.disconnect(); } catch (Throwable ignored) {}
-                    }
-                }
-            }
-        });
-
-        if (result == null) {
-            // Unblock any lingering socket read / connect from the timed-out worker thread.
-            HttpURLConnection lingering = connRef.get();
-            if (lingering != null) {
-                try { lingering.disconnect(); } catch (Throwable ignored) {}
-            }
-            if (preRespError[0]) markHostFailed(targetUrl);
-        }
-        return result;
-    }
 
     private static File fileFromPathString(String s) {
         if (s == null) return null;

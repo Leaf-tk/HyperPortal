@@ -13715,7 +13715,7 @@ public final class Bridge {
                     ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
         }
         final long now = System.currentTimeMillis();
-        final long liveDeadline = Math.max(now + 800L, Math.min(deadlineMs, now + 3200L));
+        final long liveDeadline = Math.max(now + 1200L, Math.min(deadlineMs, now + 9000L));
         ScreenRecLivePhoto.Mp4Source mp4 = null;
         try {
             mp4 = ScreenRecLivePhoto.findMp4(ctx, liveView,
@@ -13728,6 +13728,18 @@ public final class Bridge {
         if (mp4 == null) {
             // MP4 unavailable: run the unchanged original static/animated pipeline so the
             // user never loses original-image quality for non-live (or missed-live) images.
+            long staticRemaining = deadlineMs - System.currentTimeMillis();
+            if (staticRemaining < 500L) {
+                Bitmap quick = fastBitmap != null && !fastBitmap.isRecycled() ? fastBitmap
+                        : (view != null ? captureScreenRecFastBitmap(view) : null);
+                if (quick != null) {
+                    Bitmap sw = toSoftwareBitmap(quick);
+                    if (sw != null) {
+                        return new ScreenRecImagePayload(null, null, sw, "image/png", false,
+                                sw.getWidth(), sw.getHeight(), "fast");
+                    }
+                }
+            }
             PortalLog.i(TAG, "screenrec-live fallback static (mp4=false)");
             return resolveScreenRecImageOnBgInternal(
                     ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
@@ -13735,7 +13747,7 @@ public final class Bridge {
 
         View coverTarget = coverView != null ? coverView : (view != null ? view : liveView);
         ScreenRecImagePayload cover = resolveScreenRecLiveCoverOnBg(
-                ctx, coverTarget, liveView, fastBitmap, mp4.coverUrl, mp4);
+                ctx, coverTarget, liveView, fastBitmap, mp4.coverUrl, mp4.coverUrls, mp4, deadlineMs);
         if (cover == null) {
             // Last-resort: standard pipeline for cover, still never drop static image.
             cover = resolveScreenRecImageOnBgInternal(
@@ -13764,51 +13776,64 @@ public final class Bridge {
      */
     private static ScreenRecImagePayload resolveScreenRecLiveCoverOnBg(
             Context ctx, View coverTarget, View liveProbeView, Bitmap fastBitmap,
-            String modelCoverUrl, ScreenRecLivePhoto.Mp4Source mp4) {
+            String modelCoverUrl, java.util.List<String> modelCoverUrls,
+            ScreenRecLivePhoto.Mp4Source mp4, long deadlineMs) {
         final long maxFileBytes = 25L * 1024L * 1024L;
         ScreenRecImagePayload bestRemoteOrFile = null;
 
-        // 1. Model cover URL (original / large still URL paired with this MP4).
-        if (modelCoverUrl != null && (modelCoverUrl.startsWith("http://") || modelCoverUrl.startsWith("https://"))) {
-            ScreenRecImagePayload p = downloadCoverCandidate(modelCoverUrl, 1900, "cover-model");
-            if (p != null) bestRemoteOrFile = p;
-        }
-
-        // 2. Local original file from cover view (zero re-encode, often original bytes).
+        // 2. Local original file from cover view (zero network IO, often full-resolution cache).
         try {
             View fileTarget = coverTarget != null ? coverTarget : liveProbeView;
             if (fileTarget != null) {
                 Object candidate = findFileCandidate(fileTarget);
                 ScreenRecImagePayload fromCand = payloadFromFileCandidate(ctx, candidate, maxFileBytes);
-                if (fromCand != null && isBetterCover(fromCand, bestRemoteOrFile)) {
-                    bestRemoteOrFile = fromCand;
-                }
+                if (fromCand != null) bestRemoteOrFile = fromCand;
             }
         } catch (Throwable ignored) {
         }
 
-        // 3. Fresco/source remote cover URL — fetch if we don't already have a high-res cover
-        //    (>= screenRectW*1.2 or >= 900px), or only try if no local/file cover yet.
+        // 1. Build ordered high-resolution cover URL candidates (never prefer /w/360 /h/360
+        //    thumbnail transforms; include XHS imageView2-upgraded JPEG variant first).
+        java.util.List<String> coverCandidates = new java.util.ArrayList<>();
+        java.util.List<String> rawModelUrls = new java.util.ArrayList<>();
+        if (modelCoverUrls != null) rawModelUrls.addAll(modelCoverUrls);
+        if (modelCoverUrl != null && !rawModelUrls.contains(modelCoverUrl)) rawModelUrls.add(modelCoverUrl);
         try {
-            if (bestRemoteOrFile == null || bestRemoteOrFile.width < 900) {
-                String url = coverTarget != null ? findRemoteImageUrl(coverTarget) : null;
-                if (url == null && liveProbeView != null && liveProbeView != coverTarget) {
-                    url = findRemoteImageUrl(liveProbeView);
-                }
-                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))
-                        && (modelCoverUrl == null || !url.equals(modelCoverUrl))) {
-                    ScreenRecImagePayload p = downloadCoverCandidate(url, 1800, "cover-remote");
-                    if (p != null && isBetterCover(p, bestRemoteOrFile)) {
-                        bestRemoteOrFile = p;
-                    }
-                }
-            }
+            String url = coverTarget != null ? findRemoteImageUrl(coverTarget) : null;
+            if (url != null && !rawModelUrls.contains(url)) rawModelUrls.add(url);
         } catch (Throwable ignored) {
         }
+        for (String u : rawModelUrls) {
+            if (u == null || !(u.startsWith("http://") || u.startsWith("https://"))) continue;
+            String hi = upgradeXhsCoverUrl(u);
+            if (hi != null && !coverCandidates.contains(hi)) coverCandidates.add(hi);
+        }
+        for (String u : rawModelUrls) {
+            if (u == null || !(u.startsWith("http://") || u.startsWith("https://"))) continue;
+            if (!isTinyThumbCoverUrl(u) && !coverCandidates.contains(u)) coverCandidates.add(u);
+        }
+        for (String u : rawModelUrls) {
+            if (u != null && !coverCandidates.contains(u)) coverCandidates.add(u);
+        }
 
-        // If we got a remote/file cover of reasonable size, use it.
+        int fetched = 0;
+        for (String u : coverCandidates) {
+            if (System.currentTimeMillis() >= deadlineMs || fetched >= 3) break;
+            if (bestRemoteOrFile != null && bestRemoteOrFile.width >= 900
+                    && bestRemoteOrFile.height >= 900) {
+                break;
+            }
+            fetched++;
+            ScreenRecImagePayload p = downloadCoverCandidate(u, 2600, "cover-model");
+            if (p != null && isBetterCover(p, bestRemoteOrFile)) {
+                bestRemoteOrFile = p;
+            }
+        }
+
+        // Accept remote/file cover if genuinely crisp (>=700px on its long side); otherwise
+        // MP4 frame-0 below (native video resolution, exact match to clip) wins.
         if (bestRemoteOrFile != null
-                && (bestRemoteOrFile.width >= 240 || bestRemoteOrFile.height >= 240)) {
+                && Math.max(bestRemoteOrFile.width, bestRemoteOrFile.height) >= 700) {
             return bestRemoteOrFile;
         }
 
@@ -13839,18 +13864,22 @@ public final class Bridge {
         } catch (Throwable ignored) {
         }
 
-        // 5. Extract exact frame 0 from MP4 — guaranteed to match the video stream.
+        // 5. Extract exact frame 0 from MP4 — guaranteed to match the video stream and
+        //    full-resolution (never a 360px thumbnail stretched into a 1080p Motion Photo).
         Bitmap frame = extractFirstFrameFromMp4(ctx, mp4);
         if (frame != null) {
             ScreenRecImagePayload fp = new ScreenRecImagePayload(null, null, frame, "image/jpeg",
                     false, frame.getWidth(), frame.getHeight(), "mp4-frame");
-            if (bmpPayload == null || isBetterCover(fp, bmpPayload)
-                    || bmpPayload.width < 300) {
+            if (bestRemoteOrFile == null || isBetterCover(fp, bestRemoteOrFile)
+                    || Math.max(bestRemoteOrFile.width, bestRemoteOrFile.height) < 700) {
                 return fp;
             }
         }
-        if (bmpPayload != null) return bmpPayload;
+        if (bmpPayload != null && (bestRemoteOrFile == null || isBetterCover(bmpPayload, bestRemoteOrFile))) {
+            return bmpPayload;
+        }
         if (bestRemoteOrFile != null) return bestRemoteOrFile;
+        if (bmpPayload != null) return bmpPayload;
 
         // 6. Last resort: TextureView pixels.
         try {
@@ -13864,6 +13893,29 @@ public final class Bridge {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    private static boolean isTinyThumbCoverUrl(String u) {
+        String l = u.toLowerCase(Locale.US);
+        return l.contains("/w/360") || l.contains("/h/360") || l.contains("cmt_prv");
+    }
+
+    /** Replace XHS CDN '?imageView2/...' image transform with 1920px JPEG q92 while preserving
+     * sign/t/ap/sc query params (XHS signs the path, verified against model url/original pairs). */
+    private static String upgradeXhsCoverUrl(String url) {
+        if (url == null) return null;
+        int qIdx = url.indexOf('?');
+        if (qIdx < 0) return url;
+        String base = url.substring(0, qIdx);
+        if (base.toLowerCase(Locale.US).indexOf("xhscdn") < 0) return null;
+        String query = url.substring(qIdx + 1);
+        StringBuilder kept = new StringBuilder("imageView2/2/w/1920/format/jpg/q/92");
+        for (String part : query.split("&")) {
+            String low = part.toLowerCase(Locale.US);
+            if (low.startsWith("imageview2") || low.isEmpty()) continue;
+            kept.append('&').append(part);
+        }
+        return base + "?" + kept;
     }
 
     private static boolean isBetterCover(ScreenRecImagePayload a, ScreenRecImagePayload b) {
@@ -13932,8 +13984,7 @@ public final class Bridge {
 
     private static byte[] downloadScreenRecImageTight(String urlStr, long maxBytes, int timeoutMs) {
         if (urlStr == null) return null;
-        String cleanUrl = urlStr.startsWith("http://") ? "https://" + urlStr.substring(7) : urlStr;
-        final String target = cleanUrl;
+        final String target = urlStr;
         final long finalMax = maxBytes;
         final int finalTimeout = timeoutMs;
         final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> ref =
@@ -13947,8 +13998,8 @@ public final class Bridge {
                             java.net.URL url = new java.net.URL(target);
                             conn = (java.net.HttpURLConnection) url.openConnection();
                             ref.set(conn);
-                            conn.setConnectTimeout(Math.min(1200, finalTimeout));
-                            conn.setReadTimeout(Math.min(1200, finalTimeout));
+                            conn.setConnectTimeout((int) Math.min(2500L, Math.max(800L, finalTimeout)));
+                            conn.setReadTimeout((int) Math.min(5000L, Math.max(1500L, finalTimeout)));
                             conn.setInstanceFollowRedirects(true);
                             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
                             int code = conn.getResponseCode();

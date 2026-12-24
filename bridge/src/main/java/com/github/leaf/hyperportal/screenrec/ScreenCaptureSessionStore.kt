@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  * for a recognition session token.
  */
 object ScreenCaptureSessionStore {
-    private const val STALE_MS = 20_000L
+    private const val STALE_MS = 45_000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val entries = ConcurrentHashMap<String, Entry>()
     private val activeTokens = ConcurrentHashMap<String, Long>()

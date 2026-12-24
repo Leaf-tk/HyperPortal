@@ -82,19 +82,19 @@ final class ScreenRecViewCollector {
     private static final String PROVIDER_URI = "content://com.github.leaf.hyperportal.files";
     private static final String METHOD_DELIVER = "deliverViewSnapshot";
     private static final String METHOD_DELIVER_IMAGE = "deliverViewImage";
-    private static final long MAX_ORIGINALS_DEADLINE_MS = 14000L;
+    private static final long MAX_ORIGINALS_DEADLINE_MS = 36000L;
 
     private static final int MAX_LIVE_ANCHORS = 16;
     private static final int MAX_ASSIST_COVERS = 32;
     private static final int MAX_OCCLUDERS = 220;
-    private static final float OCCLUSION_DROP_RATIO = 0.55f;
+    private static final float OCCLUSION_DROP_RATIO = 0.45f;
     private static final int MAX_VISITED_VIEWS = 650;
     private static final int MAX_TEXT_LINES = 180;
     private static final int MAX_IMAGE_CANDIDATES = 24;
     private static final int MAX_OUTPUT_IMAGES = 8;
     private static final int MIN_IMAGE_SIZE_PX = 130;
     private static final int SMALL_ICON_THRESHOLD_PX = 220;
-    private static final int MAX_SKIP_LOGS = 5;
+    private static final int MAX_SKIP_LOGS = 40;
     private static final long MAX_SCAN_DURATION_MS = 35L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -298,7 +298,7 @@ final class ScreenRecViewCollector {
         for (ImageSourceRecord rec : records) {
             long remaining = deadline - System.currentTimeMillis();
             boolean isLive = rec.liveViewRef != null;
-            if (remaining < (isLive ? 900L : 1800L)) {
+            if (remaining < (isLive ? 4500L : 2000L)) {
                 PortalLog.i(TAG, "deliverOriginalImages budget exhausted at idx=" + rec.index
                         + " live=" + isLive + " remainingMs=" + remaining);
                 continue;
@@ -307,7 +307,7 @@ final class ScreenRecViewCollector {
             ParcelFileDescriptor pfd = null;
             ParcelFileDescriptor videoPfd = null;
             try {
-                    View liveView = rec.liveViewRef != null ? rec.liveViewRef.get() : null;
+                View liveView = rec.liveViewRef != null ? rec.liveViewRef.get() : null;
                 View coverView = rec.coverViewRef != null ? rec.coverViewRef.get() : null;
                 Activity act = rec.activityRef != null ? rec.activityRef.get() : null;
                 if (isLive) {
@@ -315,7 +315,7 @@ final class ScreenRecViewCollector {
                             ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
                             rec.rect.width(), rec.rect.height(),
                             liveView, coverView, rec.livePhotoVersion, act,
-                            Math.min(System.currentTimeMillis() + 3200L, deadline),
+                            Math.min(System.currentTimeMillis() + 11500L, deadline),
                             rec.adapterPosition, rec.currentPageIndex, rec.allowBroadSearch);
                 } else {
                     payload = Bridge.resolveScreenRecImageOnBg(
@@ -541,6 +541,23 @@ final class ScreenRecViewCollector {
     }
 
     private static View findBestRootForActivity(String myPkg, Activity activity) {
+        // Strictly use the Activity's own main PhoneWindow DecorView. Dialog / popup
+        // windows of the same Activity share its Context (so contextActivityOf matches),
+        // and preferring a focused Dialog previously made us scan only a bottom-sheet
+        // comment popup while missing the real note photo gallery in the main window.
+        if (activity != null) {
+            try {
+                if (activity.getWindow() != null) {
+                    View mainDecor = activity.getWindow().getDecorView();
+                    if (mainDecor != null && mainDecor.isAttachedToWindow()
+                            && mainDecor.getVisibility() == View.VISIBLE
+                            && mainDecor.getWidth() >= 200 && mainDecor.getHeight() >= 200) {
+                        return mainDecor;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
             Object wmg = wmgCls.getMethod("getInstance").invoke(null);
@@ -921,11 +938,10 @@ final class ScreenRecViewCollector {
             }
         }
         if (!isSurface && !isImage && !isOpaquePanel) return;
-        Rect r = clipToSafe(new Rect(left, top, left + vw, top + vh), state);
-        if (r == null) return;
-        Rect vis = new Rect();
-        if (view.getGlobalVisibleRect(vis)) r.intersect(vis);
-        if (r.width() < 120 || r.height() < 120) return;
+        // Occluders are clipped to SCREEN bounds (not safeTop/safeBottom) so a top bar or
+        // bottom panel covering an image counts fully towards its occlusion area.
+        Rect r = clipToScreenBounds(new Rect(left, top, left + vw, top + vh), state);
+        if (r == null || r.width() < 120 || r.height() < 120) return;
         state.occluders.add(new OccluderRef(drawOrder, r, view));
     }
 
@@ -937,15 +953,32 @@ final class ScreenRecViewCollector {
         if (images.isEmpty() || state.occluders.isEmpty()) return;
         List<ImageCandidate> kept = new ArrayList<>();
         for (ImageCandidate c : images) {
-            float cArea = (float) c.rect.width() * c.rect.height();
-            if (cArea <= 0f) continue;
+            Rect base = c.rawRect != null ? c.rawRect : c.rect;
+            float rawArea = (float) base.width() * base.height();
+            float visArea = (float) c.rect.width() * c.rect.height();
+            if (rawArea <= 0f || visArea <= 0f) continue;
+            // Reject slivers clipped down by top/bottom bars (e.g. 312x132 fragments of
+            // background thumbnails peeking out above the navigation bar).
+            if (c.rect.width() < 160 || c.rect.height() < 160 || visArea < 0.35f * rawArea) {
+                state.recordSkip(c.sourceView.getClass().getSimpleName(), "", null,
+                        c.rect.width(), c.rect.height(), "sliverOrBarCropped");
+                continue;
+            }
             Region covered = new Region();
             boolean anyIntersect = false;
+            String topOccCls = null;
+            int topOccArea = 0;
             for (OccluderRef o : state.occluders) {
                 if (o.drawOrder <= c.drawOrder) continue;
                 if (o.view == c.sourceView || o.view == c.coverView || o.view == c.liveView) continue;
+                if (o.rect == base || o.rect.equals(base)) continue;
                 Rect tmp = new Rect(o.rect);
-                if (!tmp.intersect(c.rect)) continue;
+                if (!tmp.intersect(base)) continue;
+                int oArea = tmp.width() * tmp.height();
+                if (oArea > topOccArea && tmp.width() >= base.width() * 0.5f) {
+                    topOccArea = oArea;
+                    topOccCls = o.view.getClass().getSimpleName();
+                }
                 covered.op(tmp, Region.Op.UNION);
                 anyIntersect = true;
             }
@@ -957,9 +990,10 @@ final class ScreenRecViewCollector {
                     covArea += r.width() * r.height();
                 }
             }
-            if (covArea > OCCLUSION_DROP_RATIO * cArea) {
+            if (covArea > OCCLUSION_DROP_RATIO * rawArea) {
                 state.recordSkip(c.sourceView.getClass().getSimpleName(), "", null,
-                        c.rect.width(), c.rect.height(), "occluded");
+                        c.rect.width(), c.rect.height(),
+                        "occluded" + (topOccCls != null ? "By:" + topOccCls : ""));
                 continue;
             }
             kept.add(c);
@@ -1051,17 +1085,26 @@ final class ScreenRecViewCollector {
                 return null;
             }
         }
-        // Reject full-screen wallpapers / chat backgrounds unless inside a known image viewer.
-        boolean isViewer = isViewerClass(clsName);
+        // Reject full-screen wallpapers / chat backgrounds unless inside a known image viewer
+        // or on a Live Photo rule-matched page (full-bleed Live photos are ~90% of the screen).
+        boolean isViewer = isViewerClass(clsName) || !state.liveRules.isEmpty();
         float areaRatio = ((float) w * h) / (float) Math.max(1, state.screenW * (state.safeBottom - state.safeTop));
         if (!isViewer && (areaRatio >= 0.82f || (w >= state.screenW * 0.94f && h >= state.screenH * 0.78f))) {
             state.recordSkip(simpleName, idName, drawable, w, h, "wallpaper");
             return null;
         }
         ImageCandidate cand = new ImageCandidate(r, whitelisted, sourceView);
+        Rect rawScreen = new Rect(raw);
+        rawScreen.intersect(0, 0, state.screenW, state.screenH);
+        cand.rawRect = rawScreen.width() > 0 && rawScreen.height() > 0 ? rawScreen : new Rect(r);
         cand.drawOrder = state.currentOrder;
         state.images.add(cand);
         return cand;
+    }
+
+    private static Rect clipToScreenBounds(Rect raw, CollectorState state) {
+        Rect out = new Rect(raw);
+        return out.intersect(0, 0, state.screenW, state.screenH) ? out : null;
     }
 
     private static List<ImageCandidate> filterAndDedupeImages(List<ImageCandidate> raw, CollectorState state) {
@@ -1084,7 +1127,10 @@ final class ScreenRecViewCollector {
                 float cArea = Math.max(1f, (float) c.rect.width() * c.rect.height());
                 float eArea = Math.max(1f, (float) existing.width() * existing.height());
                 if (interArea / Math.min(cArea, eArea) > 0.6f) {
-                    if (cArea < eArea) {
+                    // Keep the LARGER photo (the real image viewer surface), never replace a
+                    // large photo with a smaller overlapping thumbnail/icon/banner. Carry the
+                    // Live anchor over to the surviving larger candidate.
+                    if (cArea > eArea) {
                         c.mergeLiveFrom(existingCand);
                         result.set(j, c);
                     } else {
@@ -1376,6 +1422,7 @@ final class ScreenRecViewCollector {
         final Rect rect;
         final boolean whitelisted;
         final View sourceView;
+        Rect rawRect;
         boolean liveCandidate;
         boolean allowBroadSearch;
         View liveView;
@@ -1385,6 +1432,7 @@ final class ScreenRecViewCollector {
 
         ImageCandidate(Rect rect, boolean whitelisted, View sourceView) {
             this.rect = rect;
+            this.rawRect = new Rect(rect);
             this.whitelisted = whitelisted;
             this.sourceView = sourceView;
         }

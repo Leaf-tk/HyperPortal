@@ -3,7 +3,6 @@ package dev.dragshare.catcher;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
@@ -189,8 +188,20 @@ final class ScreenRecViewCollector {
         int safeBottom = screenH - resolveBarHeight(ctx, "navigation_bar_height", Math.round(20f * density));
 
         CollectorState state = new CollectorState(screenW, screenH, density, safeTop, safeBottom, start);
-        String activityName = resolveActivityName(root.getContext());
-        state.liveRules = LivePhotoRules.matchRules(pkg, activityName);
+        Activity activity = ScreenRecLivePhoto.findForegroundActivity(root, pkg);
+        state.activityRef = activity != null ? new WeakReference<>(activity) : null;
+        String activityName = activity != null ? activity.getClass().getName() : null;
+        if (activityName != null) {
+            state.liveRules = LivePhotoRules.matchRules(pkg, activityName);
+        } else {
+            // Never apply cross-page viewClassName rules when activity is unknown;
+            // only allow pure behaviorClassName (player surface) rules as a safe fallback.
+            List<LivePhotoRules.Rule> fallback = new ArrayList<>();
+            for (LivePhotoRules.Rule r : LivePhotoRules.rulesForPackage(pkg)) {
+                if (r.behaviorClassNames != null && r.behaviorClassNames.length > 0) fallback.add(r);
+            }
+            state.liveRules = fallback;
+        }
         int[] loc = new int[2];
         walk(root, false, loc, state);
         if (!state.liveRules.isEmpty()) {
@@ -214,10 +225,12 @@ final class ScreenRecViewCollector {
                     i, new Rect(c.rect), new WeakReference<>(coverView), probeSeed, fastBmp,
                     c.liveCandidate && liveProbe != null ? new WeakReference<>(liveProbe) : null,
                     c.coverView != null ? new WeakReference<>(c.coverView) : null,
-                    c.livePhotoVersion));
+                    c.livePhotoVersion,
+                    state.activityRef));
         }
 
         PortalLog.i(TAG, "view snapshot pkg=" + pkg + " act=" + activityName
+                + " actPidMatch=" + (activity != null)
                 + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
                 + " liveRules=" + state.liveRules.size() + " liveCand=" + liveCandCount
@@ -262,7 +275,8 @@ final class ScreenRecViewCollector {
                         rec.rect.height(),
                         liveView,
                         coverView,
-                        rec.livePhotoVersion);
+                        rec.livePhotoVersion,
+                        rec.activityRef != null ? rec.activityRef.get() : null);
                 if (payload == null) {
                     continue;
                 }
@@ -292,8 +306,12 @@ final class ScreenRecViewCollector {
                 Bundle resp = ctx.getContentResolver().call(
                         Uri.parse(PROVIDER_URI), METHOD_DELIVER_IMAGE, token, bundle);
                 if (resp == null || !resp.getBoolean("accepted", false)) {
-                    PortalLog.i(TAG, "deliverOriginalImages stopped (session closed) at idx=" + rec.index);
-                    break;
+                    // Continue delivering remaining candidates: one rejected image must not
+                    // starve every other original image on the screen.
+                    PortalLog.w(TAG, "deliverOriginalImages rejected idx=" + rec.index
+                            + " mime=" + payload.mime + " src=" + payload.source
+                            + " live=" + (videoPfd != null) + " respNull=" + (resp == null));
+                    continue;
                 }
             } catch (Throwable t) {
                 PortalLog.w(TAG, "deliverOriginalImages failed idx=" + rec.index, t);
@@ -336,25 +354,6 @@ final class ScreenRecViewCollector {
         return null;
     }
 
-    private static String resolveActivityName(Context ctx) {
-        try {
-            Context cur = ctx;
-            for (int i = 0; i < 6 && cur != null; i++) {
-                if (cur instanceof Activity) {
-                    return cur.getClass().getName();
-                }
-                if (cur instanceof ContextWrapper) {
-                    Context base = ((ContextWrapper) cur).getBaseContext();
-                    if (base == cur) break;
-                    cur = base;
-                } else {
-                    break;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
 
     private static ParcelFileDescriptor openPayloadPfd(Context ctx, Bridge.ScreenRecImagePayload payload) {
         try {
@@ -511,19 +510,30 @@ final class ScreenRecViewCollector {
         if (vw <= 0 || vh <= 0) {
             return;
         }
-        // Live Photo cover pairing: record matching assistCover ImageViews even when
-        // currently hidden/alpha=0 during auto-play (used ONLY as cover source, never as its own box).
-        if (!state.liveRules.isEmpty() && view instanceof ImageView
-                && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
-                && state.assistCovers.size() < MAX_ASSIST_COVERS) {
+        // Live Photo pre-checks for currently hidden views (e.g. paused cover/player layers).
+        // Recorded ONLY for pairing into visible image boxes; never creates a box of its own.
+        if (!state.liveRules.isEmpty() && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX) {
             String rawCls = view.getClass().getName();
-            LivePhotoRules.Rule assistRule = findAssistCoverRule(state.liveRules, rawCls);
-            if (assistRule != null) {
-                view.getLocationOnScreen(loc);
-                state.assistCovers.add(new AssistCoverRef(
-                        view,
-                        new Rect(loc[0], loc[1], loc[0] + vw, loc[1] + vh),
-                        assistRule));
+            if (view instanceof ImageView && state.assistCovers.size() < MAX_ASSIST_COVERS) {
+                LivePhotoRules.Rule assistRule = findAssistCoverRule(state.liveRules, rawCls);
+                if (assistRule != null) {
+                    view.getLocationOnScreen(loc);
+                    state.assistCovers.add(new AssistCoverRef(
+                            view,
+                            new Rect(loc[0], loc[1], loc[0] + vw, loc[1] + vh),
+                            assistRule));
+                }
+            } else if ((view instanceof TextureView || view instanceof SurfaceView)
+                    && state.liveAnchors.size() < MAX_LIVE_ANCHORS
+                    && !isBlacklistedImageName(rawCls, "", vw, vh)) {
+                LivePhotoRules.Rule lr = findLivePlayerRule(state.liveRules, view, rawCls);
+                if (lr != null) {
+                    view.getLocationOnScreen(loc);
+                    Rect r = clipToSafe(new Rect(loc[0], loc[1], loc[0] + vw, loc[1] + vh), state);
+                    if (r != null && r.width() >= MIN_IMAGE_SIZE_PX && r.height() >= MIN_IMAGE_SIZE_PX) {
+                        state.liveAnchors.add(new LiveAnchor(view, r, lr, true, false));
+                    }
+                }
             }
         }
         // Skip input boxes and standard toggle/progress widgets completely.
@@ -591,7 +601,7 @@ final class ScreenRecViewCollector {
                 Rect r = clipToSafe(new Rect(left, top, right, bottom), state);
                 if (r != null && r.width() >= MIN_IMAGE_SIZE_PX && r.height() >= MIN_IMAGE_SIZE_PX) {
                     boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
-                    state.liveAnchors.add(new LiveAnchor(view, r, liveRule, isSurface));
+                    state.liveAnchors.add(new LiveAnchor(view, r, liveRule, isSurface, true));
                 }
             }
         }
@@ -1188,12 +1198,15 @@ final class ScreenRecViewCollector {
         final Rect rect;
         final LivePhotoRules.Rule rule;
         final boolean isSurface;
+        final boolean standaloneAllowed;
 
-        LiveAnchor(View view, Rect rect, LivePhotoRules.Rule rule, boolean isSurface) {
+        LiveAnchor(View view, Rect rect, LivePhotoRules.Rule rule,
+                   boolean isSurface, boolean standaloneAllowed) {
             this.view = view;
             this.rect = rect;
             this.rule = rule;
             this.isSurface = isSurface;
+            this.standaloneAllowed = standaloneAllowed;
         }
     }
 
@@ -1216,29 +1229,13 @@ final class ScreenRecViewCollector {
         return null;
     }
 
-    private static LivePhotoRules.Rule findLiveViewRule(
-            List<LivePhotoRules.Rule> rules, View view, String clsName) {
-        CharSequence acc = null;
-        try {
-            acc = view.getAccessibilityClassName();
-        } catch (Throwable ignored) {
-        }
-        String accName = acc != null ? acc.toString() : "";
-        for (LivePhotoRules.Rule r : rules) {
-            if (r.hasViewClass(clsName) || r.hasBehaviorClass(clsName) || r.hasBehaviorClass(accName)) {
-                return r;
-            }
-            if (view instanceof TextureView && r.hasBehaviorClass("android.view.TextureView")) return r;
-            if (view instanceof SurfaceView && r.hasBehaviorClass("android.view.SurfaceView")) return r;
-        }
-        return null;
-    }
-
     private static LivePhotoRules.Rule findLivePlayerRule(
             List<LivePhotoRules.Rule> rules, View view, String clsName) {
-        // Non-ImageView live anchor: must be a player surface (TextureView/SurfaceView)
-        // matching behavior/view rules, or an explicit rule viewClassName container
-        // (e.g. TextureViewProxy, MediaFeedItemHorizontalLivePhotoView).
+        // Non-ImageView live anchor: a player surface (TextureView/SurfaceView) matching
+        // behavior/view rules, or an explicit player/live container class name from
+        // viewClassNames (e.g. TextureViewProxy, MediaFeedItemHorizontalLivePhotoView).
+        // Generic card containers (e.g. CommentSinglePictureView) are excluded so plain
+        // comment/feed images never become false live candidates.
         boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
         CharSequence acc = null;
         try {
@@ -1253,7 +1250,8 @@ final class ScreenRecViewCollector {
                 }
                 if (view instanceof TextureView && r.hasBehaviorClass("android.view.TextureView")) return r;
                 if (view instanceof SurfaceView && r.hasBehaviorClass("android.view.SurfaceView")) return r;
-            } else if (r.hasViewClass(clsName)) {
+            } else if (r.hasViewClass(clsName)
+                    && ScreenRecLivePhoto.isLivePlayerContainerName(clsName)) {
                 return r;
             }
         }
@@ -1261,22 +1259,8 @@ final class ScreenRecViewCollector {
     }
 
     private static void mergeLiveCandidates(CollectorState state) {
-        List<LivePhotoRules.Rule> rules = state.liveRules;
-        // 1. Tag existing ImageView candidates that match live rule classes themselves.
-        for (ImageCandidate c : state.images) {
-            View sv = c.sourceView;
-            if (sv == null) continue;
-            LivePhotoRules.Rule lr = findLiveViewRule(rules, sv, sv.getClass().getName());
-            if (lr != null) {
-                c.liveCandidate = true;
-                c.livePhotoVersion = lr.livePhotoVersion;
-                if (c.coverView == null && sv instanceof ImageView) {
-                    c.coverView = sv;
-                }
-            }
-        }
-
-        // 2. Merge player surfaces first (pass 0), then container anchors (pass 1).
+        // Merge player surfaces first (pass 0), then container anchors (pass 1) into
+        // existing visible image candidates; never tag bare ImageViews on class name alone.
         for (int pass = 0; pass < 2; pass++) {
             for (LiveAnchor a : state.liveAnchors) {
                 if ((pass == 0) != a.isSurface) continue;
@@ -1323,7 +1307,7 @@ final class ScreenRecViewCollector {
                     continue;
                 }
 
-                if (a.isSurface && state.images.size() < MAX_IMAGE_CANDIDATES) {
+                if (a.isSurface && a.standaloneAllowed && state.images.size() < MAX_IMAGE_CANDIDATES) {
                     Rect r = clipToSafe(a.rect, state);
                     if (isValidLiveBounds(r) && !isWallpaperBounds(r, state)) {
                         ImageCandidate nc = new ImageCandidate(new Rect(r), false, a.view);
@@ -1426,11 +1410,12 @@ final class ScreenRecViewCollector {
         final WeakReference<View> liveViewRef;
         final WeakReference<View> coverViewRef;
         final int livePhotoVersion;
+        final WeakReference<Activity> activityRef;
 
         ImageSourceRecord(int index, Rect rect, WeakReference<View> viewRef,
                           Object probeSeed, Bitmap fastBitmap,
                           WeakReference<View> liveViewRef, WeakReference<View> coverViewRef,
-                          int livePhotoVersion) {
+                          int livePhotoVersion, WeakReference<Activity> activityRef) {
             this.index = index;
             this.rect = rect;
             this.viewRef = viewRef;
@@ -1439,6 +1424,7 @@ final class ScreenRecViewCollector {
             this.liveViewRef = liveViewRef;
             this.coverViewRef = coverViewRef;
             this.livePhotoVersion = livePhotoVersion;
+            this.activityRef = activityRef;
         }
     }
 
@@ -1452,6 +1438,7 @@ final class ScreenRecViewCollector {
         int visited;
         int nextPara;
         List<LivePhotoRules.Rule> liveRules = Collections.emptyList();
+        WeakReference<Activity> activityRef = null;
         final List<LiveAnchor> liveAnchors = new ArrayList<>();
         final List<AssistCoverRef> assistCovers = new ArrayList<>();
         final List<TextEntry> texts = new ArrayList<>();

@@ -238,6 +238,7 @@ public class PortalFileProvider extends ContentProvider {
         Context ctx = getContext();
         if (ctx == null || extras == null || !isSafeToken(token)
                 || !ScreenCaptureSessionStore.isValidSessionToken(token)) {
+            PortalLog.w(TAG, "deliverViewImage rejected: invalid session token=" + token);
             return result;
         }
         ParcelFileDescriptor pfd = extras.getParcelable(
@@ -253,6 +254,7 @@ public class PortalFileProvider extends ContentProvider {
         boolean wantLive = extras.getBoolean(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_IS_LIVE, false)
                 && videoPfd != null;
         if (pfd == null || index < 0 || index >= 32) {
+            PortalLog.w(TAG, "deliverViewImage rejected: bad pfd/index idx=" + index);
             closeQuietly(pfd);
             closeQuietly(videoPfd);
             return result;
@@ -303,6 +305,7 @@ public class PortalFileProvider extends ContentProvider {
                 out.flush();
             }
             if (total <= 32L) {
+                PortalLog.w(TAG, "deliverViewImage rejected: total too small=" + total + " idx=" + index);
                 return result;
             }
             boolean isLivePhoto = false;

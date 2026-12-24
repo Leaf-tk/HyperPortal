@@ -3047,7 +3047,11 @@ public final class PortalSystemModule {
         float x;
         float y;
         if (isSide) {
-            x = (isLeft ? dp(14) : -dp(14)) * progress;
+            // Scale is anchored at the task surface origin. Center the shrunken
+            // task horizontally as well as vertically before applying the small
+            // edge-specific offset, so left and right triggers keep matching bounds.
+            x = (width - width * scale) / 2.0f
+                    + (isLeft ? dp(14) : -dp(14)) * progress;
             y = (height - height * scale) / 2.0f;
         } else {
             x = (width - width * scale) / 2.0f;

@@ -4,7 +4,7 @@
 Each output row is pipe separated so the AES hook needs no asset loading at runtime
 (the AES APK is repacked by swapping dex files only):
 
-    pkg | activity | behaviorCsv | viewCsv | assistCsv | livePhotoVersion | widthCsv | heightCsv
+    pkg | activity | behaviorCsv | viewCsv | assistCsv | livePhotoVersion | widthCsv | heightCsv | idRegTilde | idRegClsCsv
 
 - ``activity``: ``pageControlName`` (``*`` when wildcard / ``-1`` / blank).
 - ``behaviorCsv``: ``behaviorClassName`` (matches ``getAccessibilityClassName()`` or
@@ -113,11 +113,18 @@ def parse_rows(db_path):
                         heights.append(int(hv))
                     except (TypeError, ValueError):
                         pass
+            id_reg = as_str_list(item.get("idRegular"))
+            id_reg_cls = as_str_list(item.get("idRegularClassName"))
+            for pat in id_reg:
+                if "~" in pat or "|" in pat or "\n" in pat:
+                    raise ValueError("illegal separator in idRegular: %r" % pat)
             row = "|".join([
                 pkg, activity, csv_of(behavior), csv_of(views),
                 csv_of(assist), str(version),
                 ",".join(str(x) for x in widths),
                 ",".join(str(x) for x in heights),
+                "~".join(id_reg),
+                csv_of(id_reg_cls),
             ])
             if row not in parsed:
                 parsed.add(row)
@@ -147,7 +154,7 @@ def emit(rows, out_path):
         " * Regenerate with: python tools/gen_live_rules.py",
         " * Source: ColorOS 17 DirectService.db scene_rule (scene='liveExtraction').",
         " * Row format:",
-        " *   pkg|activity|behaviorCsv|viewCsv|assistCsv|livePhotoVersion|widthCsv|heightCsv",
+        " *   pkg|activity|behaviorCsv|viewCsv|assistCsv|livePhotoVersion|widthCsv|heightCsv|idRegTilde|idRegClsCsv",
         " *",
         " * Pure Java (no Android imports) so it runs in the AES dex and JVM unit tests.",
         " */",
@@ -176,11 +183,14 @@ def emit(rows, out_path):
         "        public final int livePhotoVersion;",
         "        public final int[] widthList;",
         "        public final int[] heightList;",
+        "        public final String[] idRegular;",
+        "        public final String[] idRegularClassName;",
         "",
         "        private Rule(String packageName, String activityName,",
         "                     String[] behaviorClassNames, String[] viewClassNames,",
         "                     String[] assistCoverViewClassNames, int livePhotoVersion,",
-        "                     int[] widthList, int[] heightList) {",
+        "                     int[] widthList, int[] heightList,",
+        "                     String[] idRegular, String[] idRegularClassName) {",
         "            this.packageName = packageName;",
         "            this.activityName = activityName;",
         "            this.behaviorClassNames = behaviorClassNames;",
@@ -189,6 +199,12 @@ def emit(rows, out_path):
         "            this.livePhotoVersion = livePhotoVersion;",
         "            this.widthList = widthList;",
         "            this.heightList = heightList;",
+        "            this.idRegular = idRegular;",
+        "            this.idRegularClassName = idRegularClassName;",
+        "        }",
+        "",
+        "        public boolean hasIdRegularClass(String clsName) {",
+        "            return contains(idRegularClassName, clsName);",
         "        }",
         "",
         "        /** Xiaobu checkAnimation size branch: width/height pair match (either orientation). */",
@@ -285,7 +301,14 @@ def emit(rows, out_path):
         "        if (version <= 0) version = 1;",
         "        int[] widths = parseInts(parts.length > 6 ? parts[6] : \"\");",
         "        int[] heights = parseInts(parts.length > 7 ? parts[7] : \"\");",
-        "        return new Rule(pkg, activity, behavior, views, assist, version, widths, heights);",
+        "        String[] idReg = splitTilde(parts.length > 8 ? parts[8] : \"\");",
+        "        String[] idRegCls = splitCsv(parts.length > 9 ? parts[9] : \"\");",
+        "        return new Rule(pkg, activity, behavior, views, assist, version, widths, heights, idReg, idRegCls);",
+        "    }",
+        "",
+        "    private static String[] splitTilde(String s) {",
+        "        if (s == null || s.isEmpty()) return new String[0];",
+        "        return s.split(\"~\", -1);",
         "    }",
         "",
         "    private static int[] parseInts(String csv) {",

@@ -63,6 +63,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.ViewParent;
 import android.view.ViewConfiguration;
@@ -13698,16 +13699,28 @@ public final class Bridge {
             int screenRectW, int screenRectH,
             View liveView, View coverView, int livePhotoVersion, Activity activity,
             long deadlineMs) {
+        return resolveScreenRecImageOnBg(ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH,
+                liveView, coverView, livePhotoVersion, activity, deadlineMs,
+                -1, -1, liveView instanceof TextureView || liveView instanceof SurfaceView);
+    }
+
+    static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH,
+            View liveView, View coverView, int livePhotoVersion, Activity activity,
+            long deadlineMs, int adapterPosition, int currentPageIndex,
+            boolean allowBroadSearch) {
         if (liveView == null) {
             return resolveScreenRecImageOnBgInternal(
                     ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
         }
         final long now = System.currentTimeMillis();
-        final long liveDeadline = Math.max(now + 800L, Math.min(deadlineMs, now + 3000L));
+        final long liveDeadline = Math.max(now + 800L, Math.min(deadlineMs, now + 3200L));
         ScreenRecLivePhoto.Mp4Source mp4 = null;
         try {
             mp4 = ScreenRecLivePhoto.findMp4(ctx, liveView,
-                    coverView != null ? coverView : view, activity, livePhotoVersion, liveDeadline);
+                    coverView != null ? coverView : view, activity, livePhotoVersion,
+                    liveDeadline, adapterPosition, currentPageIndex, allowBroadSearch);
         } catch (Throwable t) {
             PortalLog.w(TAG, "screenrec-live findMp4 error", t);
         }
@@ -13918,31 +13931,50 @@ public final class Bridge {
     }
 
     private static byte[] downloadScreenRecImageTight(String urlStr, long maxBytes, int timeoutMs) {
-        java.net.HttpURLConnection conn = null;
-        try {
-            java.net.URL url = new java.net.URL(urlStr);
-            conn = (java.net.HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            long contentLen = conn.getContentLengthLong();
-            if (contentLen > maxBytes) return null;
-            try (InputStream in = conn.getInputStream()) {
-                return readStreamBounded(in, maxBytes);
-            }
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Throwable ignored) {
-                }
-            }
+        if (urlStr == null) return null;
+        String cleanUrl = urlStr.startsWith("http://") ? "https://" + urlStr.substring(7) : urlStr;
+        final String target = cleanUrl;
+        final long finalMax = maxBytes;
+        final int finalTimeout = timeoutMs;
+        final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> ref =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        byte[] res = ScreenRecLivePhoto.runHardTimeout(timeoutMs + 300L,
+                new java.util.concurrent.Callable<byte[]>() {
+                    @Override
+                    public byte[] call() throws Exception {
+                        java.net.HttpURLConnection conn = null;
+                        try {
+                            java.net.URL url = new java.net.URL(target);
+                            conn = (java.net.HttpURLConnection) url.openConnection();
+                            ref.set(conn);
+                            conn.setConnectTimeout(Math.min(1200, finalTimeout));
+                            conn.setReadTimeout(Math.min(1200, finalTimeout));
+                            conn.setInstanceFollowRedirects(true);
+                            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+                            int code = conn.getResponseCode();
+                            if (code < 200 || code >= 300) return null;
+                            long contentLen = conn.getContentLengthLong();
+                            if (contentLen > finalMax) return null;
+                            InputStream in = null;
+                            try {
+                                in = conn.getInputStream();
+                                return readStreamBounded(in, finalMax);
+                            } finally {
+                                if (in != null) try { in.close(); } catch (Throwable ignored) {}
+                            }
+                        } catch (Throwable ignored) {
+                            return null;
+                        } finally {
+                            if (conn != null) {
+                                try { conn.disconnect(); } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                });
+        if (res == null && ref.get() != null) {
+            try { ref.get().disconnect(); } catch (Throwable ignored) {}
         }
+        return res;
     }
 
 
@@ -14148,31 +14180,7 @@ public final class Bridge {
     }
 
     private static byte[] downloadScreenRecImage(String urlStr, long maxBytes) {
-        java.net.HttpURLConnection conn = null;
-        try {
-            java.net.URL url = new java.net.URL(urlStr);
-            conn = (java.net.HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(2500);
-            conn.setReadTimeout(3500);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            long contentLen = conn.getContentLengthLong();
-            if (contentLen > maxBytes) return null;
-            try (InputStream in = conn.getInputStream()) {
-                return readStreamBounded(in, maxBytes);
-            }
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
+        return downloadScreenRecImageTight(urlStr, maxBytes, 3200);
     }
 
     private static byte[] readStreamBounded(InputStream in, long maxBytes) throws java.io.IOException {

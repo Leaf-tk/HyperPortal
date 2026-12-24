@@ -70,6 +70,12 @@ public class LivePhotoRulesTest {
         assertTrue(r.matchesWidthHeight(1440, 1080));
         assertFalse(r.matchesWidthHeight(406, 540));
         assertFalse(r.matchesWidthHeight(1220, 1626));
+        assertTrue(r.hasIdRegularClass("androidx.appcompat.widget.AppCompatTextView"));
+        assertTrue(r.hasIdRegularClass(
+                "com.xingin.matrix.notedetail.imagecontent.imagegallery.ImageGalleryView"));
+        assertEquals(2, r.idRegular.length);
+        assertTrue(java.util.Arrays.asList(r.idRegular).contains("^(\\d+)/\\d+$"));
+        assertTrue(java.util.Arrays.asList(r.idRegular).contains("图片,第(\\d+)张.*"));
     }
 
     @Test

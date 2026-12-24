@@ -39,6 +39,7 @@ import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -221,6 +222,8 @@ final class ScreenRecViewCollector {
         final List<Rect> images = new ArrayList<>(dedupedCandidates.size());
         final List<ImageSourceRecord> sourceRecords = new ArrayList<>(dedupedCandidates.size());
         int liveCandCount = 0;
+        int currentPageIndex = extractCurrentPageIndex(state.texts, state.liveRules);
+        StringBuilder boxesDiag = new StringBuilder();
         for (int i = 0; i < dedupedCandidates.size(); i++) {
             ImageCandidate c = dedupedCandidates.get(i);
             if (c.liveCandidate) liveCandCount++;
@@ -229,12 +232,27 @@ final class ScreenRecViewCollector {
             Object probeSeed = Bridge.captureScreenRecProbeSeed(coverView);
             Bitmap fastBmp = Bridge.captureScreenRecFastBitmap(coverView);
             View liveProbe = c.liveView != null ? c.liveView : (c.liveCandidate ? c.sourceView : null);
+            int adPos = c.liveCandidate
+                    ? findAdapterPosition(liveProbe != null ? liveProbe : c.sourceView) : -1;
             sourceRecords.add(new ImageSourceRecord(
                     i, new Rect(c.rect), new WeakReference<>(coverView), probeSeed, fastBmp,
                     c.liveCandidate && liveProbe != null ? new WeakReference<>(liveProbe) : null,
                     c.coverView != null ? new WeakReference<>(c.coverView) : null,
                     c.livePhotoVersion,
-                    state.activityRef));
+                    state.activityRef,
+                    adPos,
+                    currentPageIndex,
+                    c.allowBroadSearch));
+            if (i < 8) {
+                if (boxesDiag.length() > 0) boxesDiag.append(' ');
+                View sv = c.sourceView != null ? c.sourceView : c.liveView;
+                String cls = sv != null ? sv.getClass().getSimpleName() : "?";
+                boxesDiag.append(i).append(':').append(cls)
+                        .append('(').append(c.rect.left).append(',').append(c.rect.top)
+                        .append(',').append(c.rect.right).append(',').append(c.rect.bottom).append(')')
+                        .append(c.liveCandidate ? (c.allowBroadSearch ? "#SB" : "#S") : "")
+                        .append(adPos >= 0 ? "@" + adPos : "");
+            }
         }
         // Deliver Live Photo candidates FIRST so static original downloads never eat
         // the session's time budget before live items get resolved. Keep rec.index as
@@ -248,10 +266,15 @@ final class ScreenRecViewCollector {
 
         PortalLog.i(TAG, "view snapshot pkg=" + pkg + " act=" + activityName
                 + " actPidMatch=" + (activity != null)
+                + " root=" + root.getClass().getSimpleName()
                 + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
                 + " liveRules=" + state.liveRules.size() + " liveCand=" + liveCandCount
+                + " pageIdx=" + currentPageIndex
                 + " elapsed_ms=" + (System.currentTimeMillis() - start));
+        if (boxesDiag.length() > 0) {
+            PortalLog.i(TAG, "boxes " + boxesDiag + " wins=" + describeWindows(pkg));
+        }
         if (images.isEmpty() && !state.skipLogs.isEmpty()) {
             PortalLog.i(TAG, "skipImg pkg=" + pkg + " " + state.skipLogs);
         }
@@ -292,7 +315,8 @@ final class ScreenRecViewCollector {
                             ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
                             rec.rect.width(), rec.rect.height(),
                             liveView, coverView, rec.livePhotoVersion, act,
-                            Math.min(System.currentTimeMillis() + 3200L, deadline));
+                            Math.min(System.currentTimeMillis() + 3200L, deadline),
+                            rec.adapterPosition, rec.currentPageIndex, rec.allowBroadSearch);
                 } else {
                     payload = Bridge.resolveScreenRecImageOnBg(
                             ctx, rec.viewRef.get(), rec.probeSeed, rec.fastBitmap,
@@ -875,6 +899,7 @@ final class ScreenRecViewCollector {
                 drawable, whitelisted, iv, state);
         if (cand != null && liveRule != null) {
             cand.liveCandidate = true;
+            cand.allowBroadSearch = false; // ImageView thumbnails only use card-local MP4 scope
             cand.liveView = iv;
             cand.coverView = iv;
             cand.livePhotoVersion = liveRule.livePhotoVersion;
@@ -1352,6 +1377,7 @@ final class ScreenRecViewCollector {
         final boolean whitelisted;
         final View sourceView;
         boolean liveCandidate;
+        boolean allowBroadSearch;
         View liveView;
         View coverView;
         int livePhotoVersion;
@@ -1511,12 +1537,14 @@ final class ScreenRecViewCollector {
                     if (bestTarget.livePhotoVersion <= 0) {
                         bestTarget.livePhotoVersion = a.rule.livePhotoVersion;
                     }
-                    // Use the richer container/surface as MP4 probe anchor (it owns tags/fields),
-                    // while keeping the ImageView as cover source.
+                    // Only a real player surface grants broad-search permission;
+                    // container anchors remain strictly card-local to avoid cross-photo MP4 mixing.
+                    if (a.isSurface) bestTarget.allowBroadSearch = true;
                     if (a.isSurface || bestTarget.liveView == null || bestTarget.liveView == bestTarget.sourceView) {
                         bestTarget.liveView = a.view;
                     }
-                    if (bestTarget.coverView == null) {
+                    if (bestTarget.coverView == null
+                            || bestTarget.coverView == bestTarget.sourceView && bestCover != null) {
                         if (bestCover != null) {
                             bestTarget.coverView = bestCover.view;
                         } else if (bestTarget.sourceView instanceof ImageView) {
@@ -1526,31 +1554,17 @@ final class ScreenRecViewCollector {
                     continue;
                 }
 
-                if (!a.isSurface && !a.standaloneAllowed) {
-                    // Generic container anchor: only merge into existing boxes, never create new ones.
+                if (!a.isSurface || !a.standaloneAllowed) {
+                    // Never create boxes for container anchors or merely from assistCover views.
                     continue;
                 }
 
-                if (bestCover != null && a.standaloneAllowed
-                        && state.images.size() < MAX_IMAGE_CANDIDATES) {
-                    Rect coverRect = clipToSafe(bestCover.rect, state);
-                    if (isValidLiveBounds(coverRect) && !isWallpaperBounds(coverRect, state)) {
-                        ImageCandidate nc = new ImageCandidate(new Rect(coverRect), true, bestCover.view);
-                        nc.liveCandidate = true;
-                        nc.liveView = a.view;
-                        nc.coverView = bestCover.view;
-                        nc.livePhotoVersion = a.rule.livePhotoVersion;
-                        nc.drawOrder = Math.max(a.drawOrder, bestCover.drawOrder);
-                        state.images.add(nc);
-                    }
-                    continue;
-                }
-
-                if (a.isSurface && a.standaloneAllowed && state.images.size() < MAX_IMAGE_CANDIDATES) {
+                if (state.images.size() < MAX_IMAGE_CANDIDATES) {
                     Rect r = clipToSafe(a.rect, state);
                     if (isValidLiveBounds(r) && !isWallpaperBounds(r, state)) {
                         ImageCandidate nc = new ImageCandidate(new Rect(r), false, a.view);
                         nc.liveCandidate = true;
+                        nc.allowBroadSearch = true;
                         nc.liveView = a.view;
                         nc.livePhotoVersion = a.rule.livePhotoVersion;
                         nc.drawOrder = a.drawOrder;
@@ -1648,11 +1662,15 @@ final class ScreenRecViewCollector {
         final WeakReference<View> coverViewRef;
         final int livePhotoVersion;
         final WeakReference<Activity> activityRef;
+        final int adapterPosition;
+        final int currentPageIndex;
+        final boolean allowBroadSearch;
 
         ImageSourceRecord(int index, Rect rect, WeakReference<View> viewRef,
                           Object probeSeed, Bitmap fastBitmap,
                           WeakReference<View> liveViewRef, WeakReference<View> coverViewRef,
-                          int livePhotoVersion, WeakReference<Activity> activityRef) {
+                          int livePhotoVersion, WeakReference<Activity> activityRef,
+                          int adapterPosition, int currentPageIndex, boolean allowBroadSearch) {
             this.index = index;
             this.rect = rect;
             this.viewRef = viewRef;
@@ -1662,7 +1680,121 @@ final class ScreenRecViewCollector {
             this.coverViewRef = coverViewRef;
             this.livePhotoVersion = livePhotoVersion;
             this.activityRef = activityRef;
+            this.adapterPosition = adapterPosition;
+            this.currentPageIndex = currentPageIndex;
+            this.allowBroadSearch = allowBroadSearch;
         }
+    }
+
+    private static Class<?> sRecyclerViewClass;
+    private static boolean sRecyclerClassTried;
+    private static Method sGetChildAdapterPosMethod;
+
+    @SuppressWarnings("unchecked")
+    private static String describeWindows(String pkg) {
+        try {
+            Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
+            Object wmg = wmgCls.getMethod("getInstance").invoke(null);
+            Field f = wmgCls.getDeclaredField("mViews");
+            f.setAccessible(true);
+            Object raw = f.get(wmg);
+            if (!(raw instanceof List)) return "none";
+            StringBuilder sb = new StringBuilder();
+            for (Object item : (List<Object>) raw) {
+                if (!(item instanceof View)) continue;
+                View v = (View) item;
+                if (!v.isAttachedToWindow()) continue;
+                String cls = v.getClass().getSimpleName();
+                Activity a = contextActivityOf(v.getContext());
+                String actSimple = a != null ? a.getClass().getSimpleName() : "-";
+                if (sb.length() > 0) sb.append(',');
+                sb.append(cls).append('[').append(v.getWidth()).append('x').append(v.getHeight())
+                        .append(v.hasWindowFocus() ? ",F" : "").append(',').append(actSimple).append(']');
+                if (sb.length() > 300) break;
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "?";
+        }
+    }
+
+    private static int findAdapterPosition(View v) {
+        if (v == null) return -1;
+        try {
+            if (!sRecyclerClassTried) {
+                sRecyclerClassTried = true;
+                try {
+                    sRecyclerViewClass = Class.forName("androidx.recyclerview.widget.RecyclerView");
+                    sGetChildAdapterPosMethod = sRecyclerViewClass.getMethod("getChildAdapterPosition", View.class);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (sRecyclerViewClass == null || sGetChildAdapterPosMethod == null) return -1;
+            View child = v;
+            ViewParent p = v.getParent();
+            for (int i = 0; i < 12 && p instanceof ViewGroup; i++) {
+                if (sRecyclerViewClass.isInstance(p)) {
+                    int pos = (Integer) sGetChildAdapterPosMethod.invoke(p, child);
+                    return pos >= 0 && pos != -1 ? pos : -1;
+                }
+                child = (View) p;
+                p = p.getParent();
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    private static final java.util.Map<String, java.util.regex.Pattern> sPatternCache =
+            new java.util.HashMap<>();
+
+    private static int extractCurrentPageIndex(List<TextEntry> texts,
+                                               List<LivePhotoRules.Rule> rules) {
+        if (texts == null || texts.isEmpty() || rules == null || rules.isEmpty()) return -1;
+        List<java.util.regex.Pattern> pats = new ArrayList<>();
+        for (LivePhotoRules.Rule r : rules) {
+            if (r.idRegular == null) continue;
+            for (String rx : r.idRegular) {
+                if (rx == null || rx.isEmpty()) continue;
+                try {
+                    synchronized (sPatternCache) {
+                        java.util.regex.Pattern p = sPatternCache.get(rx);
+                        if (p == null) {
+                            p = java.util.regex.Pattern.compile(rx);
+                            sPatternCache.put(rx, p);
+                        }
+                        pats.add(p);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (pats.isEmpty()) return -1;
+        for (TextEntry te : texts) {
+            String s = te.text != null ? te.text.trim() : "";
+            if (s.isEmpty() || s.length() > 60) continue;
+            for (java.util.regex.Pattern p : pats) {
+                try {
+                    java.util.regex.Matcher m = p.matcher(s);
+                    if (m.find() && m.groupCount() >= 1) {
+                        String g1 = m.group(1).replaceAll("\\D", "");
+                        if (g1.isEmpty()) continue;
+                        int cur = Integer.parseInt(g1);
+                        int total = 100;
+                        if (m.groupCount() >= 2) {
+                            String g2 = m.group(2).replaceAll("\\D", "");
+                            if (!g2.isEmpty()) total = Integer.parseInt(g2);
+                        } else {
+                            // Patterns like "图片,第(\\d+)张.*" carry no total -> still accept.
+                        }
+                        int idx = cur - 1;
+                        if (idx >= 0 && idx < Math.min(100, total)) return idx;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return -1;
     }
 
     private static final class CollectorState {

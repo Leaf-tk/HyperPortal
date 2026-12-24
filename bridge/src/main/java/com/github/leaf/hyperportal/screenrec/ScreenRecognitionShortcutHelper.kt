@@ -39,6 +39,12 @@ object ScreenRecognitionShortcutHelper {
             .setIntent(launchIntent)
             .build()
         return try {
+            if (shortcutManager.pinnedShortcuts.any { it.id == PINNED_SHORTCUT_ID }) {
+                try {
+                    shortcutManager.updateShortcuts(listOf(shortcutInfo))
+                } catch (_: Throwable) {
+                }
+            }
             if (shortcutManager.requestPinShortcut(shortcutInfo, null)) {
                 PinResult.REQUESTED
             } else {

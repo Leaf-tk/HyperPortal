@@ -1,30 +1,6 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
-    <path android:pathData="M14,2h20a12,12 0 0,1 12,12v20a12,12 0 0,1 -12,12H14a12,12 0 0,1 -12,-12V14A12,12 0 0,1 14,2z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="44"
-                android:endY="44"
-                android:startX="4"
-                android:startY="4"
-                android:type="linear">
-                <item android:color="#FF2E7BFF" android:offset="0.0" />
-                <item android:color="#FF7B5CFF" android:offset="0.6" />
-                <item android:color="#FF0EC2F5" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,19v-3a4,4 0 0,1 4,-4h3v3h-3a1,1 0 0,0 -1,1v3h-3zM29,12h3a4,4 0 0,1 4,4v3h-3v-3a1,1 0 0,0 -1,-1h-3v-3zM36,29v3a4,4 0 0,1 -4,4h-3v-3h3a1,1 0 0,0 1,-1v-3h3zM19,36h-3a4,4 0 0,1 -4,-4v-3h3v3a1,1 0 0,0 1,1h3v3z" />
-    <path
-        android:fillColor="#EEFFFFFF"
-        android:pathData="M15,22.8h18v2.4H15z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M24,15.5l1.8,4.2 4.2,1.8 -4.2,1.8L24,27.5l-1.8,-4.2 -4.2,-1.8 4.2,-1.8z" />
-</vector>
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_screen_recognition_shortcut_bg" />
+    <foreground android:drawable="@drawable/ic_screen_recognition_shortcut_fg" />
+    <monochrome android:drawable="@drawable/ic_screen_recognition_shortcut_fg" />
+</adaptive-icon>

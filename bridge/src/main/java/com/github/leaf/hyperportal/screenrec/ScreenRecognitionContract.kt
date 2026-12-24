@@ -48,6 +48,9 @@ object ScreenRecognitionContract {
     const val EXTRA_VIEW_IMAGE_WIDTH = "view_image_width"
     const val EXTRA_VIEW_IMAGE_HEIGHT = "view_image_height"
     const val EXTRA_VIEW_IMAGE_SOURCE = "view_image_source"
+    const val EXTRA_VIEW_IMAGE_VIDEO_PFD = "view_image_video_pfd"
+    const val EXTRA_VIEW_IMAGE_IS_LIVE = "view_image_is_live"
+
 
     const val STATUS_OK = "ok"
     const val STATUS_SECURE_BLOCKED = "secure_blocked"

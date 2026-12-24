@@ -21,6 +21,7 @@ import android.widget.Toast;
 import com.github.leaf.hyperportal.data.HyperPortalPreferences;
 import com.github.leaf.hyperportal.data.PortalStatusStore;
 import com.github.leaf.hyperportal.screenrec.FRect;
+import com.github.leaf.hyperportal.screenrec.MotionPhotoMuxer;
 import com.github.leaf.hyperportal.screenrec.ScreenCaptureSessionStore;
 import com.github.leaf.hyperportal.screenrec.ScreenRecognitionContract;
 import com.github.leaf.hyperportal.util.PortalLog;
@@ -51,6 +52,7 @@ public class PortalFileProvider extends ContentProvider {
     private static final String TAG = "PortalFileProvider";
     private static final String ORIGINALS_DIR_NAME = "screenrec_originals";
     private static final long MAX_ORIGINAL_BYTES = 25L * 1024L * 1024L;
+    private static final long MAX_VIDEO_BYTES = 20L * 1024L * 1024L;
     private static final long ORIGINAL_RETENTION_MS = 5L * 60L * 1000L;
 
     @Override
@@ -246,8 +248,13 @@ public class PortalFileProvider extends ContentProvider {
         int width = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_WIDTH, 0);
         int height = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_HEIGHT, 0);
         String source = extras.getString(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_SOURCE, "");
+        ParcelFileDescriptor videoPfd = extras.getParcelable(
+                ScreenRecognitionContract.EXTRA_VIEW_IMAGE_VIDEO_PFD, ParcelFileDescriptor.class);
+        boolean wantLive = extras.getBoolean(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_IS_LIVE, false)
+                && videoPfd != null;
         if (pfd == null || index < 0 || index >= 32) {
             closeQuietly(pfd);
+            closeQuietly(videoPfd);
             return result;
         }
         File tempFile = null;
@@ -298,16 +305,36 @@ public class PortalFileProvider extends ContentProvider {
             if (total <= 32L) {
                 return result;
             }
-            String ext = extensionForMime(resolvedMime);
-            File outFile = new File(sessionDir, "img_" + index + ext);
-            if (!tempFile.renameTo(outFile)) {
-                //noinspection ResultOfMethodCallIgnored
-                outFile.delete();
-                if (!tempFile.renameTo(outFile)) {
-                    return result;
+            boolean isLivePhoto = false;
+            File outFile = null;
+            if (wantLive) {
+                // Runs on a Binder thread (never main). If muxing fails or MP4 is invalid,
+                // fall through to the unchanged static original path below.
+                File liveFile = tryMuxLivePhotoFile(sessionDir, index, tempFile, videoPfd);
+                if (liveFile != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempFile.delete();
+                    tempFile = null;
+                    outFile = liveFile;
+                    resolvedMime = "image/jpeg";
+                    resolvedAnim = false;
+                    isLivePhoto = true;
+                } else {
+                    PortalLog.w(TAG, "deliverViewImage live mux unavailable, fallback static idx=" + index);
                 }
             }
-            tempFile = null;
+            if (!isLivePhoto) {
+                String ext = extensionForMime(resolvedMime);
+                outFile = new File(sessionDir, "img_" + index + ext);
+                if (!tempFile.renameTo(outFile)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                    if (!tempFile.renameTo(outFile)) {
+                        return result;
+                    }
+                }
+                tempFile = null;
+            }
             if (width <= 0 || height <= 0) {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inJustDecodeBounds = true;
@@ -317,13 +344,14 @@ public class PortalFileProvider extends ContentProvider {
                     height = opts.outHeight;
                 }
             }
+            final long outBytes = outFile.length();
             ScreenCaptureSessionStore.putOriginalImage(
                     token,
                     new ScreenCaptureSessionStore.OriginalImage(
-                            index, outFile, resolvedMime, resolvedAnim, width, height, source));
+                            index, outFile, resolvedMime, resolvedAnim, width, height, source, isLivePhoto));
             PortalLog.i(TAG, "deliverViewImage ok token=" + token + " idx=" + index
-                    + " mime=" + resolvedMime + " anim=" + resolvedAnim
-                    + " " + width + "x" + height + " bytes=" + total + " src=" + source);
+                    + " mime=" + resolvedMime + " anim=" + resolvedAnim + " live=" + isLivePhoto
+                    + " " + width + "x" + height + " bytes=" + outBytes + " src=" + source);
             result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
             return result;
         } catch (Throwable t) {
@@ -331,12 +359,96 @@ public class PortalFileProvider extends ContentProvider {
             return result;
         } finally {
             closeQuietly(pfd);
+            closeQuietly(videoPfd);
             if (tempFile != null && tempFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 tempFile.delete();
             }
         }
     }
+
+    /** Builds {@code MVIMG_<index>.jpg} (cover JPEG + XMP + MP4 tail), or returns null. */
+    private static File tryMuxLivePhotoFile(File sessionDir, int index, File coverPartFile,
+                                            ParcelFileDescriptor videoPfd) {
+        if (videoPfd == null || coverPartFile == null || !coverPartFile.isFile()) return null;
+        byte[] mp4Bytes = null;
+        try {
+            FileInputStream vin = new FileInputStream(videoPfd.getFileDescriptor());
+            java.io.ByteArrayOutputStream vout = new java.io.ByteArrayOutputStream(512 * 1024);
+            byte[] vbuf = new byte[65536];
+            long vtotal = 0L;
+            int vn;
+            while ((vn = vin.read(vbuf)) > 0) {
+                vtotal += vn;
+                if (vtotal > MAX_VIDEO_BYTES) return null;
+                vout.write(vbuf, 0, vn);
+            }
+            mp4Bytes = vout.toByteArray();
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile mp4 read failed idx=" + index, t);
+            return null;
+        }
+        if (mp4Bytes == null || mp4Bytes.length < 16 * 1024 || !MotionPhotoMuxer.isMp4(mp4Bytes, mp4Bytes.length)) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile invalid mp4 idx=" + index
+                    + " len=" + (mp4Bytes != null ? mp4Bytes.length : -1));
+            return null;
+        }
+
+        byte[] coverBytes = null;
+        try {
+            long clen = coverPartFile.length();
+            if (clen <= 32L || clen > MAX_ORIGINAL_BYTES) return null;
+            coverBytes = new byte[(int) clen];
+            FileInputStream cin = new FileInputStream(coverPartFile);
+            int off = 0;
+            int n;
+            while (off < coverBytes.length && (n = cin.read(coverBytes, off, coverBytes.length - off)) > 0) {
+                off += n;
+            }
+            cin.close();
+            if (off != coverBytes.length) return null;
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile cover read failed idx=" + index, t);
+            return null;
+        }
+
+        byte[] coverJpeg = MotionPhotoMuxer.coverToJpegBytes(coverBytes);
+        if (coverJpeg == null || coverJpeg.length < 32) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile cover->jpeg failed idx=" + index);
+            return null;
+        }
+        byte[] muxed;
+        try {
+            muxed = MotionPhotoMuxer.mux(coverJpeg, mp4Bytes, 0L);
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile mux failed idx=" + index, t);
+            return null;
+        }
+        File outFile = new File(sessionDir, "MVIMG_" + index + ".jpg");
+        File livePart = new File(sessionDir, "MVIMG_" + index + ".jpg.part");
+        //noinspection ResultOfMethodCallIgnored
+        livePart.delete();
+        try (FileOutputStream out = new FileOutputStream(livePart)) {
+            out.write(muxed);
+            out.flush();
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "tryMuxLivePhotoFile write failed idx=" + index, t);
+            //noinspection ResultOfMethodCallIgnored
+            livePart.delete();
+            return null;
+        }
+        if (!livePart.renameTo(outFile)) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            if (!livePart.renameTo(outFile)) {
+                //noinspection ResultOfMethodCallIgnored
+                livePart.delete();
+                return null;
+            }
+        }
+        return outFile;
+    }
+
 
     private static void closeQuietly(ParcelFileDescriptor pfd) {
         if (pfd != null) {

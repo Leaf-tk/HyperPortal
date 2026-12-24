@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.dragshare.catcher;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
@@ -32,6 +34,8 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.text.Layout;
 import android.util.DisplayMetrics;
+import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
@@ -76,8 +80,10 @@ final class ScreenRecViewCollector {
     private static final String PROVIDER_URI = "content://com.github.leaf.hyperportal.files";
     private static final String METHOD_DELIVER = "deliverViewSnapshot";
     private static final String METHOD_DELIVER_IMAGE = "deliverViewImage";
-    private static final long MAX_ORIGINALS_DEADLINE_MS = 6000L;
+    private static final long MAX_ORIGINALS_DEADLINE_MS = 14000L;
 
+    private static final int MAX_LIVE_ANCHORS = 16;
+    private static final int MAX_ASSIST_COVERS = 32;
     private static final int MAX_VISITED_VIEWS = 650;
     private static final int MAX_TEXT_LINES = 180;
     private static final int MAX_IMAGE_CANDIDATES = 24;
@@ -183,24 +189,38 @@ final class ScreenRecViewCollector {
         int safeBottom = screenH - resolveBarHeight(ctx, "navigation_bar_height", Math.round(20f * density));
 
         CollectorState state = new CollectorState(screenW, screenH, density, safeTop, safeBottom, start);
+        String activityName = resolveActivityName(root.getContext());
+        state.liveRules = LivePhotoRules.matchRules(pkg, activityName);
         int[] loc = new int[2];
         walk(root, false, loc, state);
+        if (!state.liveRules.isEmpty()) {
+            mergeLiveCandidates(state);
+        }
 
         final List<TextEntry> texts = new ArrayList<>(state.texts);
         final List<ImageCandidate> dedupedCandidates = filterAndDedupeImages(state.images, state);
         final List<Rect> images = new ArrayList<>(dedupedCandidates.size());
         final List<ImageSourceRecord> sourceRecords = new ArrayList<>(dedupedCandidates.size());
+        int liveCandCount = 0;
         for (int i = 0; i < dedupedCandidates.size(); i++) {
             ImageCandidate c = dedupedCandidates.get(i);
+            if (c.liveCandidate) liveCandCount++;
             images.add(c.rect);
-            Object probeSeed = Bridge.captureScreenRecProbeSeed(c.sourceView);
-            Bitmap fastBmp = Bridge.captureScreenRecFastBitmap(c.sourceView);
+            View coverView = c.coverView != null ? c.coverView : c.sourceView;
+            Object probeSeed = Bridge.captureScreenRecProbeSeed(coverView);
+            Bitmap fastBmp = Bridge.captureScreenRecFastBitmap(coverView);
+            View liveProbe = c.liveView != null ? c.liveView : c.sourceView;
             sourceRecords.add(new ImageSourceRecord(
-                    i, new Rect(c.rect), new WeakReference<>(c.sourceView), probeSeed, fastBmp));
+                    i, new Rect(c.rect), new WeakReference<>(coverView), probeSeed, fastBmp,
+                    c.liveCandidate && liveProbe != null ? new WeakReference<>(liveProbe) : null,
+                    c.coverView != null ? new WeakReference<>(c.coverView) : null,
+                    c.livePhotoVersion));
         }
 
-        PortalLog.i(TAG, "view snapshot pkg=" + pkg + " visited=" + state.visited
+        PortalLog.i(TAG, "view snapshot pkg=" + pkg + " act=" + activityName
+                + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
+                + " liveRules=" + state.liveRules.size() + " liveCand=" + liveCandCount
                 + " elapsed_ms=" + (System.currentTimeMillis() - start));
         if (images.isEmpty() && !state.skipLogs.isEmpty()) {
             PortalLog.i(TAG, "skipImg pkg=" + pkg + " " + state.skipLogs);
@@ -229,14 +249,20 @@ final class ScreenRecViewCollector {
             }
             Bridge.ScreenRecImagePayload payload = null;
             ParcelFileDescriptor pfd = null;
+            ParcelFileDescriptor videoPfd = null;
             try {
+                View liveView = rec.liveViewRef != null ? rec.liveViewRef.get() : null;
+                View coverView = rec.coverViewRef != null ? rec.coverViewRef.get() : null;
                 payload = Bridge.resolveScreenRecImageOnBg(
                         ctx,
                         rec.viewRef.get(),
                         rec.probeSeed,
                         rec.fastBitmap,
                         rec.rect.width(),
-                        rec.rect.height());
+                        rec.rect.height(),
+                        liveView,
+                        coverView,
+                        rec.livePhotoVersion);
                 if (payload == null) {
                     continue;
                 }
@@ -252,6 +278,17 @@ final class ScreenRecViewCollector {
                 bundle.putInt("view_image_width", payload.width);
                 bundle.putInt("view_image_height", payload.height);
                 bundle.putString("view_image_source", payload.source != null ? payload.source : "");
+                if (payload.mp4File != null || (payload.mp4Bytes != null && payload.mp4Bytes.length > 0)) {
+                    videoPfd = openMp4Pfd(ctx, payload);
+                    if (videoPfd != null) {
+                        bundle.putParcelable("view_image_video_pfd", videoPfd);
+                        bundle.putBoolean("view_image_is_live", true);
+                        bundle.putString("view_image_mime", "image/jpeg");
+                        bundle.putBoolean("view_image_animated", false);
+                        PortalLog.i(TAG, "deliverOriginalImages live candidate idx=" + rec.index
+                                + " mp4Pfd ready");
+                    }
+                }
                 Bundle resp = ctx.getContentResolver().call(
                         Uri.parse(PROVIDER_URI), METHOD_DELIVER_IMAGE, token, bundle);
                 if (resp == null || !resp.getBoolean("accepted", false)) {
@@ -267,8 +304,56 @@ final class ScreenRecViewCollector {
                     } catch (Throwable ignored) {
                     }
                 }
+                if (videoPfd != null) {
+                    try {
+                        videoPfd.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
+    }
+
+    private static ParcelFileDescriptor openMp4Pfd(Context ctx, Bridge.ScreenRecImagePayload payload) {
+        try {
+            if (payload.mp4File != null && payload.mp4File.isFile() && payload.mp4File.canRead()) {
+                return ParcelFileDescriptor.open(payload.mp4File, ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+            if (payload.mp4Bytes != null && payload.mp4Bytes.length > 0) {
+                File tmp = File.createTempFile("hp_sr_mp4_", ".mp4", ctx.getCacheDir());
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(payload.mp4Bytes);
+                    out.flush();
+                }
+                ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return pfd;
+            }
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "openMp4Pfd failed", t);
+        }
+        return null;
+    }
+
+    private static String resolveActivityName(Context ctx) {
+        try {
+            Context cur = ctx;
+            for (int i = 0; i < 6 && cur != null; i++) {
+                if (cur instanceof Activity) {
+                    return cur.getClass().getName();
+                }
+                if (cur instanceof ContextWrapper) {
+                    Context base = ((ContextWrapper) cur).getBaseContext();
+                    if (base == cur) break;
+                    cur = base;
+                } else {
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static ParcelFileDescriptor openPayloadPfd(Context ctx, Bridge.ScreenRecImagePayload payload) {
@@ -426,6 +511,21 @@ final class ScreenRecViewCollector {
         if (vw <= 0 || vh <= 0) {
             return;
         }
+        // Live Photo cover pairing: record matching assistCover ImageViews even when
+        // currently hidden/alpha=0 during auto-play (used ONLY as cover source, never as its own box).
+        if (!state.liveRules.isEmpty() && view instanceof ImageView
+                && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
+                && state.assistCovers.size() < MAX_ASSIST_COVERS) {
+            String rawCls = view.getClass().getName();
+            LivePhotoRules.Rule assistRule = findAssistCoverRule(state.liveRules, rawCls);
+            if (assistRule != null) {
+                view.getLocationOnScreen(loc);
+                state.assistCovers.add(new AssistCoverRef(
+                        view,
+                        new Rect(loc[0], loc[1], loc[0] + vw, loc[1] + vh),
+                        assistRule));
+            }
+        }
         // Skip input boxes and standard toggle/progress widgets completely.
         if (view instanceof EditText || view instanceof ProgressBar || view instanceof SeekBar
                 || view instanceof Switch || view instanceof CheckBox || view instanceof RadioButton) {
@@ -478,6 +578,22 @@ final class ScreenRecViewCollector {
                 state.recordSkip(simpleName, idName, iv.getDrawable(), vw, vh, "chrome");
             }
             return;
+        }
+
+        // 3b. Live Photo player surface / container anchor (TextureView, SurfaceView, TextureViewProxy, ...)
+        // Recorded as lightweight anchors and merged with covers post-walk; never blocks child recursion.
+        if (!chromeHere && !state.liveRules.isEmpty()
+                && state.liveAnchors.size() < MAX_LIVE_ANCHORS
+                && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
+                && !isBlacklistedImageName(clsName, idName, vw, vh)) {
+            LivePhotoRules.Rule liveRule = findLivePlayerRule(state.liveRules, view, clsName);
+            if (liveRule != null) {
+                Rect r = clipToSafe(new Rect(left, top, right, bottom), state);
+                if (r != null && r.width() >= MIN_IMAGE_SIZE_PX && r.height() >= MIN_IMAGE_SIZE_PX) {
+                    boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
+                    state.liveAnchors.add(new LiveAnchor(view, r, liveRule, isSurface));
+                }
+            }
         }
 
         // 4. ViewGroup recursion (also penetrates Compose AndroidViewsHandler)
@@ -739,7 +855,8 @@ final class ScreenRecViewCollector {
             ImageCandidate c = raw.get(i);
             boolean duplicateOrOuter = false;
             for (int j = 0; j < result.size(); j++) {
-                Rect existing = result.get(j).rect;
+                ImageCandidate existingCand = result.get(j);
+                Rect existing = existingCand.rect;
                 Rect inter = new Rect(existing);
                 if (!inter.intersect(c.rect)) {
                     continue;
@@ -749,7 +866,10 @@ final class ScreenRecViewCollector {
                 float eArea = Math.max(1f, (float) existing.width() * existing.height());
                 if (interArea / Math.min(cArea, eArea) > 0.6f) {
                     if (cArea < eArea) {
+                        c.mergeLiveFrom(existingCand);
                         result.set(j, c);
+                    } else {
+                        existingCand.mergeLiveFrom(c);
                     }
                     duplicateOrOuter = true;
                     break;
@@ -1037,12 +1157,264 @@ final class ScreenRecViewCollector {
         final Rect rect;
         final boolean whitelisted;
         final View sourceView;
+        boolean liveCandidate;
+        View liveView;
+        View coverView;
+        int livePhotoVersion;
 
         ImageCandidate(Rect rect, boolean whitelisted, View sourceView) {
             this.rect = rect;
             this.whitelisted = whitelisted;
             this.sourceView = sourceView;
         }
+
+        void mergeLiveFrom(ImageCandidate other) {
+            if (other == null) return;
+            if (other.liveCandidate) {
+                liveCandidate = true;
+                if (livePhotoVersion <= 0) livePhotoVersion = other.livePhotoVersion;
+            }
+            if (liveView == null && other.liveView != null) {
+                liveView = other.liveView;
+            }
+            if (coverView == null && other.coverView != null) {
+                coverView = other.coverView;
+            }
+        }
+    }
+
+    private static final class LiveAnchor {
+        final View view;
+        final Rect rect;
+        final LivePhotoRules.Rule rule;
+        final boolean isSurface;
+
+        LiveAnchor(View view, Rect rect, LivePhotoRules.Rule rule, boolean isSurface) {
+            this.view = view;
+            this.rect = rect;
+            this.rule = rule;
+            this.isSurface = isSurface;
+        }
+    }
+
+    private static final class AssistCoverRef {
+        final View view;
+        final Rect rect;
+        final LivePhotoRules.Rule rule;
+
+        AssistCoverRef(View view, Rect rect, LivePhotoRules.Rule rule) {
+            this.view = view;
+            this.rect = rect;
+            this.rule = rule;
+        }
+    }
+
+    private static LivePhotoRules.Rule findAssistCoverRule(List<LivePhotoRules.Rule> rules, String clsName) {
+        for (LivePhotoRules.Rule r : rules) {
+            if (r.hasAssistCoverClass(clsName)) return r;
+        }
+        return null;
+    }
+
+    private static LivePhotoRules.Rule findLiveViewRule(
+            List<LivePhotoRules.Rule> rules, View view, String clsName) {
+        CharSequence acc = null;
+        try {
+            acc = view.getAccessibilityClassName();
+        } catch (Throwable ignored) {
+        }
+        String accName = acc != null ? acc.toString() : "";
+        for (LivePhotoRules.Rule r : rules) {
+            if (r.hasViewClass(clsName) || r.hasBehaviorClass(clsName) || r.hasBehaviorClass(accName)) {
+                return r;
+            }
+            if (view instanceof TextureView && r.hasBehaviorClass("android.view.TextureView")) return r;
+            if (view instanceof SurfaceView && r.hasBehaviorClass("android.view.SurfaceView")) return r;
+        }
+        return null;
+    }
+
+    private static LivePhotoRules.Rule findLivePlayerRule(
+            List<LivePhotoRules.Rule> rules, View view, String clsName) {
+        // Non-ImageView live anchor: must be a player surface (TextureView/SurfaceView)
+        // matching behavior/view rules, or an explicit rule viewClassName container
+        // (e.g. TextureViewProxy, MediaFeedItemHorizontalLivePhotoView).
+        boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
+        CharSequence acc = null;
+        try {
+            acc = view.getAccessibilityClassName();
+        } catch (Throwable ignored) {
+        }
+        String accName = acc != null ? acc.toString() : "";
+        for (LivePhotoRules.Rule r : rules) {
+            if (isSurface) {
+                if (r.hasViewClass(clsName) || r.hasBehaviorClass(clsName) || r.hasBehaviorClass(accName)) {
+                    return r;
+                }
+                if (view instanceof TextureView && r.hasBehaviorClass("android.view.TextureView")) return r;
+                if (view instanceof SurfaceView && r.hasBehaviorClass("android.view.SurfaceView")) return r;
+            } else if (r.hasViewClass(clsName)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private static void mergeLiveCandidates(CollectorState state) {
+        List<LivePhotoRules.Rule> rules = state.liveRules;
+        // 1. Tag existing ImageView candidates that match live rule classes themselves.
+        for (ImageCandidate c : state.images) {
+            View sv = c.sourceView;
+            if (sv == null) continue;
+            LivePhotoRules.Rule lr = findLiveViewRule(rules, sv, sv.getClass().getName());
+            if (lr != null) {
+                c.liveCandidate = true;
+                c.livePhotoVersion = lr.livePhotoVersion;
+                if (c.coverView == null && sv instanceof ImageView) {
+                    c.coverView = sv;
+                }
+            }
+        }
+
+        // 2. Merge player surfaces first (pass 0), then container anchors (pass 1).
+        for (int pass = 0; pass < 2; pass++) {
+            for (LiveAnchor a : state.liveAnchors) {
+                if ((pass == 0) != a.isSurface) continue;
+                // Best overlapping existing candidate (merged so no second box is drawn).
+                ImageCandidate bestTarget = null;
+                float bestTargetOverlap = 0f;
+                for (ImageCandidate c : state.images) {
+                    float ov = overlapMinRatio(a.rect, c.rect);
+                    if (ov > 0.6f && ov > bestTargetOverlap) {
+                        bestTarget = c;
+                        bestTargetOverlap = ov;
+                    }
+                }
+                AssistCoverRef bestCover = findBestAssistCover(a.rect, a.rule, state.assistCovers, 0.6f);
+
+                if (bestTarget != null) {
+                    bestTarget.liveCandidate = true;
+                    if (bestTarget.livePhotoVersion <= 0) {
+                        bestTarget.livePhotoVersion = a.rule.livePhotoVersion;
+                    }
+                    if (bestTarget.liveView == null || a.isSurface) {
+                        bestTarget.liveView = a.view;
+                    }
+                    if (bestTarget.coverView == null) {
+                        if (bestCover != null) {
+                            bestTarget.coverView = bestCover.view;
+                        } else if (bestTarget.sourceView instanceof ImageView) {
+                            bestTarget.coverView = bestTarget.sourceView;
+                        }
+                    }
+                    continue;
+                }
+
+                if (bestCover != null && state.images.size() < MAX_IMAGE_CANDIDATES) {
+                    Rect coverRect = clipToSafe(bestCover.rect, state);
+                    if (isValidLiveBounds(coverRect)) {
+                        ImageCandidate nc = new ImageCandidate(new Rect(coverRect), true, bestCover.view);
+                        nc.liveCandidate = true;
+                        nc.liveView = a.view;
+                        nc.coverView = bestCover.view;
+                        nc.livePhotoVersion = a.rule.livePhotoVersion;
+                        state.images.add(nc);
+                    }
+                    continue;
+                }
+
+                if (a.isSurface && state.images.size() < MAX_IMAGE_CANDIDATES) {
+                    Rect r = clipToSafe(a.rect, state);
+                    if (isValidLiveBounds(r) && !isWallpaperBounds(r, state)) {
+                        ImageCandidate nc = new ImageCandidate(new Rect(r), false, a.view);
+                        nc.liveCandidate = true;
+                        nc.liveView = a.view;
+                        nc.livePhotoVersion = a.rule.livePhotoVersion;
+                        // Even without a strict IoU>0.6 cover pairing, bind a loosely overlapping
+
+                        // ImageView cover if one exists; otherwise Bridge falls back to TextureView bitmap.
+                        AssistCoverRef loose = findBestAssistCover(a.rect, null, state.assistCovers, 0.35f);
+                        if (loose != null) {
+                            nc.coverView = loose.view;
+                        } else {
+                            for (ImageCandidate c : state.images) {
+                                if (c.sourceView instanceof ImageView
+                                        && ioU(a.rect, c.rect) > 0.35f) {
+                                    nc.coverView = c.sourceView;
+                                    break;
+                                }
+                            }
+                        }
+                        state.images.add(nc);
+                    }
+                }
+            }
+        }
+    }
+
+    private static AssistCoverRef findBestAssistCover(
+            Rect target, LivePhotoRules.Rule preferredRule,
+            List<AssistCoverRef> covers, float minIoU) {
+        AssistCoverRef best = null;
+        float bestScore = -1f;
+        for (int pass = 0; pass < (preferredRule != null ? 2 : 1); pass++) {
+            for (AssistCoverRef ac : covers) {
+                boolean sameRule = preferredRule == null || ac.rule == preferredRule;
+                if (pass == 0 && !sameRule) continue;
+                if (pass == 1 && sameRule) continue;
+                float iou = ioU(target, ac.rect);
+                if (iou < minIoU) continue;
+                float score = iou + (isViewVisibleForCover(ac.view) ? 0.05f : 0f);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = ac;
+                }
+            }
+            if (best != null) return best;
+        }
+        return best;
+    }
+
+    private static boolean isViewVisibleForCover(View v) {
+        try {
+            return v != null && v.getVisibility() == View.VISIBLE && v.getAlpha() >= 0.05f;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isValidLiveBounds(Rect r) {
+        if (r == null) return false;
+        int w = r.width();
+        int h = r.height();
+        if (w < MIN_IMAGE_SIZE_PX || h < MIN_IMAGE_SIZE_PX) return false;
+        float aspect = (float) w / (float) h;
+        return aspect >= 0.18f && aspect <= 4.8f;
+    }
+
+    private static boolean isWallpaperBounds(Rect r, CollectorState state) {
+        float areaRatio = ((float) r.width() * r.height())
+                / (float) Math.max(1, state.screenW * (state.safeBottom - state.safeTop));
+        return areaRatio >= 0.82f
+                || (r.width() >= state.screenW * 0.94f && r.height() >= state.screenH * 0.78f);
+    }
+
+    private static float ioU(Rect a, Rect b) {
+        if (a == null || b == null) return 0f;
+        Rect inter = new Rect(a);
+        if (!inter.intersect(b)) return 0f;
+        float interArea = (float) inter.width() * inter.height();
+        float union = (float) a.width() * a.height() + (float) b.width() * b.height() - interArea;
+        return union > 0f ? interArea / union : 0f;
+    }
+
+    private static float overlapMinRatio(Rect a, Rect b) {
+        if (a == null || b == null) return 0f;
+        Rect inter = new Rect(a);
+        if (!inter.intersect(b)) return 0f;
+        float interArea = (float) inter.width() * inter.height();
+        float minArea = Math.min((float) a.width() * a.height(), (float) b.width() * b.height());
+        return minArea > 0f ? interArea / Math.max(1f, minArea) : 0f;
     }
 
     private static final class ImageSourceRecord {
@@ -1051,14 +1423,22 @@ final class ScreenRecViewCollector {
         final WeakReference<View> viewRef;
         final Object probeSeed;
         final Bitmap fastBitmap;
+        final WeakReference<View> liveViewRef;
+        final WeakReference<View> coverViewRef;
+        final int livePhotoVersion;
 
         ImageSourceRecord(int index, Rect rect, WeakReference<View> viewRef,
-                          Object probeSeed, Bitmap fastBitmap) {
+                          Object probeSeed, Bitmap fastBitmap,
+                          WeakReference<View> liveViewRef, WeakReference<View> coverViewRef,
+                          int livePhotoVersion) {
             this.index = index;
             this.rect = rect;
             this.viewRef = viewRef;
             this.probeSeed = probeSeed;
             this.fastBitmap = fastBitmap;
+            this.liveViewRef = liveViewRef;
+            this.coverViewRef = coverViewRef;
+            this.livePhotoVersion = livePhotoVersion;
         }
     }
 
@@ -1071,6 +1451,9 @@ final class ScreenRecViewCollector {
         final long startMs;
         int visited;
         int nextPara;
+        List<LivePhotoRules.Rule> liveRules = Collections.emptyList();
+        final List<LiveAnchor> liveAnchors = new ArrayList<>();
+        final List<AssistCoverRef> assistCovers = new ArrayList<>();
         final List<TextEntry> texts = new ArrayList<>();
         final List<ImageCandidate> images = new ArrayList<>();
         final List<String> skipLogs = new ArrayList<>();

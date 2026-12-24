@@ -13578,6 +13578,9 @@ public final class Bridge {
         final int width;
         final int height;
         final String source;
+        // Populated only when a ScreenRecognition Live Photo MP4 was resolved.
+        byte[] mp4Bytes;
+        File mp4File;
 
         ScreenRecImagePayload(File file, byte[] bytes, Bitmap bitmap, String mime,
                               boolean isAnimated, int width, int height, String source) {
@@ -13652,6 +13655,69 @@ public final class Bridge {
     }
 
     static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH) {
+        return resolveScreenRecImageOnBgInternal(
+                ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
+    }
+
+    /**
+     * ScreenRecognition-only Live Photo overload. When {@code liveView != null},
+     * hunts for a verified local/downloaded MP4 on the background caller thread
+     * and pairs it with the static cover; if MP4 is unavailable it degrades to
+     * the plain static cover payload unchanged.
+     */
+    static ScreenRecImagePayload resolveScreenRecImageOnBg(
+            Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
+            int screenRectW, int screenRectH,
+            View liveView, View coverView, int livePhotoVersion) {
+        if (liveView == null) {
+            return resolveScreenRecImageOnBgInternal(
+                    ctx, view, rawSeed, fastBitmap, screenRectW, screenRectH);
+        }
+        final long liveDeadline = System.currentTimeMillis() + 4800L;
+        ScreenRecLivePhoto.Mp4Source mp4 = null;
+        try {
+            mp4 = ScreenRecLivePhoto.findMp4(ctx, liveView,
+                    coverView != null ? coverView : view, livePhotoVersion, liveDeadline);
+        } catch (Throwable t) {
+            PortalLog.w(TAG, "screenrec-live findMp4 error", t);
+        }
+
+        View coverTarget = coverView != null ? coverView : view;
+        ScreenRecImagePayload cover = null;
+        try {
+            cover = resolveScreenRecImageOnBgInternal(
+                    ctx, coverTarget, rawSeed, fastBitmap, screenRectW, screenRectH);
+        } catch (Throwable ignored) {
+        }
+
+        // Fallback cover straight from TextureView pixels when no ImageView cover resolved.
+        if (cover == null && liveView instanceof TextureView) {
+            try {
+                Bitmap tb = ((TextureView) liveView).getBitmap();
+                if (tb != null && !tb.isRecycled() && tb.getWidth() >= 64 && tb.getHeight() >= 64) {
+                    cover = new ScreenRecImagePayload(null, null, tb, "image/png", false,
+                            tb.getWidth(), tb.getHeight(), "texture");
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (mp4 != null && cover != null) {
+            cover.mp4Bytes = mp4.bytes;
+            cover.mp4File = mp4.file;
+            PortalLog.i(TAG, "screenrec-live payload ready coverMime=" + cover.mime
+                    + " cover=" + cover.width + "x" + cover.height
+                    + " mp4Bytes=" + (mp4.bytes != null ? mp4.bytes.length : mp4.file.length()));
+            return cover;
+        }
+        PortalLog.i(TAG, "screenrec-live fallback static (mp4=" + (mp4 != null)
+                + ", cover=" + (cover != null) + ")");
+        return cover;
+    }
+
+    private static ScreenRecImagePayload resolveScreenRecImageOnBgInternal(
             Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
             int screenRectW, int screenRectH) {
         final long maxFileBytes = 25L * 1024L * 1024L;

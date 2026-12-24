@@ -473,18 +473,24 @@ object ScreenRecActionExecutor {
         file: File,
         mimeType: String,
         isAnimated: Boolean,
+        isLivePhoto: Boolean = false,
     ) {
         if (!file.isFile || file.length() <= 0L) {
             toast(context, "保存失败：原图文件无效")
             return
         }
         val appCtx = context.applicationContext
-        val safeMime = mimeType.ifBlank { "image/png" }
-        val ext = ScreenRecFileProvider.extensionForMime(safeMime)
+        val safeMime = if (isLivePhoto) "image/jpeg" else mimeType.ifBlank { "image/png" }
+        val ext = if (isLivePhoto) ".jpg" else ScreenRecFileProvider.extensionForMime(safeMime)
         Thread {
             try {
+                val fileName = if (isLivePhoto) {
+                    "MVIMG_HyperPortal_${System.currentTimeMillis()}$ext"
+                } else {
+                    "HyperPortal_${System.currentTimeMillis()}$ext"
+                }
                 val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "HyperPortal_${System.currentTimeMillis()}$ext")
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, safeMime)
                     put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/HyperPortal")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -501,7 +507,12 @@ object ScreenRecActionExecutor {
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                toast(appCtx, if (isAnimated) "已保存动图到相册" else "已保存原图到相册")
+                val msg = when {
+                    isLivePhoto -> "已保存实况照片到相册"
+                    isAnimated -> "已保存动图到相册"
+                    else -> "已保存原图到相册"
+                }
+                toast(appCtx, msg)
             } catch (t: Throwable) {
                 PortalLog.w(TAG, "saveImageFileToGallery failed", t)
                 toast(appCtx, "保存失败：${t.message ?: "未知错误"}")
@@ -514,21 +525,34 @@ object ScreenRecActionExecutor {
         file: File,
         mimeType: String,
         isAnimated: Boolean,
+        isLivePhoto: Boolean = false,
     ) {
-        val safeMime = mimeType.ifBlank { "image/png" }
-        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+        val safeMime = if (isLivePhoto) "image/jpeg" else mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(
+            context, file, safeMime, if (isLivePhoto) "MVIMG" else "orig")
         if (uri == null) {
             toast(context, "复制图片失败")
             return
         }
         val cm = context.getSystemService(ClipboardManager::class.java) ?: return
         cm.setPrimaryClip(ClipData.newUri(context.contentResolver, "HyperPortal Image", uri))
-        toast(context, if (isAnimated) "已复制动图" else "已复制原图")
+        val msg = when {
+            isLivePhoto -> "已复制实况照片"
+            isAnimated -> "已复制动图"
+            else -> "已复制原图"
+        }
+        toast(context, msg)
     }
 
-    fun shareImageFile(context: Context, file: File, mimeType: String) {
-        val safeMime = mimeType.ifBlank { "image/png" }
-        val uri = ScreenRecFileProvider.stageFile(context, file, safeMime)
+    fun shareImageFile(
+        context: Context,
+        file: File,
+        mimeType: String,
+        isLivePhoto: Boolean = false,
+    ) {
+        val safeMime = if (isLivePhoto) "image/jpeg" else mimeType.ifBlank { "image/png" }
+        val uri = ScreenRecFileProvider.stageFile(
+            context, file, safeMime, if (isLivePhoto) "MVIMG" else "orig")
         if (uri == null) {
             toast(context, "生成分享图片失败")
             return

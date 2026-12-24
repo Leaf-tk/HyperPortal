@@ -120,12 +120,20 @@ class ScreenRecFileProvider : ContentProvider() {
             }
 
         @JvmStatic
-        fun stageFile(context: Context, sourceFile: File, mimeType: String?): Uri? {
+        @JvmOverloads
+        fun stageFile(
+            context: Context,
+            sourceFile: File,
+            mimeType: String?,
+            namePrefix: String = "orig",
+        ): Uri? {
             if (!sourceFile.isFile || sourceFile.length() <= 0L) return null
             return try {
                 cleanupOldFiles(context)
                 val ext = extensionForMime(mimeType)
-                val fileName = "orig_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}$ext"
+                val prefix = namePrefix.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "orig" }
+                val fileName = "${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}$ext"
+
                 val dest = File(shareDir(context), fileName)
                 FileInputStream(sourceFile).use { input ->
                     FileOutputStream(dest).use { out ->

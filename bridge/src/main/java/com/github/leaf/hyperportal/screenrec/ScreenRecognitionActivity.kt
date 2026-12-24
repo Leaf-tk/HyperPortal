@@ -507,7 +507,7 @@ class ScreenRecognitionActivity : Activity() {
             val orig = resolveActiveOriginalImage()
             if (orig != null) {
                 ScreenRecActionExecutor.saveImageFileToGallery(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated)
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
             } else {
                 cropCurrent()?.let { ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, it) }
             }
@@ -517,7 +517,7 @@ class ScreenRecognitionActivity : Activity() {
             val orig = resolveActiveOriginalImage()
             if (orig != null) {
                 ScreenRecActionExecutor.copyImageFile(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated)
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
             } else {
                 cropCurrent()?.let { ScreenRecActionExecutor.copyImage(this@ScreenRecognitionActivity, it) }
             }
@@ -527,7 +527,7 @@ class ScreenRecognitionActivity : Activity() {
             val orig = resolveActiveOriginalImage()
             if (orig != null) {
                 ScreenRecActionExecutor.shareImageFile(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType)
+                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isLivePhoto)
             } else {
                 cropCurrent()?.let { ScreenRecActionExecutor.shareImage(this@ScreenRecognitionActivity, it) }
             }
@@ -602,12 +602,15 @@ class ScreenRecognitionActivity : Activity() {
         val badges = HashMap<Int, Pair<String, Boolean>>()
         detectedImageOrigIndices.forEachIndexed { canvasIdx, origIdx ->
             val orig = originalImages[origIdx] ?: return@forEachIndexed
-            if (orig.isAnimated) {
-                val label = if (orig.mimeType.equals("image/gif", ignoreCase = true)) "GIF" else "动图"
-                badges[canvasIdx] = label to true
-            } else {
-                badges[canvasIdx] = "原图" to false
+            when {
+                orig.isLivePhoto -> badges[canvasIdx] = "实况" to true
+                orig.isAnimated -> {
+                    val label = if (orig.mimeType.equals("image/gif", ignoreCase = true)) "GIF" else "动图"
+                    badges[canvasIdx] = label to true
+                }
+                else -> badges[canvasIdx] = "原图" to false
             }
+
         }
         canvasView.setImageBadges(badges)
     }

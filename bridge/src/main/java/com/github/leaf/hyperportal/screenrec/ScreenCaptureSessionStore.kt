@@ -44,7 +44,9 @@ object ScreenCaptureSessionStore {
         val width: Int,
         val height: Int,
         val source: String,
+        val isLivePhoto: Boolean = false,
     )
+
 
     private class Entry(val bitmap: Bitmap, val createdAt: Long)
 

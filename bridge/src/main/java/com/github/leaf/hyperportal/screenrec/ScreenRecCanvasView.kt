@@ -669,31 +669,16 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
         val imgPad = dp(0.5f)
         val imgR = dp(9f)
-        detectedImages.forEachIndexed { idx, img ->
-            // Text-heavy screenshots stay blurred outside their text lines until explicitly tapped.
-            if (idx == selectedImageIndex || !isTextHeavyImage(img)) {
-                tmpRect.set(
-                    img.left - imgPad,
-                    img.top - imgPad,
-                    img.right + imgPad,
-                    img.bottom + imgPad,
-                )
-                contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
-            }
+        // Xiaobu state 0 (idle): keep all detected images completely clear regardless of text inside.
+        for (img in detectedImages) {
+            tmpRect.set(
+                img.left - imgPad,
+                img.top - imgPad,
+                img.right + imgPad,
+                img.bottom + imgPad,
+            )
+            contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
         }
-    }
-
-    private fun isTextHeavyImage(img: RectF): Boolean {
-        val imgArea = (img.width() * img.height()).coerceAtLeast(1f)
-        var lineCount = 0
-        var textArea = 0f
-        for (line in document.lines) {
-            if (img.contains(line.bounds.centerX, line.bounds.centerY)) {
-                lineCount++
-                textArea += line.bounds.width * line.bounds.height
-            }
-        }
-        return lineCount >= 4 && (textArea / imgArea) >= 0.16f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -784,7 +769,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                             canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
                             canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
                             canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
-                        } else if (!isTextHeavyImage(img)) {
+                        } else {
                             canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
                             canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
                         }
@@ -921,7 +906,6 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 for ((idx, badge) in imageBadges) {
                     if (focusedImage && idx != selectedImageIndex) continue
                     val imgRect = detectedImages.getOrNull(idx) ?: continue
-                    if (idx != selectedImageIndex && isTextHeavyImage(imgRect)) continue
                     val screenRect = mapToScreen(imgRect)
                     if (screenRect.width() < dp(64f) || screenRect.height() < dp(44f)) continue
                     val (label, isAnimated) = badge

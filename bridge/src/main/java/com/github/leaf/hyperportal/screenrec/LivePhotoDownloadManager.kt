@@ -20,7 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.RunnableFuture
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -50,14 +52,18 @@ object LivePhotoDownloadManager {
     private val hostCooldownUntil = ConcurrentHashMap<String, Long>()
     private val sessions = ConcurrentHashMap<String, SessionJobs>()
 
-    private val downloadExecutor = ThreadPoolExecutor(
+    private val downloadExecutor = object : ThreadPoolExecutor(
         2,
         2,
         30L,
         TimeUnit.SECONDS,
         PriorityBlockingQueue(),
         daemonFactory("hp-live-dl-"),
-    ).apply { allowCoreThreadTimeOut(true) }
+    ) {
+        override fun <T> newTaskFor(runnable: Runnable, value: T): RunnableFuture<T> {
+            return ComparableFutureTask(runnable as? PrioritizedTask, runnable, value)
+        }
+    }.apply { allowCoreThreadTimeOut(true) }
 
     private val raceExecutor = Executors.newFixedThreadPool(4, daemonFactory("hp-live-race-"))
 
@@ -91,7 +97,7 @@ object LivePhotoDownloadManager {
         val waiters = ArrayList<(ScreenCaptureSessionStore.OriginalImage?) -> Unit>()
     }
 
-    private class PrioritizedTask(
+    internal class PrioritizedTask(
         val highPriority: Boolean,
         val seq: Long,
         val runnable: Runnable,
@@ -109,6 +115,21 @@ object LivePhotoDownloadManager {
                 return if (highPriority) -1 else 1
             }
             return seq.compareTo(other.seq)
+        }
+    }
+
+    internal class ComparableFutureTask<T>(
+        private val task: PrioritizedTask?,
+        runnable: Runnable,
+        result: T,
+    ) : FutureTask<T>(runnable, result), Comparable<ComparableFutureTask<*>> {
+        override fun compareTo(other: ComparableFutureTask<*>): Int {
+            val a = task
+            val b = other.task
+            if (a != null && b != null) return a.compareTo(b)
+            if (a != null) return -1
+            if (b != null) return 1
+            return 0
         }
     }
 
@@ -305,6 +326,10 @@ object LivePhotoDownloadManager {
             PortalLog.i(TAG, "no valid video urls left idx=${meta.index}")
             return null
         }
+        PortalLog.i(
+            TAG,
+            "dl start idx=${meta.index} urls=${filteredUrls.size} first=${shortUrl(filteredUrls.first())}",
+        )
         val mp4Bytes = raceDownloadMp4(filteredUrls.take(3), RACE_BUDGET_MS, session) ?: return null
         if (session.cancelled) return null
 
@@ -431,11 +456,11 @@ object LivePhotoDownloadManager {
                 it.setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             val code = conn.responseCode
-            if (code == 403 || code == 404 || code == 410) {
-                markHostRejected(urlStr)
-                return null
-            }
             if (code !in 200..299) {
+                PortalLog.i(TAG, "dl http code=$code url=${shortUrl(urlStr)}")
+                if (code == 403 || code == 404 || code == 410) {
+                    markHostRejected(urlStr)
+                }
                 return null
             }
             val contentLen = conn.contentLengthLong
@@ -447,7 +472,8 @@ object LivePhotoDownloadManager {
                 return null
             }
             bytes
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "dl err url=${shortUrl(urlStr)} ${t.javaClass.simpleName}: ${t.message}")
             null
         } finally {
             try {
@@ -523,7 +549,8 @@ object LivePhotoDownloadManager {
             val len = conn.contentLengthLong
             if (len > MAX_COVER_BYTES) return null
             conn.inputStream.use { readBounded(it, MAX_COVER_BYTES, false) }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            PortalLog.w(TAG, "cover dl err url=${shortUrl(urlStr)} ${t.javaClass.simpleName}: ${t.message}")
             null
         } finally {
             try {

@@ -721,50 +721,152 @@ final class ScreenRecLivePhoto {
         try {
             View child = start;
             ViewParent p = start.getParent();
-            ViewGroup rv = null;
-            View itemView = null;
-            for (int i = 0; p instanceof ViewGroup && i < 12; i++) {
+            for (int i = 0; p instanceof ViewGroup && i < 16; i++) {
                 ViewGroup g = (ViewGroup) p;
                 if (isRecyclerViewClass(g.getClass())) {
-                    rv = g;
-                    itemView = child;
-                    break;
+                    ModelHit hit = extractCommentHitFromRecyclerView(g, child, livePhotoVersion, viewTokens);
+                    if (hit != null) return hit;
                 }
                 child = g;
                 p = g.getParent();
             }
-            if (rv == null || itemView == null) return null;
-            Object vh = null;
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static ModelHit extractCommentHitFromRecyclerView(ViewGroup rv, View itemView,
+                                                              int livePhotoVersion, Set<String> viewTokens) {
+        Object vh = null;
+        try {
+            vh = rv.getClass().getMethod("getChildViewHolder", View.class).invoke(rv, itemView);
+        } catch (Throwable ignored) {
+        }
+        if (vh == null) {
             try {
-                vh = rv.getClass().getMethod("getChildViewHolder", View.class).invoke(rv, itemView);
+                ViewGroup.LayoutParams lp = itemView.getLayoutParams();
+                if (lp != null) vh = readFieldDirect(lp, "mViewHolder");
             } catch (Throwable ignored) {
             }
-            if (vh == null) return null;
-            int pos = invokeIntMethod(vh, "getBindingAdapterPosition", -1);
+        }
+        int pos = -1;
+        if (vh != null) {
+            pos = invokeIntMethod(vh, "getBindingAdapterPosition", -1);
             if (pos < 0) pos = invokeIntMethod(vh, "getAdapterPosition", -1);
-            WalkState s = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 30L);
-            s.collectModels = true;
-            s.allowBareVideo = false;
-            scanCustomFieldsOf(s, vh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "dyvh", 0, 20);
-            try {
-                Object adapter = rv.getClass().getMethod("getAdapter").invoke(rv);
-                if (adapter != null && pos >= 0) {
-                    scanAdapterListAt(s, adapter, pos, "dyad");
-                }
-            } catch (Throwable ignored) {
+        }
+        WalkState s = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 35L);
+        s.collectModels = true;
+        s.allowBareVideo = false;
+        if (vh != null) {
+            scanCustomFieldsOf(s, vh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "dyvh", 0, 24);
+        }
+        try {
+            Object adapter = rv.getClass().getMethod("getAdapter").invoke(rv);
+            if (adapter != null && pos >= 0) {
+                scanAdapterLists(s, adapter, pos, "dyad");
             }
-            runObjectWalk(s, 120);
-            s.collectModels = false;
-            pruneEmptyModelHits(s.modelHits);
-            mergeOverlappingModelHits(s.modelHits);
-            if (s.modelHits.isEmpty()) return null;
+        } catch (Throwable ignored) {
+        }
+        runObjectWalk(s, 140);
+        s.collectModels = false;
+        pruneEmptyModelHits(s.modelHits);
+        mergeOverlappingModelHits(s.modelHits);
+        if (!s.modelHits.isEmpty()) {
             ModelHit best = selectModelHit(s.modelHits, viewTokens, pos, -1);
             if (best != null && (best.identityMatched || s.modelHits.size() == 1)) {
                 return best;
             }
-        } catch (Throwable ignored) {
+        }
+
+        // Fallback: scan attached child ViewHolders on this RecyclerView and match strictly by viewTokens.
+        if (viewTokens != null && !viewTokens.isEmpty()) {
+            WalkState sr = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 45L);
+            sr.collectModels = true;
+            sr.allowBareVideo = false;
+            int count = Math.min(rv.getChildCount(), 16);
+            for (int c = 0; c < count && !sr.timeExpired(); c++) {
+                View ch = rv.getChildAt(c);
+                if (ch == null) continue;
+                Object cvh = null;
+                try {
+                    cvh = rv.getClass().getMethod("getChildViewHolder", View.class).invoke(rv, ch);
+                } catch (Throwable ignored) {
+                }
+                if (cvh == null) {
+                    try {
+                        ViewGroup.LayoutParams lp = ch.getLayoutParams();
+                        if (lp != null) cvh = readFieldDirect(lp, "mViewHolder");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (cvh != null) {
+                    scanCustomFieldsOf(sr, cvh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "dycvh" + c, 0, 20);
+                }
+            }
+            runObjectWalk(sr, 240);
+            sr.collectModels = false;
+            pruneEmptyModelHits(sr.modelHits);
+            mergeOverlappingModelHits(sr.modelHits);
+            if (!sr.modelHits.isEmpty()) {
+                List<ModelHit> tokenHits = new ArrayList<>();
+                for (ModelHit mh : sr.modelHits) {
+                    if (hitMatchesTokens(mh, viewTokens)) {
+                        mh.identityMatched = true;
+                        tokenHits.add(mh);
+                    }
+                }
+                mergeOverlappingModelHits(tokenHits);
+                if (tokenHits.size() == 1) {
+                    return tokenHits.get(0);
+                }
+            }
         }
         return null;
+    }
+
+    private static void scanAdapterLists(WalkState s, Object adapter, int pos, String prefix) {
+        if (adapter == null || pos < 0) return;
+        try {
+            FieldPlan plan = getFieldPlan(adapter.getClass(), "androidx.recyclerview.widget.RecyclerView$Adapter");
+            for (int i = 0; i < Math.min(plan.fields.length, 24); i++) {
+                Field f = plan.fields[i];
+                Object val = f.get(adapter);
+                if (val == null) continue;
+                if (val instanceof List) {
+                    List<?> list = (List<?>) val;
+                    if (pos < list.size()) {
+                        Object item = list.get(pos);
+                        if (item != null) {
+                            scanValue(item, 0, prefix + "." + f.getName() + "[" + pos + "]", s);
+                        }
+                    }
+                } else if (!(val instanceof View) && !(val instanceof String)
+                        && !isSkippedObjectClass(val.getClass().getName())) {
+                    // 1-hop wrapper lookup (e.g. ListAdapter/AsyncListDiffer or custom data holder).
+                    FieldPlan innerPlan = getFieldPlan(val.getClass(), null);
+                    for (int j = 0; j < Math.min(innerPlan.fields.length, 16); j++) {
+                        Field inf = innerPlan.fields[j];
+                        if (!List.class.isAssignableFrom(inf.getType())) continue;
+                        try {
+                            Object innerVal = inf.get(val);
+                            if (innerVal instanceof List) {
+                                List<?> list = (List<?>) innerVal;
+                                if (pos < list.size()) {
+                                    Object item = list.get(pos);
+                                    if (item != null) {
+                                        scanValue(item, 0, prefix + "." + f.getName() + "." + inf.getName() + "[" + pos + "]", s);
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        if (s.timeExpired()) return;
+                    }
+                }
+                if (s.timeExpired()) return;
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Cloud-rule direct seeder for XHS NoteDetailActivity -> finishInterceptor -> noteFeed (rule.db id=71). */
@@ -1629,6 +1731,43 @@ final class ScreenRecLivePhoto {
             return true;
         }
 
+        // B0. Douyin obfuscated CommentImageStruct (40.6.0: g = CommentImageLiveVideoStruct, a/b/d/e/f/i/localUrl = UrlModel).
+        boolean isCommentImageStruct = "com.ss.android.ugc.aweme.comment.model.CommentImageStruct".equals(cls.getName())
+                || (!(v instanceof View) && hasCommentLiveVideoField(cls));
+        if (isCommentImageStruct) {
+            if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
+            ModelHit mh = new ModelHit(objDepth);
+            mh.listIndex = listIndex;
+            try {
+                FieldPlan plan = getFieldPlan(cls, null);
+                for (Field f : plan.fields) {
+                    Object val;
+                    try {
+                        val = f.get(v);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (val == null) continue;
+                    String vcn = val.getClass().getName();
+                    if (vcn.contains("CommentImageLiveVideoStruct")) {
+                        collectCommentLiveVideoUrls(val, mh.mp4Urls);
+                    } else if (vcn.endsWith("UrlModel") || findFieldFast(val.getClass(), "urlList") != null) {
+                        addListStringsFromField(val, "urlList", mh.coverUrls, true);
+                        if (mh.identity == null) {
+                            Field uUriF = findFieldFast(val.getClass(), "uri");
+                            Object uUri = uUriF != null ? uUriF.get(val) : null;
+                            if (uUri instanceof String && !((String) uUri).isEmpty()) {
+                                mh.identity = (String) uUri;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (!mh.mp4Urls.isEmpty()) s.modelHits.add(mh);
+            return true;
+        }
+
         // B. Douyin ImageUrlStruct / CommentImageStruct (has 'video'/'liveVideo' + urlList/uri/originUrl/mediumUrl).
         Field videoF = findFieldFast(cls, "video");
         Field liveVideoF = findFieldFast(cls, "liveVideo");
@@ -1920,6 +2059,74 @@ final class ScreenRecLivePhoto {
             Object img = imgF != null ? imgF.get(livePhotoInfo) : null;
             if (img != null) {
                 addHttpStringsFromFields(img, new String[]{"firstFrame", "thumbnail", "originGifUrl"}, out);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean hasCommentLiveVideoField(Class<?> cls) {
+        if (cls == null || isSkippedObjectClass(cls.getName())) return false;
+        try {
+            FieldPlan plan = getFieldPlan(cls, null);
+            for (Field f : plan.fields) {
+                if (f.getType().getName().contains("CommentImageLiveVideoStruct")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void collectCommentLiveVideoUrls(Object liveVideoObj, List<String> out) {
+        if (liveVideoObj == null) return;
+        try {
+            FieldPlan plan = getFieldPlan(liveVideoObj.getClass(), null);
+            for (Field f : plan.fields) {
+                Object fv;
+                try {
+                    fv = f.get(liveVideoObj);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (fv == null) continue;
+                if (fv instanceof List) {
+                    List<?> list = (List<?>) fv;
+                    for (int i = 0; i < Math.min(list.size(), 12); i++) {
+                        Object elem = list.get(i);
+                        if (elem instanceof String) {
+                            addModelMp4(out, (String) elem, 2);
+                        } else if (elem != null) {
+                            addUrlListVideoUrls(elem, out);
+                            collectVideoMp4Urls(elem, out, 2);
+                        }
+                    }
+                } else if (fv instanceof String) {
+                    String sv = ((String) fv).trim();
+                    if (sv.startsWith("http://") || sv.startsWith("https://")) {
+                        addModelMp4(out, sv, 2);
+                    }
+                } else {
+                    addUrlListVideoUrls(fv, out);
+                    collectVideoMp4Urls(fv, out, 2);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void addUrlListVideoUrls(Object target, List<String> out) {
+        if (target == null) return;
+        try {
+            Field f = findFieldFast(target.getClass(), "urlList");
+            Object val = f != null ? f.get(target) : null;
+            if (!(val instanceof List)) return;
+            List<?> list = (List<?>) val;
+            for (int i = 0; i < Math.min(list.size(), 8); i++) {
+                Object o = list.get(i);
+                if (o instanceof String) {
+                    addModelMp4(out, (String) o, 2);
+                }
             }
         } catch (Throwable ignored) {
         }

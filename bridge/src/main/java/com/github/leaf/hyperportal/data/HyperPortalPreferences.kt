@@ -109,6 +109,8 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_TILE_DELAY_MS = 450
     const val KEY_SCREENREC_OUTER_BLUR = "screenrec_outer_blur"
     const val DEFAULT_SCREENREC_OUTER_BLUR = true
+    const val KEY_SCREENREC_TRIGGER_HAPTIC = "screenrec_trigger_haptic"
+    const val DEFAULT_SCREENREC_TRIGGER_HAPTIC = true
     const val KEY_SCREENREC_NAV_LONG_PRESS = "screenrec_nav_long_press"
     const val DEFAULT_SCREENREC_NAV_LONG_PRESS = false
     const val KEY_SCREENREC_NAV_DOUBLE_CLICK = "screenrec_nav_double_click"
@@ -520,6 +522,15 @@ object HyperPortalPreferences {
     fun setScreenRecOuterBlurEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit {
             putBoolean(KEY_SCREENREC_OUTER_BLUR, enabled)
+        }
+    }
+
+    fun getScreenRecTriggerHaptic(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_TRIGGER_HAPTIC, DEFAULT_SCREENREC_TRIGGER_HAPTIC)
+
+    fun setScreenRecTriggerHaptic(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_TRIGGER_HAPTIC, enabled)
         }
     }
 

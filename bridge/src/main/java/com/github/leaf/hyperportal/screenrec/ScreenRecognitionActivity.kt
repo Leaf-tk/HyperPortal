@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
@@ -238,7 +239,15 @@ class ScreenRecognitionActivity : Activity() {
         }
         setContentView(root)
         root.requestApplyInsets()
-        root.post { applyStatusBarAppearance(bitmap) }
+        root.post {
+            applyStatusBarAppearance(bitmap)
+            if (HyperPortalPreferences.getScreenRecTriggerHaptic(this)) {
+                root.performHapticFeedback(
+                    HapticFeedbackConstants.CONFIRM,
+                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                )
+            }
+        }
         menuOverlay.playDockEnterAnimation()
 
         startRecognition(bitmap)

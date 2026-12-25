@@ -45,6 +45,9 @@ fun ScreenRecPage(bottomPadding: Dp) {
     var outerBlurEnabled by remember {
         mutableStateOf(HyperPortalPreferences.getScreenRecOuterBlurEnabled(context))
     }
+    var triggerHapticEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecTriggerHaptic(context))
+    }
     var screenRecShortcutDelayMs by remember {
         mutableIntStateOf(HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt())
     }
@@ -69,6 +72,7 @@ fun ScreenRecPage(bottomPadding: Dp) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 outerBlurEnabled = HyperPortalPreferences.getScreenRecOuterBlurEnabled(context)
+                triggerHapticEnabled = HyperPortalPreferences.getScreenRecTriggerHaptic(context)
                 screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
                 screenRecTileDelayMs = HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt()
                 navLongPressEnabled = HyperPortalPreferences.getScreenRecNavLongPress(context)
@@ -185,7 +189,7 @@ fun ScreenRecPage(bottomPadding: Dp) {
         }
 
         item(key = "title_screen_rec_visual") {
-            SmallTitle(text = "识别视觉")
+            SmallTitle(text = "视觉与反馈")
         }
         item(key = "card_screen_rec_visual") {
             Card(modifier = Modifier.nextBlock()) {
@@ -200,6 +204,19 @@ fun ScreenRecPage(bottomPadding: Dp) {
                     onCheckedChange = { checked ->
                         outerBlurEnabled = checked
                         HyperPortalPreferences.setScreenRecOuterBlurEnabled(context, checked)
+                    },
+                )
+                SwitchPreference(
+                    title = "触发时振动反馈",
+                    summary = if (triggerHapticEnabled) {
+                        "进入全屏识别时触发一次短促振动反馈"
+                    } else {
+                        "触发全屏识别时不振动"
+                    },
+                    checked = triggerHapticEnabled,
+                    onCheckedChange = { checked ->
+                        triggerHapticEnabled = checked
+                        HyperPortalPreferences.setScreenRecTriggerHaptic(context, checked)
                     },
                 )
             }

@@ -921,6 +921,7 @@ final class ScreenRecViewCollector {
         Rect lineRect = new Rect();
         int basePara = state.nextPara++;
         int lineCount = layout.getLineCount();
+        Paint.FontMetricsInt fm = tv.getPaint() != null ? tv.getPaint().getFontMetricsInt() : null;
         for (int i = 0; i < lineCount && state.texts.size() < MAX_TEXT_LINES; i++) {
             int s = layout.getLineStart(i);
             int e = layout.getLineEnd(i);
@@ -932,6 +933,17 @@ final class ScreenRecViewCollector {
                 continue;
             }
             layout.getLineBounds(i, lineRect);
+            int lineTop = lineRect.top;
+            int lineBottom = lineRect.bottom;
+            if (fm != null) {
+                int baseline = layout.getLineBaseline(i);
+                int tightTop = Math.max(lineRect.top, baseline + fm.ascent);
+                int tightBottom = Math.min(lineRect.bottom, baseline + fm.descent);
+                if (tightBottom - tightTop >= 8) {
+                    lineTop = tightTop;
+                    lineBottom = tightBottom;
+                }
+            }
             float lx = layout.getLineLeft(i);
             float rx = layout.getLineRight(i);
             if (rx <= lx) {
@@ -939,9 +951,9 @@ final class ScreenRecViewCollector {
                 rx = lineRect.right;
             }
             int sl = Math.round(viewLeft + padL - scrollX + lx);
-            int st = Math.round(viewTop + padT - scrollY + lineRect.top);
+            int st = Math.round(viewTop + padT - scrollY + lineTop);
             int sr = Math.round(viewLeft + padL - scrollX + rx);
-            int sb = Math.round(viewTop + padT - scrollY + lineRect.bottom);
+            int sb = Math.round(viewTop + padT - scrollY + lineBottom);
             Rect clipped = clipToSafe(new Rect(sl, st, sr, sb), state);
             if (clipped != null && clipped.width() >= 8 && clipped.height() >= 8
                     && state.dedupText(lineStr, clipped)) {

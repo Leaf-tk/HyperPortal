@@ -2,10 +2,15 @@
 package com.github.leaf.hyperportal.screenrec
 
 import com.github.leaf.hyperportal.ocr.AicrOcrResult
+import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
 
 class FlymeSelectionEngineTest {
 
@@ -215,5 +220,88 @@ class FlymeSelectionEngineTest {
         assertEquals(300f, lBounds.top, 0.01f)
         assertEquals(220f, lBounds.right, 0.01f)
         assertEquals(340f, lBounds.bottom, 0.01f)
+    }
+
+    @Test
+    fun slantedOcrQuadPreservesAngleAndAccurateRotatedHitTesting() {
+        // 30-degree slanted line starting at (100, 300), length 240, thickness 40
+        val angle = Math.toRadians(30.0)
+        val ux = cos(angle).toFloat()
+        val uy = sin(angle).toFloat()
+        val vx = -uy
+        val vy = ux
+        val len = 240f
+        val thick = 40f
+        fun pt(u: Float, v: Float) = (100f + ux * u + vx * v) to (300f + uy * u + vy * v)
+        fun aicrQuad(u0: Float, u1: Float): FloatArray {
+            val tl = pt(u0, 0f)
+            val bl = pt(u0, thick)
+            val br = pt(u1, thick)
+            val tr = pt(u1, 0f)
+            // AICR wire order: TL -> BL -> BR -> TR
+            return floatArrayOf(tl.first, tl.second, bl.first, bl.second, br.first, br.second, tr.first, tr.second)
+        }
+
+        val line = AicrOcrResult.Line(
+            "ABCD",
+            aicrQuad(0f, len),
+            aicrQuad(0f, len),
+            0,
+            0,
+            0.99f,
+            emptyList(),
+        )
+        val doc = ScreenRecDocument.buildFromOcr(AicrOcrResult("ABCD", listOf(line))) { null }
+        val q = doc.lines[0].quad
+        assertNotNull(q)
+        assertTrue(q!!.isRotated)
+        assertEquals(30f, q.angleDeg, 0.5f)
+        assertEquals(4, doc.lines[0].chars.size)
+
+        val engine = FlymeSelectionEngine(doc.lines)
+        // Center of char index 1 ('B'): u=90, v=20 -> MUST hit 'B'
+        val onB = pt(90f, 20f)
+        val hit = engine.hitTestChar(onB.first, onB.second)
+        assertNotNull(hit)
+        assertEquals(1, hit!!.charIndex)
+
+        // Point inside the axis-aligned bounding box (top-right corner above line start)
+        // but far outside the slanted quad -> MUST miss!
+        val outsideInAabb = pt(20f, -90f)
+        val miss = engine.hitTestChar(outsideInAabb.first, outsideInAabb.second)
+        assertNull(miss)
+    }
+
+    @Test
+    fun commentTimestampsAndCrossScreenCountsDoNotCreateNoisyEntities() {
+        val scheduleMatcher: (String) -> SmartActionMatcher.MatchResult? = { text ->
+            SmartActionMatcher.matchSchedule(text)
+        }
+        val viewDoc = ScreenRecDocument.buildFromViewLines(
+            listOf(
+                ScreenCaptureSessionStore.ViewTextLine("05-02 山东 回复", FRect(120f, 400f, 420f, 440f), 0),
+                ScreenCaptureSessionStore.ViewTextLine("作者赞过", FRect(120f, 450f, 280f, 490f), 1),
+                ScreenCaptureSessionStore.ViewTextLine("14", FRect(950f, 400f, 1020f, 440f), 2),
+                ScreenCaptureSessionStore.ViewTextLine("今天", FRect(120f, 600f, 220f, 640f), 3),
+                ScreenCaptureSessionStore.ViewTextLine("01:43", FRect(120f, 650f, 230f, 690f), 4),
+            ),
+            scheduleMatcher,
+        )
+        // Bare comment date "05-02 山东 回复", "作者赞过", and like count "14" must NOT generate entities.
+        assertEquals(1, viewDoc.entities.size)
+        val entity = viewDoc.entities[0]
+        assertEquals("今天 01:43", entity.text)
+        // Anchored strictly on "今天" line (never spanning two rows).
+        assertEquals(600f, entity.bounds.top, 0.5f)
+        assertEquals(640f, entity.bounds.bottom, 0.5f)
+
+        // Merging with an overlapping OCR doc containing the same schedule must not duplicate it.
+        val ocrLines = listOf(
+            AicrOcrResult.Line("今天", null, floatArrayOf(122f, 602f, 222f, 642f), 0, 0, 0.99f, emptyList()),
+            AicrOcrResult.Line("01:43", null, floatArrayOf(122f, 652f, 232f, 692f), 1, 1, 0.99f, emptyList()),
+        )
+        val ocrDoc = ScreenRecDocument.buildFromOcr(AicrOcrResult("今天\n01:43", ocrLines), scheduleMatcher)
+        val merged = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
+        assertEquals(1, merged.entities.size)
     }
 }

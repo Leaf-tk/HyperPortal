@@ -673,6 +673,16 @@ public class PortalFileProvider extends ContentProvider {
             showToast(ctx, "无法解码全屏截图");
             return result;
         }
+        byte[] wpBytes = extras.getByteArray(ScreenRecognitionContract.EXTRA_BLUR_WALLPAPER_BYTES);
+        if (wpBytes != null && wpBytes.length > 0) {
+            try {
+                Bitmap wpBmp = BitmapFactory.decodeByteArray(wpBytes, 0, wpBytes.length);
+                if (wpBmp != null && !wpBmp.isRecycled()) {
+                    ScreenCaptureSessionStore.setBlurredWallpaper(wpBmp);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         ScreenCaptureSessionStore.put(token, softBitmap);
         result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
         return result;

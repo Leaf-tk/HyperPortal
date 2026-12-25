@@ -15,6 +15,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -84,7 +85,18 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private var isLiftingCanvas = false
     private var liftStartOffset = 0f
     private val cardClipPath = Path()
-    var onLiftProgressChanged: ((Float) -> Unit)? = null
+    private var blurredWallpaper: Bitmap? = null
+    private var statusBarHeightPx: Int = 0
+    private val statusSrcRect = Rect()
+    private val statusDstRect = Rect()
+    private val wallpaperDstRect = Rect()
+    private val wallpaperPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val wallpaperScrimPaint = Paint().apply {
+        color = Color.argb(40, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    private val rotatedHelperPath = Path()
+    private val rotatedHelperMatrix = Matrix()
 
     // Hardware outer blur (Breeno SuperTextView style)
     private var blurNode: RenderNode? = null
@@ -308,6 +320,20 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun setBlurredWallpaper(bitmap: Bitmap?) {
+        blurredWallpaper = bitmap?.takeIf { !it.isRecycled }
+        invalidate()
+    }
+
+    fun setStatusBarHeight(px: Int) {
+        val clamped = px.coerceAtLeast(0)
+        if (statusBarHeightPx != clamped) {
+            statusBarHeightPx = clamped
+            rebuildBlurNode()
+            invalidate()
+        }
+    }
+
     fun setRecognizing(active: Boolean) {
         isRecognizing = active
         if (active) {
@@ -363,10 +389,14 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         liftOffsetY = value.coerceIn(0f, maxLiftOffsetY)
         userMatrix.setTranslate(0f, -liftOffsetY)
         rebuildTotalMatrix()
-        val progress = if (maxLiftOffsetY > 0f) (liftOffsetY / maxLiftOffsetY).coerceIn(0f, 1f) else 0f
-        onLiftProgressChanged?.invoke(progress)
         invalidate()
     }
+
+    private fun hasFocusedImage(): Boolean =
+        mode == Mode.TEXT && selectedImageIndex in detectedImages.indices
+
+    private fun isLiftAllowed(): Boolean =
+        mode == Mode.TEXT && selectedImageIndex < 0 && !selectionEngine.hasSelection()
 
     private fun animateLiftTo(target: Float) {
         val clamped = target.coerceIn(0f, maxLiftOffsetY)
@@ -437,7 +467,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
     fun selectAll() {
         selectionEngine.selectAll()
-        notifySelectionChanged()
+        if (liftOffsetY > 0.5f) {
+            animateLiftTo(0f)
+            notifySelectionChanged(useUnlifted = true)
+        } else {
+            notifySelectionChanged()
+        }
         invalidate()
     }
 
@@ -515,6 +550,15 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         totalMatrix.invert(inverseMatrix)
     }
 
+    private fun drawCleanStatusBarMask(canvas: Canvas, bmp: Bitmap) {
+        val barH = statusBarHeightPx
+        if (barH <= 0 || barH >= bmp.height - 8) return
+        val sampleBottom = (barH + 4).coerceAtMost(bmp.height)
+        statusSrcRect.set(0, barH, bmp.width, sampleBottom)
+        statusDstRect.set(0, 0, bmp.width, barH)
+        canvas.drawBitmap(bmp, statusSrcRect, statusDstRect, null)
+    }
+
     private fun rebuildBlurNode() {
         val bmp = screenshot ?: return
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
@@ -526,6 +570,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             )
             val recCanvas = node.beginRecording(bmp.width, bmp.height)
             recCanvas.drawBitmap(bmp, 0f, 0f, null)
+            // Erase captured status bar icons BEFORE blurring so no fuzzy shadow ring surrounds live icons.
+            drawCleanStatusBarMask(recCanvas, bmp)
             node.endRecording()
             blurNode?.discardDisplayList()
             blurNode = node
@@ -559,16 +605,43 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             }
             return
         }
+        if (hasFocusedImage()) {
+            val img = detectedImages[selectedImageIndex]
+            val imgPad = dp(0.5f)
+            val imgR = dp(9f)
+            tmpRect.set(img.left - imgPad, img.top - imgPad, img.right + imgPad, img.bottom + imgPad)
+            contentPath.addRoundRect(tmpRect, imgR, imgR, Path.Direction.CW)
+            return
+        }
         val pad = dp(3f)
         val r = dp(4.5f)
         for (line in document.lines) {
-            tmpRect.set(
-                line.bounds.left - pad,
-                line.bounds.top - pad * 0.55f,
-                line.bounds.right + pad,
-                line.bounds.bottom + pad * 0.55f,
-            )
-            contentPath.addRoundRect(tmpRect, r, r, Path.Direction.CW)
+            val q = line.quad
+            if (q != null && q.isRotated) {
+                val lb = q.localBounds()
+                rotatedHelperPath.reset()
+                rotatedHelperPath.addRoundRect(
+                    lb[0] - pad,
+                    lb[1] - pad * 0.55f,
+                    lb[2] + pad,
+                    lb[3] + pad * 0.55f,
+                    r,
+                    r,
+                    Path.Direction.CW,
+                )
+                rotatedHelperMatrix.setRotate(q.angleDeg)
+                rotatedHelperMatrix.postTranslate(q.x0, q.y0)
+                rotatedHelperPath.transform(rotatedHelperMatrix)
+                contentPath.addPath(rotatedHelperPath)
+            } else {
+                tmpRect.set(
+                    line.bounds.left - pad,
+                    line.bounds.top - pad * 0.55f,
+                    line.bounds.right + pad,
+                    line.bounds.bottom + pad * 0.55f,
+                )
+                contentPath.addRoundRect(tmpRect, r, r, Path.Direction.CW)
+            }
         }
         val qrPad = dp(8f)
         val qrR = dp(10f)
@@ -615,8 +688,17 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         val bmp = screenshot ?: return
         if (bmp.isRecycled) return
 
-        // Frozen screenshot (clipped with rounded corners while lifted; transparent outside
-        // reveals the blurred system wallpaper via FLAG_SHOW_WALLPAPER + FLAG_BLUR_BEHIND).
+        // Background wallpaper behind lifted rounded-corner screenshot (matches drag-share tilt).
+        if (liftOffsetY > 0.5f) {
+            val wp = blurredWallpaper
+            wallpaperDstRect.set(0, 0, width, height)
+            if (wp != null && !wp.isRecycled) {
+                canvas.drawBitmap(wp, null, wallpaperDstRect, wallpaperPaint)
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), wallpaperScrimPaint)
+        }
+
+        // Frozen screenshot (clipped with rounded corners while lifted)
         canvas.save()
         canvas.concat(totalMatrix)
         if (liftOffsetY > 0.5f) {
@@ -626,6 +708,8 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             canvas.clipPath(cardClipPath)
         }
         canvas.drawBitmap(bmp, 0f, 0f, null)
+        // Erase captured status bar on the base layer as well so no ghost icons appear during blur fade-in.
+        drawCleanStatusBarMask(canvas, bmp)
 
         // 2. Breeno-style outer light blur outside recognized text/QR or circled box
         val shouldShowBlur = (mode == Mode.CROP && cropRect != null) || (blurAlpha > 0.01f && !contentPath.isEmpty)
@@ -666,57 +750,116 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
 
         // 3. Detected images, merged text highlights & entities (TEXT mode)
+        val focusedImage = hasFocusedImage()
         if (mode == Mode.TEXT) {
             val imgCorner = dp(9f)
-            detectedImages.forEachIndexed { idx, img ->
-                if (idx == selectedImageIndex) {
-                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
-                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
-                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
-                } else if (!isTextHeavyImage(img)) {
-                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
-                    canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
-                }
-            }
-            val selRadius = dp(5f)
-            val lineRadius = dp(5f)
-            val drawLineHint = isNightMode
-            for (line in document.lines) {
-                if (drawLineHint) {
-                    tmpRect.set(line.bounds.left, line.bounds.top, line.bounds.right, line.bounds.bottom)
-                    canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
-                }
-                // Merge contiguous selected characters into a single smooth rounded rectangle.
-                val chars = line.chars
-                var i = 0
-                while (i < chars.size) {
-                    if (!chars[i].selected) {
-                        i++
-                        continue
+            if (focusedImage) {
+                val img = detectedImages[selectedImageIndex]
+                canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
+                canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
+                canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
+            } else {
+                detectedImages.forEachIndexed { idx, img ->
+                    if (idx == selectedImageIndex) {
+                        canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
+                        canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedFillPaint)
+                        canvas.drawRoundRect(img, imgCorner, imgCorner, imageSelectedStrokePaint)
+                    } else if (!isTextHeavyImage(img)) {
+                        canvas.drawRoundRect(img, imgCorner, imgCorner, imageEdgeShadowPaint)
+                        canvas.drawRoundRect(img, imgCorner, imgCorner, imageStrokePaint)
                     }
-                    val start = i
-                    var minTop = min(line.bounds.top, chars[i].bounds.top)
-                    var maxBottom = max(line.bounds.bottom, chars[i].bounds.bottom)
-                    while (i + 1 < chars.size && chars[i + 1].selected) {
-                        i++
-                        if (chars[i].bounds.top < minTop) minTop = chars[i].bounds.top
-                        if (chars[i].bounds.bottom > maxBottom) maxBottom = chars[i].bounds.bottom
-                    }
-                    val end = i
-                    tmpRect.set(chars[start].bounds.left, minTop, chars[end].bounds.right, maxBottom)
-                    canvas.drawRoundRect(tmpRect, selRadius, selRadius, selectedPaint)
-                    i++
                 }
-            }
-            for (entity in document.entities) {
-                if (entity.matchResult == null) continue
-                if (entity.bounds.width <= dp(6f)) continue
-                val y = entity.bounds.bottom + dp(1.0f)
-                canvas.drawLine(entity.bounds.left, y, entity.bounds.right, y, entityUnderlinePaint)
-            }
-            // 4. QR overlays
-            for (hit in qrHits) {
-                drawQrCornerFrame(canvas, hit.bounds)
+                val selRadius = dp(5f)
+                val lineRadius = dp(5f)
+                val drawLineHint = isNightMode
+                for (line in document.lines) {
+                    val lq = line.quad
+                    val lineRotated = lq != null && lq.isRotated
+                    if (drawLineHint) {
+                        if (lineRotated) {
+                            val lb = lq!!.localBounds()
+                            canvas.save()
+                            canvas.translate(lq.x0, lq.y0)
+                            canvas.rotate(lq.angleDeg)
+                            tmpRect.set(lb[0], lb[1], lb[2], lb[3])
+                            canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
+                            canvas.restore()
+                        } else {
+                            tmpRect.set(line.bounds.left, line.bounds.top, line.bounds.right, line.bounds.bottom)
+                            canvas.drawRoundRect(tmpRect, lineRadius, lineRadius, lineHintPaint)
+                        }
+                    }
+                    // Merge contiguous selected characters into a single smooth rounded rectangle.
+                    val chars = line.chars
+                    var i = 0
+                    while (i < chars.size) {
+                        if (!chars[i].selected) {
+                            i++
+                            continue
+                        }
+                        val start = i
+                        while (i + 1 < chars.size && chars[i + 1].selected) {
+                            i++
+                        }
+                        val end = i
+                        if (lineRotated) {
+                            val lb = lq!!.localBounds()
+                            var minU = Float.MAX_VALUE
+                            var minV = lb[1]
+                            var maxU = -Float.MAX_VALUE
+                            var maxV = lb[3]
+                            for (ci in start..end) {
+                                val ch = chars[ci]
+                                val span = if (ch.quad != null) lq.projectSpan(ch.quad) else lq.projectRect(ch.bounds)
+                                if (span[0] < minU) minU = span[0]
+                                if (span[1] < minV) minV = span[1]
+                                if (span[2] > maxU) maxU = span[2]
+                                if (span[3] > maxV) maxV = span[3]
+                            }
+                            canvas.save()
+                            canvas.translate(lq.x0, lq.y0)
+                            canvas.rotate(lq.angleDeg)
+                            tmpRect.set(minU, minV, maxU, maxV)
+                            canvas.drawRoundRect(tmpRect, selRadius, selRadius, selectedPaint)
+                            canvas.restore()
+                        } else {
+                            var minTop = min(line.bounds.top, chars[start].bounds.top)
+                            var maxBottom = max(line.bounds.bottom, chars[start].bounds.bottom)
+                            for (ci in start..end) {
+                                if (chars[ci].bounds.top < minTop) minTop = chars[ci].bounds.top
+                                if (chars[ci].bounds.bottom > maxBottom) maxBottom = chars[ci].bounds.bottom
+                            }
+                            tmpRect.set(chars[start].bounds.left, minTop, chars[end].bounds.right, maxBottom)
+                            canvas.drawRoundRect(tmpRect, selRadius, selRadius, selectedPaint)
+                        }
+                        i++
+                    }
+                }
+                for (entity in document.entities) {
+                    if (entity.matchResult == null) continue
+                    val eq = entity.quad
+                    if (eq != null && eq.isRotated) {
+                        if (eq.length <= dp(6f)) continue
+                        val ux = (eq.x1 - eq.x0) / eq.length.coerceAtLeast(0.001f)
+                        val uy = (eq.y1 - eq.y0) / eq.length.coerceAtLeast(0.001f)
+                        val off = dp(1.0f)
+                        // Offset outward along the perpendicular vector pointing from TL to BL.
+                        val vx = -uy
+                        val vy = ux
+                        val sign = if ((eq.x3 - eq.x0) * vx + (eq.y3 - eq.y0) * vy >= 0f) 1f else -1f
+                        val ox = vx * sign * off
+                        val oy = vy * sign * off
+                        canvas.drawLine(eq.x3 + ox, eq.y3 + oy, eq.x2 + ox, eq.y2 + oy, entityUnderlinePaint)
+                    } else {
+                        if (entity.bounds.width <= dp(6f)) continue
+                        val y = entity.bounds.bottom + dp(1.0f)
+                        canvas.drawLine(entity.bounds.left, y, entity.bounds.right, y, entityUnderlinePaint)
+                    }
+                }
+                // 4. QR overlays
+                for (hit in qrHits) {
+                    drawQrCornerFrame(canvas, hit.bounds)
+                }
             }
         } else {
             // 5. Snapped circle-to-select frame + freehand glowing lasso stroke
@@ -733,22 +876,25 @@ class ScreenRecCanvasView(context: Context) : View(context) {
 
         // Screen-space QR & original/GIF pill badges (fixed readable size regardless of lift)
         if (mode == Mode.TEXT) {
-            for (hit in qrHits) {
-                val screenRect = mapToScreen(hit.bounds)
-                val cx = screenRect.centerX()
-                val cy = screenRect.centerY()
-                val bw = dp(58f)
-                val bh = dp(26f)
-                tmpRect.set(cx - bw * 0.5f, cy - bh * 0.5f, cx + bw * 0.5f, cy + bh * 0.5f)
-                canvas.drawRoundRect(tmpRect, bh * 0.5f, bh * 0.5f, qrBadgeBgPaint)
-                val textY = cy - (qrBadgeTextPaint.descent() + qrBadgeTextPaint.ascent()) * 0.5f
-                canvas.drawText("二维码", cx, textY, qrBadgeTextPaint)
+            if (!focusedImage) {
+                for (hit in qrHits) {
+                    val screenRect = mapToScreen(hit.bounds)
+                    val cx = screenRect.centerX()
+                    val cy = screenRect.centerY()
+                    val bw = dp(58f)
+                    val bh = dp(26f)
+                    tmpRect.set(cx - bw * 0.5f, cy - bh * 0.5f, cx + bw * 0.5f, cy + bh * 0.5f)
+                    canvas.drawRoundRect(tmpRect, bh * 0.5f, bh * 0.5f, qrBadgeBgPaint)
+                    val textY = cy - (qrBadgeTextPaint.descent() + qrBadgeTextPaint.ascent()) * 0.5f
+                    canvas.drawText("二维码", cx, textY, qrBadgeTextPaint)
+                }
             }
             if (imageBadges.isNotEmpty()) {
                 val margin = dp(8f)
                 val bh = dp(20f)
                 val padX = dp(7f)
                 for ((idx, badge) in imageBadges) {
+                    if (focusedImage && idx != selectedImageIndex) continue
                     val imgRect = detectedImages.getOrNull(idx) ?: continue
                     if (idx != selectedImageIndex && isTextHeavyImage(imgRect)) continue
                     val screenRect = mapToScreen(imgRect)
@@ -890,7 +1036,7 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 }
                 val dx = abs(event.x - downViewX)
                 val dy = abs(event.y - downViewY)
-                if (isLiftingCanvas || (dy > touchSlop && dy >= dx * 0.8f)) {
+                if (isLiftAllowed() && (isLiftingCanvas || (dy > touchSlop && dy >= dx * 0.8f))) {
                     isLiftingCanvas = true
                     liftAnimator?.cancel()
                     setLiftOffset(liftStartOffset + (downViewY - event.y))
@@ -902,7 +1048,11 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 if (selectionEngine.isCapturing) {
                     selectionEngine.onUp()
                     hideMagnifier()
-                    notifySelectionChanged()
+                    val willResetLift = selectionEngine.hasSelection() && liftOffsetY > 0.5f
+                    if (willResetLift) {
+                        animateLiftTo(0f)
+                    }
+                    notifySelectionChanged(useUnlifted = willResetLift)
                     invalidate()
                     return true
                 }
@@ -938,7 +1088,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                             contentPathDirty = true
                         }
                         val imgRect = detectedImages[imgIdx]
-                        listener?.onImageTapped(imgIdx, RectF(imgRect), mapToScreen(imgRect))
+                        val willResetLift = liftOffsetY > 0.5f
+                        if (willResetLift) {
+                            animateLiftTo(0f)
+                        }
+                        val screenAnchor = if (willResetLift) mapToUnliftedScreen(imgRect) else mapToScreen(imgRect)
+                        listener?.onImageTapped(imgIdx, RectF(imgRect), screenAnchor)
                         invalidate()
                         return true
                     }
@@ -1193,10 +1348,11 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun notifySelectionChanged() {
+    private fun notifySelectionChanged(useUnlifted: Boolean = false) {
         val text = selectionEngine.getSelectedText()
         val bounds = selectionEngine.getSelectionBounds()?.let {
-            mapToScreen(RectF(it.left, it.top, it.right, it.bottom))
+            val rect = RectF(it.left, it.top, it.right, it.bottom)
+            if (useUnlifted) mapToUnliftedScreen(rect) else mapToScreen(rect)
         }
         listener?.onSelectionChanged(text, bounds, selectionEngine.isAllSelected())
     }
@@ -1220,6 +1376,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private fun mapToScreen(imageRect: RectF): RectF {
         val out = RectF(imageRect)
         totalMatrix.mapRect(out)
+        return out
+    }
+
+    private fun mapToUnliftedScreen(imageRect: RectF): RectF {
+        val out = RectF(imageRect)
+        baseMatrix.mapRect(out)
         return out
     }
 

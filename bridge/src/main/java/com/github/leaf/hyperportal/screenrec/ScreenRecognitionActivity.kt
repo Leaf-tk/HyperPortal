@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -80,11 +81,6 @@ class ScreenRecognitionActivity : Activity() {
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER,
-        )
-
         val token = intent?.getStringExtra(ScreenRecognitionContract.EXTRA_SESSION_TOKEN)
         sessionToken = token
         val bitmap = ScreenCaptureSessionStore.take(token)
@@ -94,6 +90,21 @@ class ScreenRecognitionActivity : Activity() {
             return
         }
         frozenBitmap = bitmap
+        val blurredWp = ScreenCaptureSessionStore.getBlurredWallpaper()
+        if (blurredWp != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        } else {
+            // Fallback when system_server has not reloaded PortalSystemModule yet:
+            // constant blur radius matching drag-share (never changes during lift).
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                    WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER or
+                    WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+            )
+            window.attributes = window.attributes.apply {
+                blurBehindRadius = 90
+            }
+        }
         packageProbe = AndroidSmartPackageProbe(applicationContext)
         smartRules = SmartRuleStore.get(applicationContext)
 
@@ -107,9 +118,10 @@ class ScreenRecognitionActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
         }
         canvasView = ScreenRecCanvasView(this).apply {
+            setStatusBarHeight(safeTopPx)
+            setBlurredWallpaper(blurredWp)
             setScreenshot(bitmap)
             setRecognizing(true)
-            onLiftProgressChanged = ::updateLiftWallpaperBlur
             startLaunchExpandAnimation()
             listener = object : ScreenRecCanvasView.Listener {
                 override fun onSelectionStarted() {
@@ -197,7 +209,10 @@ class ScreenRecognitionActivity : Activity() {
         )
         root.setOnApplyWindowInsetsListener { _: View, insets: WindowInsets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            if (bars.top > 0) safeTopPx = bars.top
+            if (bars.top > 0) {
+                safeTopPx = bars.top
+                canvasView.setStatusBarHeight(bars.top)
+            }
             frozenBitmap?.let { bmp ->
                 safeBottomPx = bmp.height - bars.bottom.coerceAtLeast(0)
             }
@@ -207,6 +222,7 @@ class ScreenRecognitionActivity : Activity() {
         }
         setContentView(root)
         root.requestApplyInsets()
+        root.post { applyStatusBarAppearance(bitmap) }
         menuOverlay.playDockEnterAnimation()
 
         startRecognition(bitmap)
@@ -302,7 +318,10 @@ class ScreenRecognitionActivity : Activity() {
                             chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = idx, charIndex = ci) },
                         )
                     }
-                    ScreenRecDocument(filteredLines, fullDoc.entities)
+                    val filteredEntities = fullDoc.entities.filter { entity ->
+                        entity.bounds.centerY > safeTopPx && entity.bounds.centerY < safeBottomPx
+                    }
+                    ScreenRecDocument(filteredLines, filteredEntities)
                 } else {
                     if (error != null) {
                         PortalLog.i(TAG, "OCR returned no text or error: ${error.message}")
@@ -696,17 +715,21 @@ class ScreenRecognitionActivity : Activity() {
         return ScreenRecActionExecutor.cropBitmap(bmp, rect)
     }
 
-    private fun updateLiftWallpaperBlur(progress: Float) {
-        val targetRadius = (progress.coerceIn(0f, 1f) * 64f).toInt()
-        val lp = window.attributes
-        if (lp.blurBehindRadius != targetRadius) {
-            lp.blurBehindRadius = targetRadius
-            if (targetRadius > 0) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+    private fun applyStatusBarAppearance(bitmap: Bitmap) {
+        if (isDestroyed || isFinishing || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
+        try {
+            val sampleY = (safeTopPx + 4).coerceIn(0, bitmap.height - 1)
+            val samples = 12
+            var sumLum = 0.0
+            for (i in 0 until samples) {
+                val x = ((i + 0.5f) * bitmap.width / samples).toInt().coerceIn(0, bitmap.width - 1)
+                val c = bitmap.getPixel(x, sampleY)
+                sumLum += 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
             }
-            window.attributes = lp
+            val isLightBg = (sumLum / samples) >= 150.0
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            window.insetsController?.setSystemBarsAppearance(if (isLightBg) mask else 0, mask)
+        } catch (_: Throwable) {
         }
     }
 

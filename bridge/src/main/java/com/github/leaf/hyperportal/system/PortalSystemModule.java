@@ -152,6 +152,7 @@ public final class PortalSystemModule {
     private static volatile int sCachedCornerHeight = -1;
     private static volatile float[] sCachedCornerRadii;
     private static volatile Bitmap sWallpaperBitmap;
+    private static volatile byte[] sWallpaperJpegBytes;
     private static volatile SurfaceControl sWallpaperSurface;
     private static volatile float sProgress = 0f;
     private static volatile float sTargetProgress = 0f;
@@ -2502,6 +2503,7 @@ public final class PortalSystemModule {
                     "android.window.ScreenCaptureInternal$ScreenCaptureListener", false, cl);
 
             Object builder = builderCls.getConstructor().newInstance();
+            tryExcludeStatusBarLayer(wms, builderCls, builder);
             Object captureArgs = builderCls.getMethod("build").invoke(builder);
             Object syncListener = scCls.getMethod("createSyncCaptureListener").invoke(null);
 
@@ -2544,6 +2546,10 @@ public final class PortalSystemModule {
             } catch (Throwable ignored) {
             }
             payload.putInt("color_space_id", csId);
+            byte[] wpBytes = getWallpaperJpegBytes();
+            if (wpBytes != null && wpBytes.length > 0) {
+                payload.putByteArray("blur_wallpaper_bytes", wpBytes);
+            }
 
             Bundle reply = null;
             long identity = android.os.Binder.clearCallingIdentity();
@@ -3246,6 +3252,70 @@ public final class PortalSystemModule {
             }
         }
         throw new NoSuchFieldException(name + " in " + target.getClass());
+    }
+
+    private static void tryExcludeStatusBarLayer(Object wms, Class<?> builderCls, Object builder) {
+        try {
+            Object root = invoke(wms, "getDefaultDisplayContentLocked");
+            if (root == null) return;
+            java.util.ArrayList<SurfaceControl> excludes = new java.util.ArrayList<>();
+            java.util.ArrayDeque<Object> stack = new java.util.ArrayDeque<>();
+            stack.push(root);
+            int visited = 0;
+            while (!stack.isEmpty() && visited++ < 250) {
+                Object node = stack.pop();
+                if (node == null) continue;
+                String str = String.valueOf(node);
+                if (str.contains("StatusBar") && node.getClass().getName().endsWith("WindowState")) {
+                    try {
+                        Object sc = invoke(node, "getSurfaceControl");
+                        if (sc instanceof SurfaceControl && ((SurfaceControl) sc).isValid()) {
+                            excludes.add((SurfaceControl) sc);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    Object children = getField(node, "mChildren");
+                    if (children instanceof java.util.List) {
+                        java.util.List<?> list = (java.util.List<?>) children;
+                        for (int i = list.size() - 1; i >= 0; i--) {
+                            Object ch = list.get(i);
+                            if (ch != null) stack.push(ch);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!excludes.isEmpty()) {
+                SurfaceControl[] arr = excludes.toArray(new SurfaceControl[0]);
+                Method m = builderCls.getMethod("setExcludeLayers", SurfaceControl[].class);
+                m.invoke(builder, (Object) arr);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static byte[] getWallpaperJpegBytes() {
+        byte[] cached = sWallpaperJpegBytes;
+        if (cached != null && cached.length > 0) {
+            return cached;
+        }
+        preloadWallpaperBitmap();
+        Bitmap bmp = sWallpaperBitmap;
+        if (bmp == null || bmp.isRecycled()) {
+            return null;
+        }
+        try {
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(24 * 1024);
+            if (bmp.compress(Bitmap.CompressFormat.JPEG, 80, baos)) {
+                byte[] out = baos.toByteArray();
+                sWallpaperJpegBytes = out;
+                return out;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static void preloadWallpaperBitmap() {

@@ -35,6 +35,7 @@ object ScreenRecognitionContract {
     const val EXTRA_HARDWARE_BUFFER = "hardware_buffer"
     const val EXTRA_COLOR_SPACE_ID = "color_space_id"
     const val EXTRA_FILE_FALLBACK_PATH = "file_fallback_path"
+    const val EXTRA_BLUR_WALLPAPER_BYTES = "blur_wallpaper_bytes"
 
     const val EXTRA_VIEW_SOURCE_PKG = "view_source_pkg"
     const val EXTRA_VIEW_TEXT_LINES = "view_text_lines"

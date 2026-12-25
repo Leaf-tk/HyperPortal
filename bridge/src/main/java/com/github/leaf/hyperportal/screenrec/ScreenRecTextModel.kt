@@ -4,6 +4,8 @@ package com.github.leaf.hyperportal.screenrec
 import com.github.leaf.hyperportal.ocr.AicrOcrResult
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -25,6 +27,155 @@ data class FRect(
     fun isValid(): Boolean = right > left && bottom > top
 }
 
+/**
+ * Pure-JVM oriented quadrilateral representing corners `TL(0), TR(1), BR(2), BL(3)`
+ * ordered along the text reading direction (`TL -> TR`).
+ */
+data class FQuad(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+    val x3: Float,
+    val y3: Float,
+) {
+    val angleRad: Float get() = atan2(y1 - y0, x1 - x0)
+    val angleDeg: Float get() = Math.toDegrees(angleRad.toDouble()).toFloat()
+    val isRotated: Boolean get() = abs(angleDeg) > 2.5f
+    val centerX: Float get() = (x0 + x1 + x2 + x3) * 0.25f
+    val centerY: Float get() = (y0 + y1 + y2 + y3) * 0.25f
+    val length: Float get() = hypot(x1 - x0, y1 - y0)
+    val thickness: Float get() = hypot(x3 - x0, y3 - y0)
+
+    fun boundingRect(): FRect = FRect(
+        left = min(min(x0, x1), min(x2, x3)),
+        top = min(min(y0, y1), min(y2, y3)),
+        right = max(max(x0, x1), max(x2, x3)),
+        bottom = max(max(y0, y1), max(y2, y3)),
+    )
+
+    fun contains(px: Float, py: Float, padX: Float = 0f, padY: Float = 0f): Boolean {
+        val len = length
+        if (len <= 0.001f) return false
+        val ux = (x1 - x0) / len
+        val uy = (y1 - y0) / len
+        val vx = -uy
+        val vy = ux
+        val dx = px - x0
+        val dy = py - y0
+        val uCoord = dx * ux + dy * uy
+        val vCoord = dx * vx + dy * vy
+        val signedThick = (x3 - x0) * vx + (y3 - y0) * vy
+        val minV = min(0f, signedThick)
+        val maxV = max(0f, signedThick)
+        return uCoord in -padX..(len + padX) && vCoord in (minV - padY)..(maxV + padY)
+    }
+
+    /**
+     * Projects `other`'s 4 vertices into this quad's local orthonormal `(u, v)` frame
+     * rooted at `(x0, y0)` with `u` along `TL->TR` and `v = (-uy, ux)`.
+     * Returns `[minU, minV, maxU, maxV]`.
+     */
+    fun projectSpan(other: FQuad): FloatArray {
+        val len = length.coerceAtLeast(0.001f)
+        val ux = (x1 - x0) / len
+        val uy = (y1 - y0) / len
+        val vx = -uy
+        val vy = ux
+        var minU = Float.MAX_VALUE
+        var minV = Float.MAX_VALUE
+        var maxU = -Float.MAX_VALUE
+        var maxV = -Float.MAX_VALUE
+        val xs = floatArrayOf(other.x0, other.x1, other.x2, other.x3)
+        val ys = floatArrayOf(other.y0, other.y1, other.y2, other.y3)
+        for (i in 0..3) {
+            val dx = xs[i] - x0
+            val dy = ys[i] - y0
+            val u = dx * ux + dy * uy
+            val v = dx * vx + dy * vy
+            if (u < minU) minU = u
+            if (u > maxU) maxU = u
+            if (v < minV) minV = v
+            if (v > maxV) maxV = v
+        }
+        return floatArrayOf(minU, minV, maxU, maxV)
+    }
+
+    /** Projects an axis-aligned rectangle's 4 corners into this quad's local `(u, v)` frame. */
+    fun projectRect(r: FRect): FloatArray = projectSpan(
+        FQuad(r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom),
+    )
+
+    /** Returns `[minU, minV, maxU, maxV]` spanning this quad itself in its own local frame. */
+    fun localBounds(): FloatArray = projectSpan(this)
+
+    companion object {
+        fun fromCoords(coords: FloatArray?, hintDirX: Float = 0f, hintDirY: Float = 0f): FQuad? {
+            if (coords == null || coords.size < 8) return null
+            var px = floatArrayOf(coords[0], coords[2], coords[4], coords[6])
+            var py = floatArrayOf(coords[1], coords[3], coords[5], coords[7])
+            // Check signed cross product (p1-p0) x (p2-p0): in screen coords (y down),
+            // positive means clockwise (TL->TR->BR->BL), negative means CCW (e.g. AICR TL->BL->BR->TR).
+            val cross = (px[1] - px[0]) * (py[2] - py[0]) - (py[1] - py[0]) * (px[2] - px[0])
+            if (cross < 0f) {
+                px = floatArrayOf(px[0], px[3], px[2], px[1])
+                py = floatArrayOf(py[0], py[3], py[2], py[1])
+            }
+            val hasHint = hypot(hintDirX, hintDirY) > 0.001f
+            val bestShift = if (hasHint) {
+                val hLen = hypot(hintDirX, hintDirY)
+                val hx = hintDirX / hLen
+                val hy = hintDirY / hLen
+                var shift = 0
+                var bestDot = -Float.MAX_VALUE
+                for (s in 0..3) {
+                    val nx = (s + 1) and 3
+                    val ex = px[nx] - px[s]
+                    val ey = py[nx] - py[s]
+                    val eLen = hypot(ex, ey)
+                    if (eLen <= 0.001f) continue
+                    val dot = (ex / eLen) * hx + (ey / eLen) * hy
+                    if (dot > bestDot) {
+                        bestDot = dot
+                        shift = s
+                    }
+                }
+                shift
+            } else {
+                // Default heuristic: pick the edge whose direction is closest to horizontal right (+X)
+                // when the quad is upside-down, or keep index 0 otherwise.
+                if (px[1] < px[0] && abs(px[1] - px[0]) > abs(py[1] - py[0])) 2 else 0
+            }
+            val i0 = bestShift and 3
+            val i1 = (bestShift + 1) and 3
+            val i2 = (bestShift + 2) and 3
+            val i3 = (bestShift + 3) and 3
+            return FQuad(
+                px[i0], py[i0],
+                px[i1], py[i1],
+                px[i2], py[i2],
+                px[i3], py[i3],
+            )
+        }
+
+        fun sliceAlong(lineQuad: FQuad, t0: Float, t1: Float): FQuad {
+            val a = t0.coerceIn(0f, 1f)
+            val b = t1.coerceIn(a, 1f)
+            val tlX = lineQuad.x0 + (lineQuad.x1 - lineQuad.x0) * a
+            val tlY = lineQuad.y0 + (lineQuad.y1 - lineQuad.y0) * a
+            val trX = lineQuad.x0 + (lineQuad.x1 - lineQuad.x0) * b
+            val trY = lineQuad.y0 + (lineQuad.y1 - lineQuad.y0) * b
+            val blX = lineQuad.x3 + (lineQuad.x2 - lineQuad.x3) * a
+            val blY = lineQuad.y3 + (lineQuad.y2 - lineQuad.y3) * a
+            val brX = lineQuad.x3 + (lineQuad.x2 - lineQuad.x3) * b
+            val brY = lineQuad.y3 + (lineQuad.y2 - lineQuad.y3) * b
+            return FQuad(tlX, tlY, trX, trY, brX, brY, blX, blY)
+        }
+    }
+}
+
 /** Character cell equivalent to Flyme's `Lw91`. */
 data class RecChar(
     val lineIndex: Int,
@@ -32,6 +183,7 @@ data class RecChar(
     val text: String,
     val bounds: FRect,
     var selected: Boolean = false,
+    val quad: FQuad? = null,
 )
 
 /** Text line equivalent to Flyme's `Lx20`, carrying paragraph-end marker. */
@@ -42,6 +194,7 @@ data class RecLine(
     val bounds: FRect,
     val chars: List<RecChar>,
     val isParagraphEnd: Boolean,
+    val quad: FQuad? = null,
 )
 
 /** Hand/cursor position equivalent to Flyme's `Lw91$b`. */
@@ -67,6 +220,7 @@ data class RecEntity(
     val start: Int,
     val end: Int,
     val matchResult: SmartActionMatcher.MatchResult?,
+    val quad: FQuad? = null,
 )
 
 class ScreenRecDocument(
@@ -87,7 +241,21 @@ class ScreenRecDocument(
             for (i in rawLines.indices) {
                 val src = rawLines[i]
                 val lineText = src.text ?: continue
-                val lineRect = toFRect(src.box, src.polygon) ?: continue
+                var hintX = 0f
+                var hintY = 0f
+                if (src.chars.size >= 2) {
+                    val firstC = toFRect(src.chars.first().box, src.chars.first().polygon)
+                    val lastC = toFRect(src.chars.last().box, src.chars.last().polygon)
+                    if (firstC != null && lastC != null) {
+                        hintX = lastC.centerX - firstC.centerX
+                        hintY = lastC.centerY - firstC.centerY
+                    }
+                }
+                val lineQuad = FQuad.fromCoords(src.polygon, hintX, hintY)
+                    ?: FQuad.fromCoords(src.box, hintX, hintY)
+                val lineRect = lineQuad?.boundingRect() ?: toFRect(src.box, src.polygon) ?: continue
+                val lineUx = if (lineQuad != null && lineQuad.length > 0.001f) (lineQuad.x1 - lineQuad.x0) else hintX
+                val lineUy = if (lineQuad != null && lineQuad.length > 0.001f) (lineQuad.y1 - lineQuad.y0) else hintY
                 val nextPara = if (i + 1 < rawLines.size) rawLines[i + 1].paragraphIndex else -1
                 val isParaEnd = (i == rawLines.lastIndex) || (nextPara != src.paragraphIndex)
 
@@ -96,21 +264,31 @@ class ScreenRecDocument(
                     var idx = 0
                     for (cb in src.chars) {
                         val cText = cb.text ?: continue
-                        val cRect = toFRect(cb.box, cb.polygon) ?: continue
-                        chars.add(RecChar(lines.size, idx++, cText, cRect))
+                        val cQuad = FQuad.fromCoords(cb.polygon, lineUx, lineUy)
+                            ?: FQuad.fromCoords(cb.box, lineUx, lineUy)
+                        val cRect = cQuad?.boundingRect() ?: toFRect(cb.box, cb.polygon) ?: continue
+                        chars.add(RecChar(lines.size, idx++, cText, cRect, quad = cQuad))
                     }
                 }
                 if (chars.isEmpty() && lineText.isNotEmpty()) {
-                    val step = lineRect.width / lineText.length.toFloat()
+                    val lenF = lineText.length.toFloat()
+                    val step = lineRect.width / lenF
                     for (ci in lineText.indices) {
-                        val cl = lineRect.left + ci * step
-                        val cr = if (ci == lineText.lastIndex) lineRect.right else cl + step
+                        val cQuad = lineQuad?.let { FQuad.sliceAlong(it, ci / lenF, (ci + 1) / lenF) }
+                        val cRect = if (cQuad != null) {
+                            cQuad.boundingRect()
+                        } else {
+                            val cl = lineRect.left + ci * step
+                            val cr = if (ci == lineText.lastIndex) lineRect.right else cl + step
+                            FRect(cl, lineRect.top, cr, lineRect.bottom)
+                        }
                         chars.add(
                             RecChar(
                                 lineIndex = lines.size,
                                 charIndex = ci,
                                 text = lineText[ci].toString(),
-                                bounds = FRect(cl, lineRect.top, cr, lineRect.bottom),
+                                bounds = cRect,
+                                quad = cQuad,
                             ),
                         )
                     }
@@ -124,6 +302,7 @@ class ScreenRecDocument(
                             bounds = lineRect,
                             chars = chars,
                             isParagraphEnd = isParaEnd,
+                            quad = lineQuad,
                         ),
                     )
                 }
@@ -132,17 +311,29 @@ class ScreenRecDocument(
             val entities = ArrayList<RecEntity>()
             val seen = HashSet<String>()
 
-            // 1. AICR built-in NER entities
+            // 1. AICR built-in NER entities (strictly filtered to actionable, non-noise spans)
             for (e in result.entities) {
                 val et = e.text?.trim().orEmpty()
-                if (et.isEmpty()) continue
-                val rect = toFRect(e.box, e.polygon)
-                    ?: lines.firstOrNull { it.lineIndex == e.lineId }?.bounds
-                    ?: continue
-                val key = "$et@${rect.left.toInt() / 8},${rect.top.toInt() / 8}"
-                if (seen.add(key)) {
-                    entities.add(RecEntity(et, rect, e.lineId, e.start, e.end, smartMatcher(et)))
+                if (et.isEmpty() || isUiNoiseEntityText(et)) continue
+                val match = smartMatcher(et) ?: continue
+                if (match.type == SmartActionMatcher.TYPE_SCHEDULE && isBareCommentDateNoise(et, et)) {
+                    continue
                 }
+                val hostLine = lines.firstOrNull { it.lineIndex == e.lineId }
+                val eQuad = FQuad.fromCoords(e.polygon) ?: FQuad.fromCoords(e.box)
+                val rect = eQuad?.boundingRect()
+                    ?: toFRect(e.box, e.polygon)
+                    ?: hostLine?.bounds
+                    ?: continue
+                if (hostLine != null) {
+                    if (!rectsOverlap(rect, hostLine.bounds)) continue
+                    if (rect.width > hostLine.bounds.width * 1.2f) continue
+                }
+                addEntityIfUnique(
+                    entities,
+                    seen,
+                    RecEntity(et, rect, e.lineId, e.start, e.end, match, eQuad ?: hostLine?.quad),
+                )
             }
 
             // 2. Per-line SmartActionMatcher check (links/phone/email/address/schedule)
@@ -155,10 +346,24 @@ class ScreenRecDocument(
                     SmartActionMatcher.matchSchedule(trimmed)
                 } ?: continue
                 val span = resolveEntitySpanBounds(line, match)
-                val key = "${span.first}@${span.second.left.toInt() / 8},${span.second.top.toInt() / 8}"
-                if (seen.add(key)) {
-                    entities.add(RecEntity(span.first, span.second, line.lineIndex, span.third.first, span.third.second, match))
+                if (match.type == SmartActionMatcher.TYPE_SCHEDULE &&
+                    isBareCommentDateNoise(trimmed, span.first)
+                ) {
+                    continue
                 }
+                addEntityIfUnique(
+                    entities,
+                    seen,
+                    RecEntity(
+                        text = span.first,
+                        bounds = span.second,
+                        lineIndex = line.lineIndex,
+                        start = span.third.first,
+                        end = span.third.second,
+                        matchResult = match,
+                        quad = span.fourth,
+                    ),
+                )
             }
             collectAdjacentScheduleEntities(lines, entities, seen)
 
@@ -210,9 +415,22 @@ class ScreenRecDocument(
                     if (match != null) {
                         val builtLine = lines[lineIdx]
                         val span = resolveEntitySpanBounds(builtLine, match)
-                        val key = "${span.first}@${span.second.left.toInt() / 8},${span.second.top.toInt() / 8}"
-                        if (seenEntities.add(key)) {
-                            entities.add(RecEntity(span.first, span.second, lineIdx, span.third.first, span.third.second, match))
+                        if (match.type != SmartActionMatcher.TYPE_SCHEDULE ||
+                            !isBareCommentDateNoise(text, span.first)
+                        ) {
+                            addEntityIfUnique(
+                                entities,
+                                seenEntities,
+                                RecEntity(
+                                    text = span.first,
+                                    bounds = span.second,
+                                    lineIndex = lineIdx,
+                                    start = span.third.first,
+                                    end = span.third.second,
+                                    matchResult = match,
+                                    quad = span.fourth,
+                                ),
+                            )
                         }
                     }
                 }
@@ -262,23 +480,66 @@ class ScreenRecDocument(
                     chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = li, charIndex = ci) },
                 )
             }
-            val mergedEntities = ArrayList<RecEntity>(ocrDoc.entities)
-            val seen = ocrDoc.entities.mapTo(HashSet()) {
-                "${it.text}@${it.bounds.left.toInt() / 8},${it.bounds.top.toInt() / 8}"
+            val mergedEntities = ArrayList<RecEntity>()
+            val seen = HashSet<String>()
+            for (oe in ocrDoc.entities) {
+                addEntityIfUnique(mergedEntities, seen, oe)
             }
             for (ve in viewDoc.entities) {
-                val key = "${ve.text}@${ve.bounds.left.toInt() / 8},${ve.bounds.top.toInt() / 8}"
-                if (seen.add(key)) {
-                    mergedEntities.add(ve)
-                }
+                addEntityIfUnique(mergedEntities, seen, ve)
             }
             collectAdjacentScheduleEntities(reindexed, mergedEntities, seen)
             return ScreenRecDocument(reindexed, mergedEntities)
         }
 
+        private fun addEntityIfUnique(
+            entities: MutableList<RecEntity>,
+            seen: MutableSet<String>,
+            candidate: RecEntity,
+        ): Boolean {
+            if (candidate.matchResult == null) return false
+            val key = "${candidate.text}@${candidate.bounds.left.toInt() / 8},${candidate.bounds.top.toInt() / 8}"
+            if (key in seen) return false
+            val duplicate = entities.any { existing ->
+                val minRatio = overlapMinRatio(existing.bounds, candidate.bounds)
+                if (minRatio >= 0.35f) {
+                    true
+                } else {
+                    val hMin = min(existing.bounds.height, candidate.bounds.height).coerceAtLeast(1f)
+                    val sameBand = abs(existing.bounds.centerY - candidate.bounds.centerY) < hMin * 0.6f
+                    val horizOv = min(existing.bounds.right, candidate.bounds.right) -
+                        max(existing.bounds.left, candidate.bounds.left)
+                    sameBand && horizOv > 0f
+                }
+            }
+            if (duplicate) return false
+            seen.add(key)
+            entities.add(candidate)
+            return true
+        }
+
+        private fun rectsOverlap(a: FRect, b: FRect): Boolean {
+            val l = max(a.left, b.left)
+            val t = max(a.top, b.top)
+            val r = min(a.right, b.right)
+            val bt = min(a.bottom, b.bottom)
+            return r > l && bt > t
+        }
+
+        private fun overlapMinRatio(a: FRect, b: FRect): Float {
+            val l = max(a.left, b.left)
+            val t = max(a.top, b.top)
+            val r = min(a.right, b.right)
+            val bt = min(a.bottom, b.bottom)
+            if (r <= l || bt <= t) return 0f
+            val inter = (r - l) * (bt - t)
+            val minArea = min(a.width * a.height, b.width * b.height).coerceAtLeast(1f)
+            return inter / minArea
+        }
+
         /**
-         * Pairs adjacent date + time lines (e.g. "今天" directly above "01:43") into a single
-         * SmartActionMatcher schedule entity matching ColorOS 17's "智能日程" detection.
+         * Pairs adjacent date-only + time lines (e.g. "今天" directly above "01:43") into a single
+         * SmartActionMatcher schedule entity anchored on the date line (never spanning two rows).
          */
         private fun collectAdjacentScheduleEntities(
             lines: List<RecLine>,
@@ -289,37 +550,37 @@ class ScreenRecDocument(
             for (i in 0 until lines.lastIndex) {
                 val first = lines[i]
                 val t1 = first.text.trim()
-                if (t1.isEmpty() || t1.length > 24) continue
+                if (t1.isEmpty() || t1.length > 20) continue
+                if (!SCHEDULE_DATE_ONLY_REGEX.containsMatchIn(t1)) continue
+                if (SCHEDULE_TIME_ONLY_REGEX.containsMatchIn(t1)) continue
                 val h1 = first.bounds.height.coerceAtLeast(1f)
                 for (j in i + 1 until min(lines.size, i + 4)) {
                     val second = lines[j]
                     val gapY = second.bounds.top - first.bounds.bottom
-                    if (gapY > h1 * 2.4f) break
-                    if (gapY < -h1 * 0.5f) continue
+                    if (gapY > h1 * 1.6f) break
+                    if (gapY < -h1 * 0.15f) continue
                     val horizOverlap = min(first.bounds.right, second.bounds.right) -
                         max(first.bounds.left, second.bounds.left)
-                    val horizGap = max(first.bounds.left - second.bounds.right, second.bounds.left - first.bounds.right)
-                    if (horizOverlap < -h1 && horizGap > h1 * 2.5f) continue
+                    if (horizOverlap <= 0f) continue
                     val t2 = second.text.trim()
-                    if (t2.isEmpty() || t2.length > 16) continue
+                    if (t2.isEmpty() || t2.length > 12) continue
+                    if (!SCHEDULE_TIME_ONLY_REGEX.containsMatchIn(t2)) continue
                     val combined = "$t1 $t2"
                     val match = SmartActionMatcher.matchSchedule(combined) ?: continue
-                    val rect = FRect(
-                        min(first.bounds.left, second.bounds.left),
-                        min(first.bounds.top, second.bounds.top),
-                        max(first.bounds.right, second.bounds.right),
-                        max(first.bounds.bottom, second.bounds.bottom),
+                    addEntityIfUnique(
+                        entities,
+                        seen,
+                        RecEntity(combined, first.bounds, first.lineIndex, 0, t1.length, match, first.quad),
                     )
-                    val key = "$combined@${rect.left.toInt() / 8},${rect.top.toInt() / 8}"
-                    if (seen.add(key)) {
-                        entities.add(RecEntity(combined, rect, first.lineIndex, 0, t1.length, match))
-                    }
                     break
                 }
             }
         }
 
         private val UI_NOISE_ENTITY_REGEX = Regex("""^(\u5c55\u5f00\s*\d+\s*\u6761\u56de\u590d.*|\u6536\u8d77.*\u56de\u590d.*|\d+[\u4e07\u5343\u767ekKmM+]*)$""")
+        private val SCHEDULE_DATE_ONLY_REGEX = Regex("""\u4eca\u5929|\u4eca\u65e5|\u660e\u5929|\u660e\u65e5|\u540e\u5929|\u5927\u540e\u5929|(?:\u4e0b|\u672c)?(?:\u5468|\u661f\u671f|\u793c\u62dc)[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?""")
+        private val SCHEDULE_TIME_ONLY_REGEX = Regex("""\d{1,2}\s*[:：]\s*\d{2}(?!\d)|\d{1,2}\s*[\u70b9\u65f6]""")
+        private val BARE_SLASH_DATE_REGEX = Regex("""^\d{1,2}\s*[\-/]\s*\d{1,2}$""")
         private val SCHEDULE_SPAN_REGEX = Regex("""(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*(?:\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?|[\-/]\s*\d{1,2})(?!\d)|(?:\u4eca\u5929|\u660e\u5929|\u540e\u5929|\u5927\u540e\u5929|\u5468[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\u661f\u671f[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\d{1,2}:\d{2})""")
 
         private fun isUiNoiseEntityText(text: String): Boolean {
@@ -327,10 +588,27 @@ class ScreenRecDocument(
             return t.isEmpty() || UI_NOISE_ENTITY_REGEX.matches(t)
         }
 
+        private fun isBareCommentDateNoise(rawLineText: String, spanText: String): Boolean {
+            val span = spanText.trim()
+            if (BARE_SLASH_DATE_REGEX.matches(span)) {
+                val hasTimeOnLine = SCHEDULE_TIME_ONLY_REGEX.containsMatchIn(rawLineText)
+                val hasChineseDate = rawLineText.contains('月') || rawLineText.contains('年')
+                if (!hasTimeOnLine && !hasChineseDate) return true
+            }
+            return false
+        }
+
+        private data class EntitySpan(
+            val first: String,
+            val second: FRect,
+            val third: Pair<Int, Int>,
+            val fourth: FQuad?,
+        )
+
         private fun resolveEntitySpanBounds(
             line: RecLine,
             match: SmartActionMatcher.MatchResult,
-        ): Triple<String, FRect, Pair<Int, Int>> {
+        ): EntitySpan {
             val raw = line.text
             if (match.type == SmartActionMatcher.TYPE_SCHEDULE) {
                 val m = SCHEDULE_SPAN_REGEX.find(raw)
@@ -338,10 +616,17 @@ class ScreenRecDocument(
                     val s = m.range.first
                     val e = m.range.last + 1
                     val rect = sliceLineBounds(line, s, e)
-                    return Triple(raw.substring(s, e), rect, s to e)
+                    val quad = sliceLineQuad(line, s, e)
+                    return EntitySpan(raw.substring(s, e), rect, s to e, quad)
                 }
             }
-            return Triple(raw.trim(), line.bounds, 0 to raw.trim().length)
+            return EntitySpan(raw.trim(), line.bounds, 0 to raw.trim().length, line.quad)
+        }
+
+        private fun sliceLineQuad(line: RecLine, start: Int, end: Int): FQuad? {
+            val lq = line.quad ?: return null
+            val len = line.text.length.coerceAtLeast(1).toFloat()
+            return FQuad.sliceAlong(lq, start / len, end / len)
         }
 
         private fun sliceLineBounds(line: RecLine, start: Int, end: Int): FRect {
@@ -574,9 +859,17 @@ class FlymeSelectionEngine(
             val padX = max(4f, line.bounds.height * 0.2f)
             if (!line.bounds.contains(x, y, padX, padY)) continue
             for (ch in line.chars) {
-                if (ch.bounds.contains(x, y, padX * 0.6f, padY)) {
-                    val dx = x - ch.bounds.centerX
-                    val dy = y - ch.bounds.centerY
+                val cq = ch.quad
+                val hit = if (cq != null && cq.isRotated) {
+                    cq.contains(x, y, padX * 0.6f, padY)
+                } else {
+                    ch.bounds.contains(x, y, padX * 0.6f, padY)
+                }
+                if (hit) {
+                    val cx = if (cq != null && cq.isRotated) cq.centerX else ch.bounds.centerX
+                    val cy = if (cq != null && cq.isRotated) cq.centerY else ch.bounds.centerY
+                    val dx = x - cx
+                    val dy = y - cy
                     val d = dx * dx + dy * dy
                     if (d < bestDist) {
                         bestDist = d

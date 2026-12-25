@@ -34,6 +34,16 @@ object ScreenCaptureSessionStore {
     private val liveMetas = ConcurrentHashMap<String, ConcurrentHashMap<Int, LivePhotoMeta>>()
     private val liveMetaListeners = ConcurrentHashMap<String, (LivePhotoMeta) -> Unit>()
     private val pendingTimeouts = ConcurrentHashMap<String, Runnable>()
+    @Volatile private var blurredWallpaper: Bitmap? = null
+
+    @JvmStatic
+    fun setBlurredWallpaper(bmp: Bitmap?) {
+        if (bmp != null && !bmp.isRecycled) {
+            blurredWallpaper = bmp
+        }
+    }
+
+    fun getBlurredWallpaper(): Bitmap? = blurredWallpaper?.takeIf { !it.isRecycled }
 
     data class ViewTextLine(
         val text: String,

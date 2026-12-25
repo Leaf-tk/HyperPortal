@@ -115,6 +115,10 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_NAV_LONG_PRESS = false
     const val KEY_SCREENREC_NAV_DOUBLE_CLICK = "screenrec_nav_double_click"
     const val DEFAULT_SCREENREC_NAV_DOUBLE_CLICK = false
+    const val KEY_SCREENREC_OCR_ENGINE = "screenrec_ocr_engine"
+    const val OCR_ENGINE_MLKIT = "mlkit"
+    const val OCR_ENGINE_AICR = "aicr"
+    const val DEFAULT_SCREENREC_OCR_ENGINE = OCR_ENGINE_MLKIT
 
     const val KEY_BIGBANG_STYLE = "bigbang_style"
     const val BIGBANG_STYLE_GLASS = "glass"
@@ -552,6 +556,21 @@ object HyperPortalPreferences {
             putBoolean(KEY_SCREENREC_NAV_DOUBLE_CLICK, enabled)
         }
         notifyChanged(context)
+    }
+
+    @JvmStatic
+    fun normalizeScreenRecOcrEngine(raw: String?): String =
+        if (raw == OCR_ENGINE_AICR) OCR_ENGINE_AICR else OCR_ENGINE_MLKIT
+
+    fun getScreenRecOcrEngine(context: Context): String =
+        normalizeScreenRecOcrEngine(
+            getPrefs(context).getString(KEY_SCREENREC_OCR_ENGINE, DEFAULT_SCREENREC_OCR_ENGINE),
+        )
+
+    fun setScreenRecOcrEngine(context: Context, engine: String) {
+        getPrefs(context).edit {
+            putString(KEY_SCREENREC_OCR_ENGINE, normalizeScreenRecOcrEngine(engine))
+        }
     }
 
     fun getExpandEdgeScrollRange(context: Context): Boolean =

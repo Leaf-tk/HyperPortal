@@ -25,7 +25,8 @@ import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.Toast
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
-import com.github.leaf.hyperportal.ocr.AicrOcrClient
+import com.github.leaf.hyperportal.ocr.OcrEngineRouter
+import com.github.leaf.hyperportal.ocr.OcrRequest
 import com.github.leaf.hyperportal.smart.AndroidSmartPackageProbe
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import com.github.leaf.hyperportal.smart.SmartRuleStore
@@ -53,7 +54,7 @@ class ScreenRecognitionActivity : Activity() {
 
     private var sessionToken: String? = null
     private var frozenBitmap: Bitmap? = null
-    private var ocrRequest: AicrOcrClient.Request? = null
+    private var ocrRequest: OcrRequest? = null
     private var lastAnchor: RectF? = null
     private var activeImageRect: RectF? = null
     private var activeImageIndex: Int = -1
@@ -322,8 +323,8 @@ class ScreenRecognitionActivity : Activity() {
             }
         }
 
-        // Stage 2: Parallel AICR V2 OCR (downsampled to <= 1920px long edge, coords mapped back 1:1)
-        ocrRequest = AicrOcrClient.recognizeForScreenRec(
+        // Stage 2: Parallel OCR (ML Kit v2 offline by default, or AICR V2; downsampled to <= 1920px long edge, coords mapped back 1:1)
+        ocrRequest = OcrEngineRouter.recognizeForScreenRec(
             applicationContext,
             bitmap,
             ScreenRecognitionContract.OCR_MAX_EDGE_PX,

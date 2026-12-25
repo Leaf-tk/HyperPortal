@@ -148,6 +148,8 @@ dependencies {
     implementation(libs.miuix.blur.android)
     implementation(libs.miuix.glass.android)
     implementation(libs.zxing.core)
+    implementation(libs.mlkit.text.recognition.japanese)
+    implementation(libs.mlkit.text.recognition.korean)
 
     testImplementation(libs.junit)
 }

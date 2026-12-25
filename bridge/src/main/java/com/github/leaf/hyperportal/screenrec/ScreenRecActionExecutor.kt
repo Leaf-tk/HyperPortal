@@ -21,7 +21,7 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.widget.Toast
 import com.github.leaf.hyperportal.bigbang.BigBangContract
-import com.github.leaf.hyperportal.ocr.AicrOcrClient
+import com.github.leaf.hyperportal.ocr.OcrEngineRouter
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import com.github.leaf.hyperportal.util.PortalLog
 import java.io.File
@@ -711,7 +711,7 @@ object ScreenRecActionExecutor {
         cropped: Bitmap,
         onResult: (String?, Exception?) -> Unit,
     ) {
-        AicrOcrClient.recognize(context, cropped) { text, error ->
+        OcrEngineRouter.recognize(context, cropped) { text, error ->
             if (!cropped.isRecycled) cropped.recycle()
             onResult(text, error)
         }

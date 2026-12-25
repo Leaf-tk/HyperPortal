@@ -10,7 +10,6 @@ junit = "4.13.2"
 kotlinxCoroutines = "1.11.0"
 miuix = "0.9.5-rc06"
 zxing = "3.5.3"
-mlkitText = "16.0.1"
 
 [libraries]
 libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" }
@@ -27,8 +26,6 @@ miuix-icons-symbol-android = { module = "top.yukonga.miuix.kmp:miuix-icons-symbo
 miuix-preference-android = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
 miuix-ui-android = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
-mlkit-text-recognition-japanese = { module = "com.google.mlkit:text-recognition-japanese", version.ref = "mlkitText" }
-mlkit-text-recognition-korean = { module = "com.google.mlkit:text-recognition-korean", version.ref = "mlkitText" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -173,7 +173,7 @@ public final class AicrOcrClient {
         return request;
     }
 
-    public static final class Request implements OcrRequest {
+    public static final class Request {
         private final Context context;
         private final Bitmap bitmap;
         private final ResultCallback callback;

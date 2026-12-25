@@ -30,10 +30,8 @@ import com.github.leaf.hyperportal.screenrec.ScreenRecognitionShortcutHelper
 import com.github.leaf.hyperportal.screenrec.ScreenRecognitionTriggerActivity
 import com.github.leaf.hyperportal.ui.component.PortalPageScaffold
 import com.github.leaf.hyperportal.ui.component.nextBlock
-import com.github.leaf.hyperportal.util.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -44,10 +42,6 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 @Composable
 fun ScreenRecPage(bottomPadding: Dp) {
     val context = LocalContext.current
-    val pageBackdrop = LocalPageBackdrop.current
-    var ocrEngine by remember {
-        mutableStateOf(HyperPortalPreferences.getScreenRecOcrEngine(context))
-    }
     var outerBlurEnabled by remember {
         mutableStateOf(HyperPortalPreferences.getScreenRecOuterBlurEnabled(context))
     }
@@ -77,7 +71,6 @@ fun ScreenRecPage(bottomPadding: Dp) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                ocrEngine = HyperPortalPreferences.getScreenRecOcrEngine(context)
                 outerBlurEnabled = HyperPortalPreferences.getScreenRecOuterBlurEnabled(context)
                 triggerHapticEnabled = HyperPortalPreferences.getScreenRecTriggerHaptic(context)
                 screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
@@ -190,34 +183,6 @@ fun ScreenRecPage(bottomPadding: Dp) {
                                 context.startActivity(Intent(Settings.ACTION_SETTINGS))
                             }
                         }
-                    },
-                )
-            }
-        }
-
-        item(key = "title_screen_rec_engine") {
-            SmallTitle(text = "识别引擎")
-        }
-        item(key = "card_screen_rec_engine") {
-            Card(modifier = Modifier.nextBlock()) {
-                GlassDropdownPreference(
-                    title = "OCR 文字识别引擎",
-                    summary = if (ocrEngine == HyperPortalPreferences.OCR_ENGINE_AICR) {
-                        "小米 AICR（系统引擎，主要支持中 / 英）"
-                    } else {
-                        "Google ML Kit（内置离线，支持中 / 日 / 韩 / 英）"
-                    },
-                    items = listOf("Google ML Kit（内置离线）", "小米 AICR（系统引擎）"),
-                    selectedIndex = if (ocrEngine == HyperPortalPreferences.OCR_ENGINE_AICR) 1 else 0,
-                    backdrop = pageBackdrop,
-                    onSelectedIndexChange = { index ->
-                        val nextEngine = if (index == 1) {
-                            HyperPortalPreferences.OCR_ENGINE_AICR
-                        } else {
-                            HyperPortalPreferences.OCR_ENGINE_MLKIT
-                        }
-                        ocrEngine = nextEngine
-                        HyperPortalPreferences.setScreenRecOcrEngine(context, nextEngine)
                     },
                 )
             }

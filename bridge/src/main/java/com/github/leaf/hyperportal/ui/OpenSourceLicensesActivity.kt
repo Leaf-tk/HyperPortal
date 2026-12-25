@@ -97,14 +97,6 @@ private val OpenSourceEntries = listOf(
         url = "https://github.com/Kotlin/kotlinx.coroutines",
     ),
     OpenSourceEntry(
-        id = "mlkit-text-recognition",
-        name = "Google ML Kit Text Recognition v2",
-        versionOrScope = "com.google.mlkit:text-recognition-japanese, text-recognition-korean · 16.0.1",
-        license = "Google APIs Terms of Service / Apache License 2.0 (SDK)",
-        description = "内置离线多语种文字识别引擎（中 / 日 / 韩 / 拉丁单次推理）",
-        url = "https://developers.google.com/ml-kit/vision/text-recognition/v2",
-    ),
-    OpenSourceEntry(
         id = "zxing",
         name = "ZXing (Zebra Crossing)",
         versionOrScope = "com.google.zxing:core · 3.5.3",

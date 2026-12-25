@@ -64,6 +64,7 @@ class ScreenRecognitionActivity : Activity() {
     private var autoPrefetchedLive = false
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var viewDoc: ScreenRecDocument = ScreenRecDocument.empty()
+    private var ocrDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var ocrFinished = false
     private var qrFinished = false
     private var viewSnapReceived = false
@@ -302,10 +303,22 @@ class ScreenRecognitionActivity : Activity() {
                     if (isDestroyed || isFinishing) return@post
                     viewSnapReceived = true
                     viewDoc = doc
-                    if (!ocrFinished && !canvasView.hasSelection() && doc.lines.isNotEmpty()) {
-                        ocrLineCount = doc.lines.size
-                        canvasView.setDocument(doc)
-                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(doc))
+                    val merged = if (ocrFinished) {
+                        ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
+                    } else {
+                        doc
+                    }
+                    PortalLog.i(
+                        TAG,
+                        "stage1 view=${doc.lines.size} imgs=${imgs.size} ocrDone=$ocrFinished merged=${merged.lines.size}",
+                    )
+                    if (!canvasView.hasSelection() && merged.lines.isNotEmpty()) {
+                        ocrLineCount = merged.lines.size
+                        canvasView.setDocument(merged)
+                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(merged))
+                    } else if (ocrLineCount == 0 && merged.lines.isNotEmpty()) {
+                        ocrLineCount = merged.lines.size
+                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(merged))
                     }
                     if (imgs.isNotEmpty()) {
                         imgCount = imgs.size
@@ -331,7 +344,7 @@ class ScreenRecognitionActivity : Activity() {
             if (isDestroyed || isFinishing) return@recognizeForScreenRec
             ocrFinished = true
             bgExecutor.execute {
-                val ocrDoc = if (result != null && result.lines.isNotEmpty()) {
+                val builtOcrDoc = if (result != null && result.lines.isNotEmpty()) {
                     val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
                         SmartActionMatcher.match(text, smartRules, packageProbe)
                     }
@@ -354,9 +367,14 @@ class ScreenRecognitionActivity : Activity() {
                     }
                     ScreenRecDocument.empty()
                 }
-                val mergedDoc = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
+                    ocrDoc = builtOcrDoc
+                    val mergedDoc = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
+                    PortalLog.i(
+                        TAG,
+                        "stage2 view=${viewDoc.lines.size} ocr=${ocrDoc.lines.size} merged=${mergedDoc.lines.size}",
+                    )
                     // Never clobber an active Stage-1 user selection mid-swipe.
                     if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
                         ocrLineCount = mergedDoc.lines.size

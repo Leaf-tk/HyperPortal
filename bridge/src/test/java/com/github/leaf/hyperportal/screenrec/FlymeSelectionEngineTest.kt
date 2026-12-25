@@ -155,24 +155,75 @@ class FlymeSelectionEngineTest {
     }
 
     @Test
-    fun buildFromViewLinesAndMergeWithOcrDeduplicatesOverlap() {
+    fun mergeViewAndOcrPrefersViewTextOverOverlappingOcrAndKeepsNonOverlappingOcr() {
+        val scheduleMatcher: (String) -> SmartActionMatcher.MatchResult? = { text ->
+            SmartActionMatcher.matchSchedule(text)
+        }
         val viewDoc = ScreenRecDocument.buildFromViewLines(
             listOf(
-                ScreenCaptureSessionStore.ViewTextLine("我在写网页", FRect(10f, 100f, 160f, 140f), 0),
-                ScreenCaptureSessionStore.ViewTextLine("仅View文本", FRect(10f, 200f, 180f, 240f), 1),
+                ScreenCaptureSessionStore.ViewTextLine("日本語テスト", FRect(10f, 100f, 250f, 140f), 0),
+                ScreenCaptureSessionStore.ViewTextLine("05-02 山东 回复", FRect(10f, 200f, 310f, 240f), 1),
+                ScreenCaptureSessionStore.ViewTextLine("明天 09:30", FRect(10f, 300f, 220f, 340f), 2),
             ),
-        ) { null }
-        assertEquals(2, viewDoc.lines.size)
-        assertEquals(5, viewDoc.lines[0].chars.size)
+            scheduleMatcher,
+        )
+        assertEquals(3, viewDoc.lines.size)
+        assertEquals(1, viewDoc.entities.size)
 
-        val ocrDoc = ScreenRecDocument(
-            lines = listOf(makeLine(0, 0, "我在写网页", 102f, 138f, true, charWidth = 30f)),
-            entities = emptyList(),
+        val ocrDoc = ScreenRecDocument.buildFromOcr(
+            AicrOcrResult(
+                "日本语测式\n05-02\n山东\n回复\n图内文字\n明天 09:30",
+                listOf(
+                    // Overlaps JP View line -> must be dropped so exact View text wins.
+                    AicrOcrResult.Line("日本语测式", null, floatArrayOf(12f, 102f, 248f, 138f), 0, 0, 0.9f, emptyList()),
+                    // Split OCR fragments overlapping wide View line -> must all be dropped.
+                    AicrOcrResult.Line("05-02", null, floatArrayOf(12f, 202f, 95f, 238f), 1, 1, 0.9f, emptyList()),
+                    AicrOcrResult.Line("山东", null, floatArrayOf(115f, 202f, 185f, 238f), 2, 1, 0.9f, emptyList()),
+                    AicrOcrResult.Line("回复", null, floatArrayOf(210f, 202f, 295f, 238f), 3, 1, 0.9f, emptyList()),
+                    // Non-overlapping OCR line inside an image -> must be preserved!
+                    AicrOcrResult.Line("图内文字", null, floatArrayOf(10f, 500f, 180f, 540f), 4, 2, 0.95f, emptyList()),
+                    // Overlapping schedule line -> must NOT duplicate entity.
+                    AicrOcrResult.Line("明天 09:30", null, floatArrayOf(14f, 302f, 218f, 338f), 5, 3, 0.95f, emptyList()),
+                ),
+            ),
+            scheduleMatcher,
         )
         val merged = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
-        assertEquals(2, merged.lines.size)
-        assertEquals("我在写网页", merged.lines[0].text)
-        assertEquals("仅View文本", merged.lines[1].text)
+        assertEquals(listOf("日本語テスト", "05-02 山东 回复", "明天 09:30", "图内文字"), merged.lines.map { it.text })
+        assertEquals(1, merged.entities.size)
+        assertEquals("明天", merged.entities[0].text)
+        assertEquals(viewDoc.entities[0].bounds, merged.entities[0].bounds)
+    }
+
+    @Test
+    fun buildFromViewLinesUsesProportionalCharXsWhenProvided() {
+        val proportionalDoc = ScreenRecDocument.buildFromViewLines(
+            listOf(
+                ScreenCaptureSessionStore.ViewTextLine(
+                    text = "i评",
+                    bounds = FRect(100f, 50f, 160f, 90f),
+                    paragraphIndex = 0,
+                    charXs = floatArrayOf(100f, 112f, 160f),
+                ),
+                ScreenCaptureSessionStore.ViewTextLine(
+                    text = "AB",
+                    bounds = FRect(100f, 120f, 160f, 160f),
+                    paragraphIndex = 1,
+                    charXs = null,
+                ),
+            ),
+        ) { null }
+        assertEquals(2, proportionalDoc.lines.size)
+        // Narrow 'i' (12px) vs wide '评' (48px)
+        assertEquals(100f, proportionalDoc.lines[0].chars[0].bounds.left, 0.01f)
+        assertEquals(112f, proportionalDoc.lines[0].chars[0].bounds.right, 0.01f)
+        assertEquals(112f, proportionalDoc.lines[0].chars[1].bounds.left, 0.01f)
+        assertEquals(160f, proportionalDoc.lines[0].chars[1].bounds.right, 0.01f)
+        // Fallback uniform split when charXs == null
+        assertEquals(100f, proportionalDoc.lines[1].chars[0].bounds.left, 0.01f)
+        assertEquals(130f, proportionalDoc.lines[1].chars[0].bounds.right, 0.01f)
+        assertEquals(130f, proportionalDoc.lines[1].chars[1].bounds.left, 0.01f)
+        assertEquals(160f, proportionalDoc.lines[1].chars[1].bounds.right, 0.01f)
     }
 
     @Test

@@ -31,6 +31,7 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -219,10 +220,21 @@ public class PortalFileProvider extends ContentProvider {
         ArrayList<String> rawLines = extras.getStringArrayList(ScreenRecognitionContract.EXTRA_VIEW_TEXT_LINES);
         float[] rawTextRects = extras.getFloatArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_RECTS);
         int[] rawParas = extras.getIntArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_PARAS);
+        int[] rawCharCounts = extras.getIntArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_CHAR_COUNTS);
+        float[] rawCharXs = extras.getFloatArray(ScreenRecognitionContract.EXTRA_VIEW_TEXT_CHAR_XS);
         ArrayList<ScreenCaptureSessionStore.ViewTextLine> textLines = new ArrayList<>();
         if (rawLines != null && rawTextRects != null) {
             int n = Math.min(rawLines.size(), rawTextRects.length / 4);
+            int xsOffset = 0;
             for (int i = 0; i < n; i++) {
+                float[] charXs = null;
+                if (rawCharCounts != null && i < rawCharCounts.length && rawCharCounts[i] > 0) {
+                    int edgesLen = rawCharCounts[i] + 1;
+                    if (rawCharXs != null && xsOffset + edgesLen <= rawCharXs.length) {
+                        charXs = Arrays.copyOfRange(rawCharXs, xsOffset, xsOffset + edgesLen);
+                    }
+                    xsOffset += edgesLen;
+                }
                 String line = rawLines.get(i);
                 if (line == null || line.isEmpty()) continue;
                 float l = rawTextRects[i * 4];
@@ -231,7 +243,7 @@ public class PortalFileProvider extends ContentProvider {
                 float b = rawTextRects[i * 4 + 3];
                 if (r > l && b > t) {
                     int para = (rawParas != null && i < rawParas.length) ? rawParas[i] : i;
-                    textLines.add(new ScreenCaptureSessionStore.ViewTextLine(line, new FRect(l, t, r, b), para));
+                    textLines.add(new ScreenCaptureSessionStore.ViewTextLine(line, new FRect(l, t, r, b), para, charXs));
                 }
             }
         }

@@ -49,6 +49,7 @@ object ScreenCaptureSessionStore {
         val text: String,
         val bounds: FRect,
         val paragraphIndex: Int,
+        val charXs: FloatArray? = null,
     )
 
     data class ViewSnapshot(

@@ -9,10 +9,13 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Picture;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.RegionIterator;
+import android.graphics.RenderNode;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.BitmapDrawable;
@@ -90,13 +93,13 @@ final class ScreenRecViewCollector {
     private static final int MAX_OCCLUDERS = 220;
     private static final float OCCLUSION_DROP_RATIO = 0.45f;
     private static final int MAX_VISITED_VIEWS = 1400;
-    private static final int MAX_TEXT_LINES = 180;
+    private static final int MAX_TEXT_LINES = 220;
     private static final int MAX_IMAGE_CANDIDATES = 64;
     private static final int MAX_OUTPUT_IMAGES = 16;
     private static final int MIN_IMAGE_SIZE_PX = 130;
     private static final int SMALL_ICON_THRESHOLD_PX = 220;
     private static final int MAX_SKIP_LOGS = 40;
-    private static final long MAX_SCAN_DURATION_MS = 80L;
+    private static final long MAX_SCAN_DURATION_MS = 140L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService DELIVER_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -117,11 +120,10 @@ final class ScreenRecViewCollector {
             "blurview", "blurred"
     };
 
-    /** Keywords on leaf custom views that must skip the bitmap Canvas probe. */
-    private static final String[] PROBE_SKIP_KEYWORDS = {
-            "blur", "header", "bar", "pinned", "context", "enter", "avatar",
-            "title", "tab", "nav", "panel", "decor", "background", "shadow",
-            "scrim", "frame", "container"
+    /** Keywords on leaf custom views that must skip text Canvas probing. */
+    private static final String[] TEXT_PROBE_SKIP_KEYWORDS = {
+            "blur", "scrim", "shadow", "divider", "spacer", "ripple",
+            "lottie", "pag", "svga", "webview", "surface", "texture"
     };
 
     /** Bar-like chrome containers; only matched when bar-sized so full-screen wrappers aren't poisoned. */
@@ -559,6 +561,17 @@ final class ScreenRecViewCollector {
                 ArrayList<String> lines = new ArrayList<>(texts.size());
                 float[] rects = new float[texts.size() * 4];
                 int[] paras = new int[texts.size()];
+                boolean hasAnyCharXs = false;
+                int totalEdges = 0;
+                for (TextEntry e : texts) {
+                    if (e.charXs != null && e.charXs.length == e.text.length() + 1) {
+                        hasAnyCharXs = true;
+                        totalEdges += e.charXs.length;
+                    }
+                }
+                int[] charCounts = hasAnyCharXs ? new int[texts.size()] : null;
+                float[] charXsFlat = hasAnyCharXs ? new float[totalEdges] : null;
+                int xsCursor = 0;
                 for (int i = 0; i < texts.size(); i++) {
                     TextEntry e = texts.get(i);
                     lines.add(e.text);
@@ -567,10 +580,23 @@ final class ScreenRecViewCollector {
                     rects[i * 4 + 2] = e.rect.right;
                     rects[i * 4 + 3] = e.rect.bottom;
                     paras[i] = e.paraIndex;
+                    if (hasAnyCharXs) {
+                        if (e.charXs != null && e.charXs.length == e.text.length() + 1) {
+                            charCounts[i] = e.text.length();
+                            System.arraycopy(e.charXs, 0, charXsFlat, xsCursor, e.charXs.length);
+                            xsCursor += e.charXs.length;
+                        } else {
+                            charCounts[i] = 0;
+                        }
+                    }
                 }
                 bundle.putStringArrayList("view_text_lines", lines);
                 bundle.putFloatArray("view_text_rects", rects);
                 bundle.putIntArray("view_text_paras", paras);
+                if (hasAnyCharXs) {
+                    bundle.putIntArray("view_text_char_counts", charCounts);
+                    bundle.putFloatArray("view_text_char_xs", charXsFlat);
+                }
             }
             if (!images.isEmpty()) {
                 int[] imgRects = new int[images.size() * 4];
@@ -874,6 +900,12 @@ final class ScreenRecViewCollector {
 
         // 4. ViewGroup recursion (also penetrates Compose AndroidViewsHandler)
         if (view instanceof ViewGroup) {
+            if (clsName.contains("AndroidComposeView") && state.texts.size() < MAX_TEXT_LINES) {
+                try {
+                    probeCanvasTextOnly(view, left, top, state);
+                } catch (Throwable ignored) {
+                }
+            }
             ViewGroup vg = (ViewGroup) view;
             int count = vg.getChildCount();
             for (int i = 0; i < count; i++) {
@@ -885,15 +917,22 @@ final class ScreenRecViewCollector {
             return;
         }
 
-        // 5. Leaf custom-drawn view: lightweight Flyme FindContentCanvas bitmap probe
+        // 5. Leaf custom-drawn view: unified Flyme-style Canvas probe for text + images
+        if (view instanceof TextureView || view instanceof SurfaceView
+                || clsName.contains("WebView") || isBackgroundBlurDrawable(view.getBackground())) {
+            return;
+        }
         int bandMarginPx = Math.round(76f * state.density);
         boolean inBarBand = bottom <= state.safeTop + bandMarginPx || top >= state.safeBottom - bandMarginPx;
-        if (!chromeHere && !inBarBand && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
+        boolean wantImages = !chromeHere && !inBarBand && vw >= MIN_IMAGE_SIZE_PX && vh >= MIN_IMAGE_SIZE_PX
                 && state.images.size() < MAX_IMAGE_CANDIDATES
                 && !isBlacklistedImageName(clsName, idName, vw, vh)
-                && !isProbeSkippedName(clsName, idName)
-                && !isBackgroundBlurDrawable(view.getBackground())) {
-            tryCanvasBitmapProbe(view, clsName, left, top, state);
+                && !isProbeSkippedName(clsName, idName);
+        boolean wantText = state.texts.size() < MAX_TEXT_LINES
+                && vw >= 16 && vh >= 12
+                && !isTextProbeSkippedName(clsName, idName);
+        if (wantImages || wantText) {
+            probeLeafViewCanvas(view, clsName, left, top, wantText, wantImages, state);
         }
     }
 
@@ -924,7 +963,8 @@ final class ScreenRecViewCollector {
             }
             Rect r = clipToSafe(rawRect, state);
             if (r != null && state.dedupText(trimmed, r)) {
-                state.texts.add(new TextEntry(trimmed, new RectF(r), state.nextPara++, state.currentOrder, tv));
+                float[] charXs = computeCharXs(trimmed, tv.getPaint(), r.left, r.right);
+                state.texts.add(new TextEntry(trimmed, new RectF(r), state.nextPara++, state.currentOrder, tv, charXs));
             }
             return;
         }
@@ -974,7 +1014,8 @@ final class ScreenRecViewCollector {
                     && state.dedupText(lineStr, clipped)) {
                 int paraId = (e < full.length() && full.charAt(Math.max(0, e - 1)) == '\n')
                         ? state.nextPara++ : basePara;
-                state.texts.add(new TextEntry(lineStr, new RectF(clipped), paraId, state.currentOrder, tv));
+                float[] charXs = computeCharXs(lineStr, tv.getPaint(), clipped.left, clipped.right);
+                state.texts.add(new TextEntry(lineStr, new RectF(clipped), paraId, state.currentOrder, tv, charXs));
             }
         }
     }
@@ -1007,35 +1048,42 @@ final class ScreenRecViewCollector {
         } catch (Throwable ignored) {
         }
 
-        // 2. Telegram message text layout (skip caption if empty)
-        try {
-            if (state.texts.size() < MAX_TEXT_LINES) {
-                CharSequence msgText = findTelegramMessageText(cell);
-                if (msgText != null && msgText.length() > 0) {
-                    float tx = floatFieldOf(cell, "textX");
-                    float ty = floatFieldOf(cell, "textY");
-                    float tw = floatFieldOf(cell, "textLayoutWidth");
-                    float th = floatFieldOf(cell, "textLayoutHeight");
-                    if (tw > 8f && th > 8f) {
-                        Rect cellVis = new Rect();
-                        if (cell.getGlobalVisibleRect(cellVis)) {
-                            Rect rawText = new Rect(
-                                    Math.round(viewLeft + tx),
-                                    Math.round(viewTop + ty),
-                                    Math.round(viewLeft + tx + tw),
-                                    Math.round(viewTop + ty + th));
-                            if (rawText.intersect(cellVis)) {
-                                Rect r = clipToSafe(rawText, state);
-                                String s = msgText.toString().trim();
-                                if (r != null && !s.isEmpty() && !s.contains("\n") && state.dedupText(s, r)) {
-                                    state.texts.add(new TextEntry(s, new RectF(r), state.nextPara++, state.currentOrder, cell));
+        // 2. Telegram message text: Canvas drawText/drawTextRun probe captures multi-line
+        //    StaticLayout & timestamps cleanly; fall back to currentMessageObject if empty.
+        int beforeTexts = state.texts.size();
+        if (state.texts.size() < MAX_TEXT_LINES) {
+            probeCanvasTextOnly(cell, viewLeft, viewTop, state);
+        }
+        if (state.texts.size() == beforeTexts) {
+            try {
+                if (state.texts.size() < MAX_TEXT_LINES) {
+                    CharSequence msgText = findTelegramMessageText(cell);
+                    if (msgText != null && msgText.length() > 0) {
+                        float tx = floatFieldOf(cell, "textX");
+                        float ty = floatFieldOf(cell, "textY");
+                        float tw = floatFieldOf(cell, "textLayoutWidth");
+                        float th = floatFieldOf(cell, "textLayoutHeight");
+                        if (tw > 8f && th > 8f) {
+                            Rect cellVis = new Rect();
+                            if (cell.getGlobalVisibleRect(cellVis)) {
+                                Rect rawText = new Rect(
+                                        Math.round(viewLeft + tx),
+                                        Math.round(viewTop + ty),
+                                        Math.round(viewLeft + tx + tw),
+                                        Math.round(viewTop + ty + th));
+                                if (rawText.intersect(cellVis)) {
+                                    Rect r = clipToSafe(rawText, state);
+                                    String s = msgText.toString().trim();
+                                    if (r != null && !s.isEmpty() && state.dedupText(s, r)) {
+                                        state.texts.add(new TextEntry(s, new RectF(r), state.nextPara++, state.currentOrder, cell, null));
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
     }
 
@@ -1292,24 +1340,252 @@ final class ScreenRecViewCollector {
         return new Rect(left, top, left + vw, top + vh);
     }
 
-    private static void tryCanvasBitmapProbe(View view, String clsName, int left, int top, CollectorState state) {
-        CaptureImageCanvas probe = new CaptureImageCanvas(view.getWidth(), view.getHeight());
+    private static void probeCanvasTextOnly(View view, int left, int top, CollectorState state) {
+        if (view == null || state.texts.size() >= MAX_TEXT_LINES) return;
+        CaptureContentCanvas probe = new CaptureContentCanvas(view.getWidth(), view.getHeight(), true, false);
         try {
             view.draw(probe);
         } catch (Throwable ignored) {
             return;
         }
-        for (Rect localRect : probe.rects) {
-            Rect screenRect = new Rect(
-                    left + localRect.left,
-                    top + localRect.top,
-                    left + localRect.right,
-                    top + localRect.bottom);
-            Rect visible = intersectVisibleRect(view, screenRect);
-            if (visible != null) {
-                addImageCandidate(visible, clsName, clsName, "", null, false, view, state);
+        if (!probe.textRuns.isEmpty()) {
+            emitCapturedTextLines(view, left, top, probe.textRuns, state);
+        }
+    }
+
+    private static void probeLeafViewCanvas(View view, String clsName, int left, int top,
+                                            boolean wantText, boolean wantImages, CollectorState state) {
+        CaptureContentCanvas probe = new CaptureContentCanvas(view.getWidth(), view.getHeight(), wantText, wantImages);
+        try {
+            view.draw(probe);
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (wantText && !probe.textRuns.isEmpty()) {
+            emitCapturedTextLines(view, left, top, probe.textRuns, state);
+        }
+        if (wantImages) {
+            for (Rect localRect : probe.rects) {
+                Rect screenRect = new Rect(
+                        left + localRect.left,
+                        top + localRect.top,
+                        left + localRect.right,
+                        top + localRect.bottom);
+                Rect visible = intersectVisibleRect(view, screenRect);
+                if (visible != null) {
+                    addImageCandidate(visible, clsName, clsName, "", null, false, view, state);
+                }
             }
         }
+    }
+
+    private static float[] computeCharXs(String text, Paint paint, float left, float right) {
+        if (paint == null || text == null || text.isEmpty() || right <= left) {
+            return null;
+        }
+        int len = text.length();
+        float[] adv = new float[len];
+        try {
+            paint.getTextWidths(text, adv);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        float total = 0f;
+        for (int i = 0; i < len; i++) {
+            float w = adv[i];
+            if (w > 0f && !Float.isNaN(w) && !Float.isInfinite(w)) {
+                total += w;
+            }
+        }
+        if (total <= 0.5f) {
+            return null;
+        }
+        float scale = (right - left) / total;
+        float[] edges = new float[len + 1];
+        edges[0] = left;
+        float acc = 0f;
+        for (int i = 0; i < len; i++) {
+            float w = adv[i];
+            if (w > 0f && !Float.isNaN(w) && !Float.isInfinite(w)) {
+                acc += w;
+            }
+            edges[i + 1] = left + acc * scale;
+        }
+        edges[len] = right;
+        return edges;
+    }
+
+    private static boolean isCjkChar(char ch) {
+        return (ch >= '\u4E00' && ch <= '\u9FFF')
+                || (ch >= '\u3400' && ch <= '\u4DBF')
+                || (ch >= '\u3040' && ch <= '\u30FF')
+                || (ch >= '\uAC00' && ch <= '\uD7AF');
+    }
+
+    private static void emitCapturedTextLines(View view, int viewLeft, int viewTop,
+                                              List<CapturedRun> rawRuns, CollectorState state) {
+        if (rawRuns == null || rawRuns.isEmpty() || state.texts.size() >= MAX_TEXT_LINES) {
+            return;
+        }
+        Rect vis = new Rect();
+        if (!view.getGlobalVisibleRect(vis) || vis.width() < 8 || vis.height() < 8) {
+            return;
+        }
+
+        // 1. Deduplicate shadow/outline double-draws (same text at nearly identical position).
+        List<CapturedRun> deduped = new ArrayList<>(rawRuns.size());
+        for (CapturedRun r : rawRuns) {
+            boolean dup = false;
+            for (CapturedRun prev : deduped) {
+                if (prev.text.equals(r.text)
+                        && Math.abs(prev.rect.left - r.rect.left) < 6f
+                        && Math.abs(prev.rect.top - r.rect.top) < 6f) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                deduped.add(r);
+            }
+        }
+        if (deduped.isEmpty()) {
+            return;
+        }
+
+        // 2. Group runs into baseline clusters and sort each cluster left-to-right.
+        Collections.sort(deduped, (a, b) -> {
+            int cmp = Float.compare(a.baselineY, b.baselineY);
+            return cmp != 0 ? cmp : Float.compare(a.rect.left, b.rect.left);
+        });
+        List<List<CapturedRun>> rows = new ArrayList<>();
+        for (CapturedRun r : deduped) {
+            float rh = Math.max(1f, r.rect.height());
+            List<CapturedRun> targetRow = null;
+            for (int i = rows.size() - 1; i >= 0; i--) {
+                List<CapturedRun> row = rows.get(i);
+                CapturedRun rep = row.get(0);
+                float minH = Math.min(rh, Math.max(1f, rep.rect.height()));
+                if (Math.abs(r.baselineY - rep.baselineY) <= minH * 0.35f) {
+                    targetRow = row;
+                    break;
+                }
+                if (r.baselineY - rep.baselineY > Math.max(rh, rep.rect.height())) {
+                    break;
+                }
+            }
+            if (targetRow == null) {
+                targetRow = new ArrayList<>();
+                rows.add(targetRow);
+            }
+            targetRow.add(r);
+        }
+
+        // 3. Coalesce horizontally adjacent runs on the same baseline into lines.
+        List<CapturedRun> mergedLines = new ArrayList<>();
+        for (List<CapturedRun> row : rows) {
+            Collections.sort(row, (a, b) -> Float.compare(a.rect.left, b.rect.left));
+            CapturedRun cur = row.get(0);
+            for (int i = 1; i < row.size(); i++) {
+                CapturedRun next = row.get(i);
+                float hA = Math.max(1f, cur.rect.height());
+                float hB = Math.max(1f, next.rect.height());
+                float minH = Math.min(hA, hB);
+                float maxH = Math.max(hA, hB);
+                float gap = next.rect.left - cur.rect.right;
+                if (gap >= -minH * 0.45f && gap <= maxH * 1.35f) {
+                    boolean insertSpace = gap > minH * 0.22f
+                            && !cur.text.endsWith(" ")
+                            && !next.text.startsWith(" ")
+                            && !(isCjkChar(cur.text.charAt(cur.text.length() - 1))
+                            && isCjkChar(next.text.charAt(0)));
+                    String joinedText = insertSpace ? (cur.text + " " + next.text) : (cur.text + next.text);
+                    RectF joinedRect = new RectF(
+                            Math.min(cur.rect.left, next.rect.left),
+                            Math.min(cur.rect.top, next.rect.top),
+                            Math.max(cur.rect.right, next.rect.right),
+                            Math.max(cur.rect.bottom, next.rect.bottom));
+                    float[] joinedXs = mergeCharXs(cur, next, insertSpace);
+                    cur = new CapturedRun(joinedText, joinedRect, (cur.baselineY + next.baselineY) * 0.5f, joinedXs);
+                } else {
+                    mergedLines.add(cur);
+                    cur = next;
+                }
+            }
+            mergedLines.add(cur);
+        }
+
+        // 4. Trim, clip to visible/safe screen bounds, group paragraphs, and emit.
+        int basePara = state.nextPara++;
+        float prevBottom = Float.NaN;
+        float prevHeight = 0f;
+        for (CapturedRun line : mergedLines) {
+            if (state.texts.size() >= MAX_TEXT_LINES) {
+                break;
+            }
+            String raw = line.text;
+            int start = 0;
+            int end = raw.length();
+            while (start < end && Character.isWhitespace(raw.charAt(start))) start++;
+            while (end > start && Character.isWhitespace(raw.charAt(end - 1))) end--;
+            if (end <= start) continue;
+            String trimmed = raw.substring(start, end);
+
+            float[] lineXs = null;
+            if (line.charXs != null && line.charXs.length == raw.length() + 1) {
+                lineXs = new float[trimmed.length() + 1];
+                for (int k = 0; k < lineXs.length; k++) {
+                    lineXs[k] = line.charXs[start + k] + viewLeft;
+                }
+            }
+            float localL = (line.charXs != null && line.charXs.length == raw.length() + 1)
+                    ? line.charXs[start] : line.rect.left;
+            float localR = (line.charXs != null && line.charXs.length == raw.length() + 1)
+                    ? line.charXs[end] : line.rect.right;
+            Rect screenRect = new Rect(
+                    Math.round(viewLeft + localL),
+                    Math.round(viewTop + line.rect.top),
+                    Math.round(viewLeft + localR),
+                    Math.round(viewTop + line.rect.bottom));
+            int origH = screenRect.height();
+            if (origH < 8 || screenRect.width() < 6) continue;
+            if (!screenRect.intersect(vis) || screenRect.height() < origH * 0.45f) continue;
+            Rect clipped = clipToSafe(screenRect, state);
+            if (clipped == null || clipped.width() < 8 || clipped.height() < 8) continue;
+
+            if (!Float.isNaN(prevBottom)) {
+                float gapY = clipped.top - prevBottom;
+                if (gapY > prevHeight * 0.85f || gapY < -prevHeight * 0.6f) {
+                    basePara = state.nextPara++;
+                }
+            }
+            prevBottom = clipped.bottom;
+            prevHeight = clipped.height();
+
+            if (state.dedupText(trimmed, clipped)) {
+                state.texts.add(new TextEntry(trimmed, new RectF(clipped), basePara, state.currentOrder, view, lineXs));
+            }
+        }
+    }
+
+    private static float[] mergeCharXs(CapturedRun a, CapturedRun b, boolean insertSpace) {
+        if (a.charXs == null || b.charXs == null
+                || a.charXs.length != a.text.length() + 1
+                || b.charXs.length != b.text.length() + 1) {
+            return null;
+        }
+        int lenA = a.text.length();
+        int lenB = b.text.length();
+        int totalLen = lenA + lenB + (insertSpace ? 1 : 0);
+        float[] out = new float[totalLen + 1];
+        System.arraycopy(a.charXs, 0, out, 0, lenA + 1);
+        int dst = lenA + 1;
+        if (insertSpace) {
+            out[dst] = b.charXs[0];
+            System.arraycopy(b.charXs, 1, out, dst + 1, lenB);
+        } else {
+            System.arraycopy(b.charXs, 1, out, dst, lenB);
+        }
+        return out;
     }
 
     private static ImageCandidate addImageCandidate(Rect raw, String clsName, String simpleName, String idName,
@@ -1434,10 +1710,27 @@ final class ScreenRecViewCollector {
         return out.intersect(vis) && out.width() > 0 && out.height() > 0 ? out : null;
     }
 
+    private static final String[] PROBE_SKIP_KEYWORDS = {
+            "blur", "header", "bar", "pinned", "context", "enter", "avatar",
+            "title", "tab", "nav", "panel", "decor", "background", "shadow",
+            "scrim", "frame", "container"
+    };
+
     private static boolean isProbeSkippedName(String clsName, String idName) {
         String lowerCls = clsName.toLowerCase(Locale.US);
         String lowerId = idName.toLowerCase(Locale.US);
         for (String kw : PROBE_SKIP_KEYWORDS) {
+            if (lowerCls.contains(kw) || lowerId.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTextProbeSkippedName(String clsName, String idName) {
+        String lowerCls = clsName.toLowerCase(Locale.US);
+        String lowerId = idName.toLowerCase(Locale.US);
+        for (String kw : TEXT_PROBE_SKIP_KEYWORDS) {
             if (lowerCls.contains(kw) || lowerId.contains(kw)) {
                 return true;
             }
@@ -1687,13 +1980,29 @@ final class ScreenRecViewCollector {
         final int paraIndex;
         final int drawOrder;
         final View sourceView;
+        final float[] charXs;
 
-        TextEntry(String text, RectF rect, int paraIndex, int drawOrder, View sourceView) {
+        TextEntry(String text, RectF rect, int paraIndex, int drawOrder, View sourceView, float[] charXs) {
             this.text = text;
             this.rect = rect;
             this.paraIndex = paraIndex;
             this.drawOrder = drawOrder;
             this.sourceView = sourceView;
+            this.charXs = charXs;
+        }
+    }
+
+    private static final class CapturedRun {
+        final String text;
+        final RectF rect;
+        final float baselineY;
+        final float[] charXs;
+
+        CapturedRun(String text, RectF rect, float baselineY, float[] charXs) {
+            this.text = text;
+            this.rect = rect;
+            this.baselineY = baselineY;
+            this.charXs = charXs;
         }
     }
 
@@ -2156,7 +2465,25 @@ final class ScreenRecViewCollector {
 
         boolean dedupText(String text, Rect r) {
             String key = text + "@" + (r.left / 16) + "," + (r.top / 16);
-            return seenTextKeys.add(key);
+            if (!seenTextKeys.add(key)) {
+                return false;
+            }
+            float rArea = Math.max(1f, (float) r.width() * r.height());
+            for (TextEntry prev : texts) {
+                if (!prev.text.equals(text)) continue;
+                float l = Math.max(r.left, prev.rect.left);
+                float t = Math.max(r.top, prev.rect.top);
+                float rr = Math.min(r.right, prev.rect.right);
+                float b = Math.min(r.bottom, prev.rect.bottom);
+                if (rr > l && b > t) {
+                    float inter = (rr - l) * (b - t);
+                    float prevArea = Math.max(1f, prev.rect.width() * prev.rect.height());
+                    if (inter / Math.min(rArea, prevArea) >= 0.5f) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         void recordSkip(String simpleCls, String idName, Drawable drawable, int w, int h, String reason) {
@@ -2169,20 +2496,154 @@ final class ScreenRecViewCollector {
         }
     }
 
-    /** Lightweight Flyme/OPPO-style Canvas probe recording drawn Bitmap / BitmapShader rects. */
-    private static final class CaptureImageCanvas extends Canvas {
+    /**
+     * Unified Flyme/OPPO-style Canvas probe recording drawn text runs (`drawText` /
+     * `drawTextRun`) and/or Bitmap/BitmapShader rects in a single `view.draw(canvas)` pass.
+     * Never calls `super.drawText*` or `super.drawBitmap*` to avoid double capture or crashes.
+     */
+    private static final class CaptureContentCanvas extends Canvas {
+        private static final int MAX_TEXT_RUNS = 160;
         final int maxW;
         final int maxH;
+        final boolean collectText;
+        final boolean collectImages;
         final List<Rect> rects = new ArrayList<>();
+        final List<CapturedRun> textRuns = new ArrayList<>();
         private final Matrix tmpMatrix = new Matrix();
+        private final Matrix invMatrix = new Matrix();
+        private final float[] mVals = new float[9];
+        private final float[] tmpPt = new float[2];
 
-        CaptureImageCanvas(int maxW, int maxH) {
+        CaptureContentCanvas(int maxW, int maxH, boolean collectText, boolean collectImages) {
             this.maxW = maxW;
             this.maxH = maxH;
+            this.collectText = collectText;
+            this.collectImages = collectImages;
+        }
+
+        @Override
+        public int getWidth() {
+            return maxW;
+        }
+
+        @Override
+        public int getHeight() {
+            return maxH;
+        }
+
+        @Override
+        public boolean getClipBounds(Rect bounds) {
+            if (bounds == null) {
+                return false;
+            }
+            getMatrix(tmpMatrix);
+            if (!tmpMatrix.isIdentity() && tmpMatrix.invert(invMatrix)) {
+                RectF r = new RectF(0f, 0f, maxW, maxH);
+                invMatrix.mapRect(r);
+                bounds.set(
+                        (int) Math.floor(r.left),
+                        (int) Math.floor(r.top),
+                        (int) Math.ceil(r.right),
+                        (int) Math.ceil(r.bottom));
+            } else {
+                bounds.set(0, 0, maxW, maxH);
+            }
+            return true;
+        }
+
+        @Override
+        public boolean quickReject(float left, float top, float right, float bottom) {
+            return false;
+        }
+
+        @Override
+        public boolean quickReject(RectF rect) {
+            return false;
+        }
+
+        @Override
+        public boolean quickReject(Path path) {
+            return false;
+        }
+
+        private void recordTextRun(String raw, float x, float y, Paint paint) {
+            if (!collectText || textRuns.size() >= MAX_TEXT_RUNS || raw == null || paint == null) {
+                return;
+            }
+            if (paint.getAlpha() < 20 || paint.getTextSize() < 8f) {
+                return;
+            }
+            String cleaned = stripInvisibleChars(raw);
+            if (cleaned.trim().isEmpty()) {
+                return;
+            }
+            float w;
+            Paint.FontMetrics fm;
+            try {
+                w = paint.measureText(cleaned);
+                fm = paint.getFontMetrics();
+            } catch (Throwable ignored) {
+                return;
+            }
+            if (w <= 1f || fm == null) {
+                return;
+            }
+            float localL = x;
+            Paint.Align align = paint.getTextAlign();
+            if (align == Paint.Align.CENTER) {
+                localL = x - w * 0.5f;
+            } else if (align == Paint.Align.RIGHT) {
+                localL = x - w;
+            }
+            float localR = localL + w;
+            float localT = y + fm.ascent;
+            float localB = y + fm.descent;
+
+            getMatrix(tmpMatrix);
+            tmpMatrix.getValues(mVals);
+            if (Math.abs(mVals[Matrix.MSKEW_X]) > 0.05f || Math.abs(mVals[Matrix.MSKEW_Y]) > 0.05f) {
+                return;
+            }
+            RectF mapped = new RectF(localL, localT, localR, localB);
+            tmpMatrix.mapRect(mapped);
+            if (mapped.right <= 0f || mapped.left >= maxW || mapped.bottom <= 0f || mapped.top >= maxH) {
+                return;
+            }
+            if (mapped.width() < 6f || mapped.height() < 8f) {
+                return;
+            }
+            tmpPt[0] = localL;
+            tmpPt[1] = y;
+            tmpMatrix.mapPoints(tmpPt);
+            float[] charXs = computeCharXs(cleaned, paint, mapped.left, mapped.right);
+            textRuns.add(new CapturedRun(cleaned, mapped, tmpPt[1], charXs));
+        }
+
+        private static String stripInvisibleChars(String raw) {
+            int n = raw.length();
+            boolean hasInvisible = false;
+            for (int i = 0; i < n; i++) {
+                char c = raw.charAt(i);
+                if (c == '\u200B' || c == '\uFEFF' || c == '\uFFFC') {
+                    hasInvisible = true;
+                    break;
+                }
+            }
+            if (!hasInvisible) {
+                return raw;
+            }
+            StringBuilder sb = new StringBuilder(n);
+            for (int i = 0; i < n; i++) {
+                char c = raw.charAt(i);
+                if (c != '\u200B' && c != '\uFEFF' && c != '\uFFFC') {
+                    sb.append(c);
+                }
+            }
+            return sb.toString();
         }
 
         private void record(Bitmap bmp, float l, float t, float r, float b, Matrix extra) {
-            if (bmp == null || bmp.isRecycled() || bmp.getWidth() < 64 || bmp.getHeight() < 64) {
+            if (!collectImages || bmp == null || bmp.isRecycled() || bmp.getWidth() < 64 || bmp.getHeight() < 64) {
                 return;
             }
             if (rects.size() >= 8) {
@@ -2210,7 +2671,7 @@ final class ScreenRecViewCollector {
         }
 
         private void checkShader(Paint paint, float l, float t, float r, float b) {
-            if (paint == null || !(paint.getShader() instanceof BitmapShader)) {
+            if (!collectImages || paint == null || !(paint.getShader() instanceof BitmapShader)) {
                 return;
             }
             if (rects.size() >= 8) {
@@ -2227,6 +2688,48 @@ final class ScreenRecViewCollector {
             int dstH = rb - rt;
             if (dstW >= MIN_IMAGE_SIZE_PX && dstH >= MIN_IMAGE_SIZE_PX) {
                 rects.add(new Rect(rl, rt, rr, rb));
+            }
+        }
+
+        @Override
+        public void drawText(String text, float x, float y, Paint paint) {
+            recordTextRun(text, x, y, paint);
+        }
+
+        @Override
+        public void drawText(String text, int start, int end, float x, float y, Paint paint) {
+            if (text != null && start >= 0 && end <= text.length() && end > start) {
+                recordTextRun(text.substring(start, end), x, y, paint);
+            }
+        }
+
+        @Override
+        public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
+            if (text != null && start >= 0 && end <= text.length() && end > start) {
+                recordTextRun(text.subSequence(start, end).toString(), x, y, paint);
+            }
+        }
+
+        @Override
+        public void drawText(char[] text, int index, int count, float x, float y, Paint paint) {
+            if (text != null && index >= 0 && count > 0 && index + count <= text.length) {
+                recordTextRun(new String(text, index, count), x, y, paint);
+            }
+        }
+
+        @Override
+        public void drawTextRun(CharSequence text, int start, int end, int contextStart, int contextEnd,
+                                float x, float y, boolean isRtl, Paint paint) {
+            if (text != null && start >= 0 && end <= text.length() && end > start) {
+                recordTextRun(text.subSequence(start, end).toString(), x, y, paint);
+            }
+        }
+
+        @Override
+        public void drawTextRun(char[] text, int index, int count, int contextIndex, int contextCount,
+                                float x, float y, boolean isRtl, Paint paint) {
+            if (text != null && index >= 0 && count > 0 && index + count <= text.length) {
+                recordTextRun(new String(text, index, count), x, y, paint);
             }
         }
 
@@ -2272,12 +2775,93 @@ final class ScreenRecViewCollector {
 
         @Override
         public void drawPatch(android.graphics.NinePatch patch, Rect dst, Paint paint) {
-            // Explicitly ignore nine-patch chat bubbles and backgrounds.
         }
 
         @Override
         public void drawPatch(android.graphics.NinePatch patch, RectF dst, Paint paint) {
-            // Explicitly ignore nine-patch chat bubbles and backgrounds.
+        }
+
+        @Override
+        public void drawColor(int color) {
+        }
+
+        @Override
+        public void drawColor(int color, android.graphics.PorterDuff.Mode mode) {
+        }
+
+        @Override
+        public void drawColor(int color, android.graphics.BlendMode mode) {
+        }
+
+        @Override
+        public void drawColor(long color, android.graphics.BlendMode mode) {
+        }
+
+        @Override
+        public void drawPaint(Paint paint) {
+        }
+
+        @Override
+        public void drawPath(Path path, Paint paint) {
+        }
+
+        @Override
+        public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {
+        }
+
+        @Override
+        public void drawLines(float[] pts, int offset, int count, Paint paint) {
+        }
+
+        @Override
+        public void drawLines(float[] pts, Paint paint) {
+        }
+
+        @Override
+        public void drawOval(RectF oval, Paint paint) {
+        }
+
+        @Override
+        public void drawOval(float left, float top, float right, float bottom, Paint paint) {
+        }
+
+        @Override
+        public void drawArc(RectF oval, float startAngle, float sweepAngle, boolean useCenter, Paint paint) {
+        }
+
+        @Override
+        public void drawArc(float left, float top, float right, float bottom,
+                            float startAngle, float sweepAngle, boolean useCenter, Paint paint) {
+        }
+
+        @Override
+        public void drawPoints(float[] pts, int offset, int count, Paint paint) {
+        }
+
+        @Override
+        public void drawPoints(float[] pts, Paint paint) {
+        }
+
+        @Override
+        public void drawVertices(VertexMode mode, int vertexCount, float[] verts, int vertOffset,
+                                 float[] texs, int texOffset, int[] colors, int colorOffset,
+                                 short[] indices, int indexOffset, int indexCount, Paint paint) {
+        }
+
+        @Override
+        public void drawPicture(Picture picture) {
+        }
+
+        @Override
+        public void drawPicture(Picture picture, RectF dst) {
+        }
+
+        @Override
+        public void drawPicture(Picture picture, Rect dst) {
+        }
+
+        @Override
+        public void drawRenderNode(RenderNode renderNode) {
         }
     }
 }

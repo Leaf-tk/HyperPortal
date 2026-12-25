@@ -42,6 +42,8 @@ object ScreenRecognitionContract {
     const val EXTRA_VIEW_TEXT_LINES = "view_text_lines"
     const val EXTRA_VIEW_TEXT_RECTS = "view_text_rects"
     const val EXTRA_VIEW_TEXT_PARAS = "view_text_paras"
+    const val EXTRA_VIEW_TEXT_CHAR_COUNTS = "view_text_char_counts"
+    const val EXTRA_VIEW_TEXT_CHAR_XS = "view_text_char_xs"
     const val EXTRA_VIEW_IMAGE_RECTS = "view_image_rects"
 
     const val EXTRA_VIEW_IMAGE_INDEX = "view_image_index"

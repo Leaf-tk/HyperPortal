@@ -422,21 +422,39 @@ class ScreenRecDocument(
             val seenEntities = HashSet<String>()
             for (i in sorted.indices) {
                 val vl = sorted[i]
-                val text = vl.text.trim()
-                if (text.isEmpty()) continue
+                val rawText = vl.text
+                val trimStart = rawText.indexOfFirst { !it.isWhitespace() }
+                if (trimStart < 0) continue
+                val trimEnd = rawText.indexOfLast { !it.isWhitespace() } + 1
+                val text = rawText.substring(trimStart, trimEnd)
                 val nextPara = if (i + 1 < sorted.size) sorted[i + 1].paragraphIndex else -1
                 val isParaEnd = (i == sorted.lastIndex) || (nextPara != vl.paragraphIndex)
+                val edges = vl.charXs?.takeIf { it.size == rawText.length + 1 }?.let { rawEdges ->
+                    if (trimStart == 0 && trimEnd == rawText.length) {
+                        rawEdges
+                    } else {
+                        rawEdges.copyOfRange(trimStart, trimEnd + 1)
+                    }
+                }
                 val step = vl.bounds.width / text.length.toFloat()
                 val chars = ArrayList<RecChar>(text.length)
                 for (ci in text.indices) {
-                    val cl = vl.bounds.left + ci * step
-                    val cr = if (ci == text.lastIndex) vl.bounds.right else cl + step
+                    val cl: Float
+                    val finalRight: Float
+                    if (edges != null) {
+                        cl = edges[ci].coerceIn(vl.bounds.left, vl.bounds.right)
+                        val cr = edges[ci + 1].coerceIn(cl, vl.bounds.right)
+                        finalRight = if (cr > cl) cr else (cl + 1f).coerceAtMost(vl.bounds.right)
+                    } else {
+                        cl = vl.bounds.left + ci * step
+                        finalRight = if (ci == text.lastIndex) vl.bounds.right else cl + step
+                    }
                     chars.add(
                         RecChar(
                             lineIndex = lines.size,
                             charIndex = ci,
                             text = text[ci].toString(),
-                            bounds = FRect(cl, vl.bounds.top, cr, vl.bounds.bottom),
+                            bounds = FRect(cl, vl.bounds.top, finalRight, vl.bounds.bottom),
                         ),
                     )
                 }
@@ -476,8 +494,9 @@ class ScreenRecDocument(
         }
 
         /**
-         * Stage 2 merge: keeps high-precision AICR OCR lines (with per-char boxes & NER)
-         * and appends any non-overlapping text lines found only in the View tree.
+         * Stage 2 merge (View-First, Flyme-style): preserves exact View-tree / Canvas-captured
+         * text lines whenever available, and appends only non-overlapping OCR lines (e.g. text
+         * rendered inside images, videos, or WebViews).
          */
         fun mergeViewAndOcr(
             viewDoc: ScreenRecDocument,
@@ -486,29 +505,35 @@ class ScreenRecDocument(
             if (viewDoc.lines.isEmpty()) return ocrDoc
             if (ocrDoc.lines.isEmpty()) return viewDoc
 
-            val extraViewLines = ArrayList<RecLine>()
-            for (vl in viewDoc.lines) {
-                val overlapsOcr = ocrDoc.lines.any { ol ->
-                    val l = max(vl.bounds.left, ol.bounds.left)
-                    val t = max(vl.bounds.top, ol.bounds.top)
-                    val r = min(vl.bounds.right, ol.bounds.right)
-                    val b = min(vl.bounds.bottom, ol.bounds.bottom)
+            val extraOcrLines = ArrayList<RecLine>()
+            for (ol in ocrDoc.lines) {
+                val overlapsView = viewDoc.lines.any { vl ->
+                    val l = max(ol.bounds.left, vl.bounds.left)
+                    val t = max(ol.bounds.top, vl.bounds.top)
+                    val r = min(ol.bounds.right, vl.bounds.right)
+                    val b = min(ol.bounds.bottom, vl.bounds.bottom)
                     if (r <= l || b <= t) {
                         false
                     } else {
                         val inter = (r - l) * (b - t)
-                        val minArea = min(vl.bounds.width * vl.bounds.height, ol.bounds.width * ol.bounds.height)
+                        val minArea = min(ol.bounds.width * ol.bounds.height, vl.bounds.width * vl.bounds.height)
                             .coerceAtLeast(1f)
-                        inter / minArea >= 0.28f
+                        if (inter / minArea >= 0.25f) {
+                            true
+                        } else {
+                            val vertRatio = (b - t) / min(ol.bounds.height, vl.bounds.height).coerceAtLeast(1f)
+                            val horizRatio = (r - l) / min(ol.bounds.width, vl.bounds.width).coerceAtLeast(1f)
+                            vertRatio >= 0.45f && horizRatio >= 0.35f
+                        }
                     }
                 }
-                if (!overlapsOcr) {
-                    extraViewLines.add(vl)
+                if (!overlapsView) {
+                    extraOcrLines.add(ol)
                 }
             }
-            if (extraViewLines.isEmpty()) return ocrDoc
+            if (extraOcrLines.isEmpty()) return viewDoc
 
-            val combined = (ocrDoc.lines + extraViewLines)
+            val combined = (viewDoc.lines + extraOcrLines)
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
             val reindexed = combined.mapIndexed { li, line ->
                 line.copy(
@@ -518,11 +543,11 @@ class ScreenRecDocument(
             }
             val mergedEntities = ArrayList<RecEntity>()
             val seen = HashSet<String>()
-            for (oe in ocrDoc.entities) {
-                addEntityIfUnique(mergedEntities, seen, oe)
-            }
             for (ve in viewDoc.entities) {
                 addEntityIfUnique(mergedEntities, seen, ve)
+            }
+            for (oe in ocrDoc.entities) {
+                addEntityIfUnique(mergedEntities, seen, oe)
             }
             collectAdjacentScheduleEntities(reindexed, mergedEntities, seen)
             return ScreenRecDocument(reindexed, mergedEntities)

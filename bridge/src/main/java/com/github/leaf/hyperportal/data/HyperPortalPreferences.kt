@@ -109,6 +109,10 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_TILE_DELAY_MS = 450
     const val KEY_SCREENREC_OUTER_BLUR = "screenrec_outer_blur"
     const val DEFAULT_SCREENREC_OUTER_BLUR = true
+    const val KEY_SCREENREC_NAV_LONG_PRESS = "screenrec_nav_long_press"
+    const val DEFAULT_SCREENREC_NAV_LONG_PRESS = false
+    const val KEY_SCREENREC_NAV_DOUBLE_CLICK = "screenrec_nav_double_click"
+    const val DEFAULT_SCREENREC_NAV_DOUBLE_CLICK = false
 
     const val KEY_BIGBANG_STYLE = "bigbang_style"
     const val BIGBANG_STYLE_GLASS = "glass"
@@ -199,6 +203,8 @@ object HyperPortalPreferences {
         val enableQrScan: Boolean,
         val enableSmartRecognize: Boolean,
         val targetUsage: Map<String, Int>,
+        val screenRecNavLongPress: Boolean = DEFAULT_SCREENREC_NAV_LONG_PRESS,
+        val screenRecNavDoubleClick: Boolean = DEFAULT_SCREENREC_NAV_DOUBLE_CLICK,
     )
 
     fun getPrefs(context: Context): SharedPreferences {
@@ -269,6 +275,14 @@ object HyperPortalPreferences {
             enableQrScan = enableQrScan,
             enableSmartRecognize = enableSmartRecognize,
             targetUsage = usage,
+            screenRecNavLongPress = prefs.getBoolean(
+                KEY_SCREENREC_NAV_LONG_PRESS,
+                DEFAULT_SCREENREC_NAV_LONG_PRESS,
+            ),
+            screenRecNavDoubleClick = prefs.getBoolean(
+                KEY_SCREENREC_NAV_DOUBLE_CLICK,
+                DEFAULT_SCREENREC_NAV_DOUBLE_CLICK,
+            ),
         )
     }
 
@@ -509,6 +523,26 @@ object HyperPortalPreferences {
         }
     }
 
+    fun getScreenRecNavLongPress(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_NAV_LONG_PRESS, DEFAULT_SCREENREC_NAV_LONG_PRESS)
+
+    fun setScreenRecNavLongPress(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_NAV_LONG_PRESS, enabled)
+        }
+        notifyChanged(context)
+    }
+
+    fun getScreenRecNavDoubleClick(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_NAV_DOUBLE_CLICK, DEFAULT_SCREENREC_NAV_DOUBLE_CLICK)
+
+    fun setScreenRecNavDoubleClick(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_NAV_DOUBLE_CLICK, enabled)
+        }
+        notifyChanged(context)
+    }
+
     fun getExpandEdgeScrollRange(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_EXPAND_EDGE_SCROLL_RANGE, DEFAULT_EXPAND_EDGE_SCROLL_RANGE)
 
@@ -597,6 +631,8 @@ object HyperPortalPreferences {
             intent.putExtra(KEY_DEDUPLICATE_APP_TARGETS, cfg.deduplicateAppTargets)
             intent.putExtra(KEY_ENABLE_QR_SCAN, cfg.enableQrScan)
             intent.putExtra(KEY_ENABLE_SMART_RECOGNIZE, cfg.enableSmartRecognize)
+            intent.putExtra(KEY_SCREENREC_NAV_LONG_PRESS, cfg.screenRecNavLongPress)
+            intent.putExtra(KEY_SCREENREC_NAV_DOUBLE_CLICK, cfg.screenRecNavDoubleClick)
             intent.putStringArrayListExtra("gesture_blacklist", ArrayList(cfg.blacklist))
             intent.putStringArrayListExtra("target_pinned", ArrayList(cfg.pinnedTargetKeys))
             intent.putStringArrayListExtra("target_order", ArrayList(cfg.pinnedTargetOrder))

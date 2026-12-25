@@ -20,6 +20,7 @@ object ScreenRecognitionContract {
 
     const val PROVIDER_AUTHORITY = "com.github.leaf.hyperportal.files"
     const val PROVIDER_METHOD_DELIVER_CAPTURE = "deliverScreenCapture"
+    const val PROVIDER_METHOD_PREPARE_CAPTURE = "prepareScreenCapture"
     const val PROVIDER_METHOD_DELIVER_VIEW_SNAPSHOT = "deliverViewSnapshot"
     const val PROVIDER_METHOD_DELIVER_VIEW_IMAGE = "deliverViewImage"
     const val PROVIDER_METHOD_DELIVER_LIVE_META = "deliverViewLiveMeta"

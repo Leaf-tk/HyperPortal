@@ -57,6 +57,19 @@ public class PortalFileProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
+        if (ScreenRecognitionContract.PROVIDER_METHOD_PREPARE_CAPTURE.equals(method)) {
+            if (Binder.getCallingUid() != Process.SYSTEM_UID) {
+                throw new SecurityException("only system_server may prepare screen capture");
+            }
+            Bundle reply = new Bundle();
+            boolean accepted = false;
+            if (isSafeToken(arg)) {
+                ScreenCaptureSessionStore.markSessionActive(arg);
+                accepted = true;
+            }
+            reply.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, accepted);
+            return reply;
+        }
         if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_CAPTURE.equals(method)) {
             return handleDeliverScreenCapture(arg, extras);
         }
@@ -118,6 +131,14 @@ public class PortalFileProvider extends ContentProvider {
             bundle.putBoolean("deduplicate_app_targets", cfg.getDeduplicateAppTargets());
             bundle.putBoolean("enable_qr_scan", cfg.getEnableQrScan());
             bundle.putBoolean("enable_smart_recognize", cfg.getEnableSmartRecognize());
+            bundle.putBoolean(
+                    HyperPortalPreferences.KEY_SCREENREC_NAV_LONG_PRESS,
+                    cfg.getScreenRecNavLongPress()
+            );
+            bundle.putBoolean(
+                    HyperPortalPreferences.KEY_SCREENREC_NAV_DOUBLE_CLICK,
+                    cfg.getScreenRecNavDoubleClick()
+            );
             StringBuilder usage = new StringBuilder();
             for (java.util.Map.Entry<String, Integer> entry : cfg.getTargetUsage().entrySet()) {
                 if (usage.length() > 0) usage.append('\n');

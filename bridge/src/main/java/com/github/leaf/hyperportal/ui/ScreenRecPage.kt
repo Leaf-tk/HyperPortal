@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -50,6 +51,18 @@ fun ScreenRecPage(bottomPadding: Dp) {
     var screenRecTileDelayMs by remember {
         mutableIntStateOf(HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt())
     }
+    var navLongPressEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecNavLongPress(context))
+    }
+    var navDoubleClickEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecNavDoubleClick(context))
+    }
+    var sysNavLongPress by remember {
+        mutableStateOf(readSecureSetting(context, "NavLongPress"))
+    }
+    var sysNavDoubleClick by remember {
+        mutableStateOf(readSecureSetting(context, "NavDoubleClick"))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -58,6 +71,10 @@ fun ScreenRecPage(bottomPadding: Dp) {
                 outerBlurEnabled = HyperPortalPreferences.getScreenRecOuterBlurEnabled(context)
                 screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
                 screenRecTileDelayMs = HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt()
+                navLongPressEnabled = HyperPortalPreferences.getScreenRecNavLongPress(context)
+                navDoubleClickEnabled = HyperPortalPreferences.getScreenRecNavDoubleClick(context)
+                sysNavLongPress = readSecureSetting(context, "NavLongPress")
+                sysNavDoubleClick = readSecureSetting(context, "NavDoubleClick")
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -106,6 +123,62 @@ fun ScreenRecPage(bottomPadding: Dp) {
                                 Uri.fromParts("package", context.packageName, null),
                             ),
                         )
+                    },
+                )
+            }
+        }
+
+        item(key = "title_screen_rec_nav_gesture") {
+            SmallTitle(text = "小白条手势唤醒")
+        }
+        item(key = "card_screen_rec_nav_gesture") {
+            Card(modifier = Modifier.nextBlock()) {
+                val longBound = isVoiceAssistGestureBound(sysNavLongPress)
+                val doubleBound = isVoiceAssistGestureBound(sysNavDoubleClick)
+                SwitchPreference(
+                    title = "长按小白条唤醒",
+                    summary = when {
+                        !longBound ->
+                            "接管系统「导航条长按」直接触发全屏识别（当前系统未设为超级小爱 / 小爱识屏，请先在下方设置中开启）"
+                        navLongPressEnabled ->
+                            "已接管系统「导航条长按」（系统当前：$sysNavLongPress），长按小白条零延时触发全屏识别"
+                        else ->
+                            "开启后将接管系统「导航条长按」（系统当前：$sysNavLongPress）以触发全屏识别"
+                    },
+                    checked = navLongPressEnabled,
+                    onCheckedChange = { checked ->
+                        navLongPressEnabled = checked
+                        HyperPortalPreferences.setScreenRecNavLongPress(context, checked)
+                    },
+                )
+                SwitchPreference(
+                    title = "双击小白条唤醒",
+                    summary = when {
+                        !doubleBound ->
+                            "接管系统「导航条双击」直接触发全屏识别（当前系统未设为超级小爱 / 小爱识屏，请先在下方设置中开启）"
+                        navDoubleClickEnabled ->
+                            "已接管系统「导航条双击」（系统当前：$sysNavDoubleClick），双击小白条零延时触发全屏识别"
+                        else ->
+                            "开启后将接管系统「导航条双击」（系统当前：$sysNavDoubleClick）以触发全屏识别"
+                    },
+                    checked = navDoubleClickEnabled,
+                    onCheckedChange = { checked ->
+                        navDoubleClickEnabled = checked
+                        HyperPortalPreferences.setScreenRecNavDoubleClick(context, checked)
+                    },
+                )
+                ArrowPreference(
+                    title = "打开系统导航方式设置",
+                    summary = "先将系统「导航条长按 / 双击」设为超级小爱或小爱识屏，再开启上方接管开关（首次启用需重启系统框架生效）",
+                    onClick = {
+                        val opened = runCatching {
+                            context.startActivity(Intent("com.miui.home.action.navigation_bar_type_settings"))
+                        }.isSuccess
+                        if (!opened) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                            }
+                        }
                     },
                 )
             }
@@ -173,3 +246,12 @@ fun ScreenRecPage(bottomPadding: Dp) {
         }
     }
 }
+
+private fun readSecureSetting(context: Context, key: String): String = try {
+    Settings.Secure.getString(context.contentResolver, key).orEmpty()
+} catch (_: Throwable) {
+    ""
+}
+
+private fun isVoiceAssistGestureBound(raw: String): Boolean =
+    raw.isNotEmpty() && !raw.equals("None", ignoreCase = true) && raw.contains("VoiceAssistant", ignoreCase = true)

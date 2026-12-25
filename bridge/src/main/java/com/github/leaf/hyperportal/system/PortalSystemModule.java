@@ -86,6 +86,10 @@ public final class PortalSystemModule {
     private static final String ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE =
             "com.github.leaf.hyperportal.ACTION_LAUNCH_XIAOAI_SCREEN_TRANSLATE";
     private static final String XIAOAI_PACKAGE = "com.miui.voiceassist";
+    private static final String XIAOAI_VOICE_SERVICE =
+            "com.xiaomi.voiceassistant.VoiceService";
+    private static final String MIUI_HOME_PACKAGE = "com.miui.home";
+    private static final String PROVIDER_METHOD_PREPARE_CAPTURE = "prepareScreenCapture";
     private static final String XIAOAI_TRANSLATION_RECEIVER =
             "com.xiaomi.voiceassistant.lookout.translate.TranslationReceiver";
     private static final String XIAOAI_ACTION_TRANSLATION =
@@ -179,6 +183,10 @@ public final class PortalSystemModule {
      */
     private static volatile boolean sSameWindowGuard = true;
     private static volatile boolean sColorosConsumeAnim = true;
+    private static volatile boolean sScreenRecNavLongPress = false;
+    private static volatile boolean sScreenRecNavDoubleClick = false;
+    private static volatile long sLastNavScreenRecTriggerMs = 0L;
+    private static volatile boolean sNavGestureHookInstalled = false;
     private static volatile boolean sLoggedGateOverride = false;
     private static volatile Object sWms;
     private static volatile String sDragSourcePackage;
@@ -295,6 +303,7 @@ public final class PortalSystemModule {
             installContentExtensionGateHook(classLoader);
             installUriGrantWhitelistHook(classLoader);
             installUriGrantGateHook(classLoader);
+            installNavGestureHook(classLoader);
             scheduleInitialConfigLoad();
         } catch (Throwable throwable) {
             log(PortalLog.ERROR, TAG, "installHooks failed", throwable);
@@ -2480,6 +2489,146 @@ public final class PortalSystemModule {
         }
     }
 
+    private static void installNavGestureHook(ClassLoader classLoader) {
+        if (sNavGestureHookInstalled) return;
+        try {
+            Class<?> ams = Class.forName(
+                    "com.android.server.am.ActivityManagerService", false, classLoader);
+            int hooked = 0;
+            for (Method method : ams.getDeclaredMethods()) {
+                String name = method.getName();
+                if (!"startService".equals(name) && !"startServiceInPackage".equals(name)) {
+                    continue;
+                }
+                if (method.getReturnType() != ComponentName.class) {
+                    continue;
+                }
+                Class<?>[] params = method.getParameterTypes();
+                int intentIdx = -1;
+                for (int i = 0; i < params.length; i++) {
+                    if (params[i] == Intent.class) {
+                        intentIdx = i;
+                        break;
+                    }
+                }
+                if (intentIdx < 0) {
+                    continue;
+                }
+                final int finalIntentIdx = intentIdx;
+                final String methodName = name;
+                sXposed.hook(method)
+                        .setId("ams-nav-" + name + "-" + params.length)
+                        .intercept(chain -> onAmsStartService(chain, finalIntentIdx, methodName));
+                hooked++;
+            }
+            if (hooked > 0) {
+                sNavGestureHookInstalled = true;
+                log(PortalLog.INFO, TAG, "nav gesture hook installed on AMS (" + hooked + " method(s))");
+            } else {
+                log(PortalLog.WARN, TAG, "nav gesture hook found no matching AMS methods");
+            }
+        } catch (Throwable t) {
+            log(PortalLog.WARN, TAG, "installNavGestureHook failed: " + t);
+        }
+    }
+
+    private static Object onAmsStartService(XposedInterface.Chain chain,
+                                            int intentIdx,
+                                            String methodName) throws Throwable {
+        if (!sScreenRecNavLongPress && !sScreenRecNavDoubleClick) {
+            return chain.proceed();
+        }
+        Object rawIntent = chain.getArg(intentIdx);
+        if (!(rawIntent instanceof Intent)) {
+            return chain.proceed();
+        }
+        Intent intent = (Intent) rawIntent;
+        ComponentName cmp = intent.getComponent();
+        if (cmp == null
+                || !XIAOAI_PACKAGE.equals(cmp.getPackageName())
+                || !XIAOAI_VOICE_SERVICE.equals(cmp.getClassName())) {
+            return chain.proceed();
+        }
+
+        String triggerType = intent.getStringExtra("triggerType");
+        String startFrom = intent.getStringExtra("voice_assist_start_from_key");
+        boolean isLongPress = "NavLongPress".equals(triggerType)
+                || (startFrom != null && startFrom.contains("long_press_full"));
+        boolean isDoubleClick = "NavDoubleClick".equals(triggerType)
+                || (startFrom != null && startFrom.contains("double_click_full"));
+        if (!isLongPress && !isDoubleClick) {
+            return chain.proceed();
+        }
+        if (isLongPress && !sScreenRecNavLongPress) {
+            return chain.proceed();
+        }
+        if (isDoubleClick && !sScreenRecNavDoubleClick) {
+            return chain.proceed();
+        }
+
+        Object rawCtx = getField(chain.getThisObject(), "mContext");
+        Context ctx = (rawCtx instanceof Context) ? (Context) rawCtx : sSystemContext;
+        if (ctx == null) {
+            return chain.proceed();
+        }
+
+        int callingUid = android.os.Binder.getCallingUid();
+        boolean fromHome = false;
+        try {
+            String[] pkgs = ctx.getPackageManager().getPackagesForUid(callingUid);
+            if (pkgs != null) {
+                for (String pkg : pkgs) {
+                    if (MIUI_HOME_PACKAGE.equals(pkg)) {
+                        fromHome = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!fromHome && "startServiceInPackage".equals(methodName)) {
+            Object[] args = chain.getArgs().toArray();
+            for (Object arg : args) {
+                if (MIUI_HOME_PACKAGE.equals(arg)) {
+                    fromHome = true;
+                    break;
+                }
+            }
+        }
+        if (!fromHome) {
+            return chain.proceed();
+        }
+
+        String fnKey = intent.getStringExtra("voice_assist_function_key");
+        if (fnKey != null && (fnKey.endsWith("_up") || fnKey.endsWith("_cancel"))) {
+            return new ComponentName("com.github.leaf.hyperportal", SCREENREC_ACTIVITY_CLASS);
+        }
+
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - sLastNavScreenRecTriggerMs >= 450L) {
+            sLastNavScreenRecTriggerMs = now;
+            final int userId = PortalUserRouting.userId(callingUid);
+            log(PortalLog.INFO, TAG, "intercepted nav gesture triggerType=" + triggerType
+                    + " startFrom=" + startFrom + " fnKey=" + fnKey + " user=" + userId);
+            sScreenRecExecutor.execute(() -> triggerScreenRecFromNavGesture(ctx, userId));
+        }
+        return new ComponentName("com.github.leaf.hyperportal", SCREENREC_ACTIVITY_CLASS);
+    }
+
+    private static void triggerScreenRecFromNavGesture(Context ctx, int userId) {
+        String token = java.util.UUID.randomUUID().toString();
+        Uri providerUri = Uri.parse("content://com.github.leaf.hyperportal.files");
+        long identity = android.os.Binder.clearCallingIdentity();
+        try {
+            ctx.getContentResolver().call(providerUri, PROVIDER_METHOD_PREPARE_CAPTURE, token, null);
+        } catch (Throwable t) {
+            log(PortalLog.WARN, TAG, "prepareScreenCapture failed: " + t);
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
+        }
+        handleScreenRecCapture(ctx, token, userId * 100000);
+    }
+
     private static void handleScreenRecCapture(Context ctx, String token, int senderUid) {
         Uri providerUri = Uri.parse("content://com.github.leaf.hyperportal.files");
         android.hardware.HardwareBuffer hwBuf = null;
@@ -2744,6 +2893,14 @@ public final class PortalSystemModule {
                             sColorosConsumeAnim = intent.getBooleanExtra("coloros_consume_anim", true);
                             log(PortalLog.INFO, TAG, "coloros consume anim updated: " + sColorosConsumeAnim);
                         }
+                        if (intent.hasExtra("screenrec_nav_long_press")) {
+                            sScreenRecNavLongPress = intent.getBooleanExtra("screenrec_nav_long_press", false);
+                            log(PortalLog.INFO, TAG, "screenrec nav long press updated: " + sScreenRecNavLongPress);
+                        }
+                        if (intent.hasExtra("screenrec_nav_double_click")) {
+                            sScreenRecNavDoubleClick = intent.getBooleanExtra("screenrec_nav_double_click", false);
+                            log(PortalLog.INFO, TAG, "screenrec nav double click updated: " + sScreenRecNavDoubleClick);
+                        }
                     }
                 }
             };
@@ -2840,6 +2997,10 @@ public final class PortalSystemModule {
                     log(PortalLog.INFO, TAG, "same-window guard queried: " + sSameWindowGuard);
                     sColorosConsumeAnim = res.getBoolean("coloros_consume_anim", sColorosConsumeAnim);
                     log(PortalLog.INFO, TAG, "coloros consume anim queried: " + sColorosConsumeAnim);
+                    sScreenRecNavLongPress = res.getBoolean("screenrec_nav_long_press", sScreenRecNavLongPress);
+                    sScreenRecNavDoubleClick = res.getBoolean("screenrec_nav_double_click", sScreenRecNavDoubleClick);
+                    log(PortalLog.INFO, TAG, "screenrec nav gestures queried: long="
+                            + sScreenRecNavLongPress + " double=" + sScreenRecNavDoubleClick);
                     broadcastConfigSnapshot(ctx);
                 }
             } catch (Throwable ignored) {

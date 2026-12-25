@@ -875,6 +875,10 @@ public final class PortalSystemUiModule {
             bundle.putBoolean("prefer_png_for_gif", prefs.getBoolean("prefer_png_for_gif", true));
             bundle.putBoolean("same_window_guard", prefs.getBoolean("same_window_guard", true));
             bundle.putBoolean("coloros_consume_anim", prefs.getBoolean("coloros_consume_anim", true));
+            bundle.putBoolean("screenrec_nav_long_press",
+                    prefs.getBoolean("screenrec_nav_long_press", false));
+            bundle.putBoolean("screenrec_nav_double_click",
+                    prefs.getBoolean("screenrec_nav_double_click", false));
             bundle.putInt("edge_scroll_margin", prefs.getInt("edge_scroll_margin", 86));
             Set<String> blacklist = prefs.getStringSet("gesture_blacklist", null);
             bundle.putStringArrayList("gesture_blacklist",
@@ -1263,6 +1267,14 @@ public final class PortalSystemUiModule {
                 }
                 if (bundle.containsKey("coloros_consume_anim")) {
                     editor.putBoolean("coloros_consume_anim", bundle.getBoolean("coloros_consume_anim", true));
+                }
+                if (bundle.containsKey("screenrec_nav_long_press")) {
+                    editor.putBoolean("screenrec_nav_long_press",
+                            bundle.getBoolean("screenrec_nav_long_press", false));
+                }
+                if (bundle.containsKey("screenrec_nav_double_click")) {
+                    editor.putBoolean("screenrec_nav_double_click",
+                            bundle.getBoolean("screenrec_nav_double_click", false));
                 }
                 if (bundle.containsKey("edge_scroll_margin")) {
                     editor.putInt("edge_scroll_margin", bundle.getInt("edge_scroll_margin", 86));

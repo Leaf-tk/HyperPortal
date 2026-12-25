@@ -62,6 +62,12 @@ fun DragSharePage(bottomPadding: Dp) {
     var edgeScrollMargin by remember {
         mutableIntStateOf(HyperPortalPreferences.getConfig(context).edgeScrollMargin)
     }
+    var expandEdgeScrollRange by remember {
+        mutableStateOf(
+            HyperPortalPreferences.getExpandEdgeScrollRange(context) ||
+                edgeScrollMargin > HyperPortalPreferences.DEFAULT_MAX_EDGE_SCROLL_MARGIN,
+        )
+    }
     var longPressDuration by remember {
         mutableIntStateOf(HyperPortalPreferences.getConfig(context).longPressDuration)
     }
@@ -112,6 +118,8 @@ fun DragSharePage(bottomPadding: Dp) {
                 targetFreeform = config.targetFreeform
                 landscapeTrigger = config.landscapeTrigger
                 edgeScrollMargin = config.edgeScrollMargin
+                expandEdgeScrollRange = HyperPortalPreferences.getExpandEdgeScrollRange(context) ||
+                    config.edgeScrollMargin > HyperPortalPreferences.DEFAULT_MAX_EDGE_SCROLL_MARGIN
                 longPressDuration = config.longPressDuration
                 touchSlop = config.touchSlop
                 immediateDragShadow = config.immediateDragShadow
@@ -332,15 +340,45 @@ fun DragSharePage(bottomPadding: Dp) {
                         HyperPortalPreferences.setTouchSlop(context, rounded)
                     },
                 )
+                SwitchPreference(
+                    title = "扩展边缘滚动触发范围",
+                    summary = if (expandEdgeScrollRange) {
+                        "已扩展至 40–450 dp（适合侧边竖栏或大屏设备）"
+                    } else {
+                        "默认 40–140 dp；开启后可将滑块上限扩展至 450 dp"
+                    },
+                    checked = expandEdgeScrollRange,
+                    enabled = masterSwitch,
+                    onCheckedChange = { checked ->
+                        expandEdgeScrollRange = checked
+                        HyperPortalPreferences.setExpandEdgeScrollRange(context, checked)
+                        if (!checked && edgeScrollMargin > HyperPortalPreferences.DEFAULT_MAX_EDGE_SCROLL_MARGIN) {
+                            edgeScrollMargin = HyperPortalPreferences.DEFAULT_MAX_EDGE_SCROLL_MARGIN
+                            HyperPortalPreferences.setEdgeScrollMargin(context, edgeScrollMargin)
+                        }
+                    },
+                )
+                val edgeScrollMax = if (expandEdgeScrollRange) {
+                    HyperPortalPreferences.MAX_EDGE_SCROLL_MARGIN
+                } else {
+                    HyperPortalPreferences.DEFAULT_MAX_EDGE_SCROLL_MARGIN
+                }
+                val edgeScrollSteps = (edgeScrollMax - HyperPortalPreferences.MIN_EDGE_SCROLL_MARGIN) / 5 - 1
                 SliderPreference(
                     title = "边缘滚动触发区域",
                     summary = "$edgeScrollMargin dp (手指拖至屏幕左右两侧此宽度内触发应用列表滚动)",
-                    value = edgeScrollMargin.toFloat(),
-                    valueRange = 40f..450f,
-                    steps = 81, // 40..450 step 5
+                    value = edgeScrollMargin.coerceIn(
+                        HyperPortalPreferences.MIN_EDGE_SCROLL_MARGIN,
+                        edgeScrollMax,
+                    ).toFloat(),
+                    valueRange = HyperPortalPreferences.MIN_EDGE_SCROLL_MARGIN.toFloat()..edgeScrollMax.toFloat(),
+                    steps = edgeScrollSteps,
                     enabled = masterSwitch,
                     onValueChange = { raw ->
-                        val rounded = (Math.round(raw / 5f) * 5).coerceIn(40, 450)
+                        val rounded = (Math.round(raw / 5f) * 5).coerceIn(
+                            HyperPortalPreferences.MIN_EDGE_SCROLL_MARGIN,
+                            edgeScrollMax,
+                        )
                         edgeScrollMargin = rounded
                         HyperPortalPreferences.setEdgeScrollMargin(context, rounded)
                     },

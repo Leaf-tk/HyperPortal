@@ -26,7 +26,11 @@ object HyperPortalPreferences {
     const val KEY_EDGE_SCROLL_MARGIN = "edge_scroll_margin"
     const val DEFAULT_EDGE_SCROLL_MARGIN = 86
     const val MIN_EDGE_SCROLL_MARGIN = 40
+    const val DEFAULT_MAX_EDGE_SCROLL_MARGIN = 140
     const val MAX_EDGE_SCROLL_MARGIN = 450
+
+    const val KEY_EXPAND_EDGE_SCROLL_RANGE = "expand_edge_scroll_range"
+    const val DEFAULT_EXPAND_EDGE_SCROLL_RANGE = false
 
     const val KEY_LONG_PRESS_DURATION = "long_press_duration"
     const val DEFAULT_LONG_PRESS_DURATION = 800
@@ -502,6 +506,15 @@ object HyperPortalPreferences {
     fun setScreenRecOuterBlurEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit {
             putBoolean(KEY_SCREENREC_OUTER_BLUR, enabled)
+        }
+    }
+
+    fun getExpandEdgeScrollRange(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_EXPAND_EDGE_SCROLL_RANGE, DEFAULT_EXPAND_EDGE_SCROLL_RANGE)
+
+    fun setExpandEdgeScrollRange(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_EXPAND_EDGE_SCROLL_RANGE, enabled)
         }
     }
 

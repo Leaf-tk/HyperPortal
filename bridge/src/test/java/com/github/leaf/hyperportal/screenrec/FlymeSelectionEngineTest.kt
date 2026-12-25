@@ -304,4 +304,38 @@ class FlymeSelectionEngineTest {
         val merged = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
         assertEquals(1, merged.entities.size)
     }
+
+    @Test
+    fun multiPointPolygonDoesNotTruncateLineAndPrefersEightFloatBox() {
+        // 16-float multi-point contour (8 vertices across a 400px-wide horizontal line)
+        val polygon16 = floatArrayOf(
+            100f, 200f,
+            230f, 200f,
+            360f, 200f,
+            500f, 200f,
+            500f, 240f,
+            360f, 240f,
+            230f, 240f,
+            100f, 240f,
+        )
+        assertNull(FQuad.fromCoords(polygon16))
+
+        // 8-float oriented quad box in AICR TL->BL->BR->TR order
+        val box8 = floatArrayOf(100f, 200f, 100f, 240f, 500f, 240f, 500f, 200f)
+        val line = AicrOcrResult.Line(
+            "LineageOS24",
+            polygon16,
+            box8,
+            0,
+            0,
+            0.99f,
+            emptyList(),
+        )
+        val doc = ScreenRecDocument.buildFromOcr(AicrOcrResult("LineageOS24", listOf(line))) { null }
+        assertEquals(1, doc.lines.size)
+        assertEquals(400f, doc.lines[0].bounds.width, 0.01f)
+        assertEquals(40f, doc.lines[0].bounds.height, 0.01f)
+        assertNotNull(doc.lines[0].quad)
+        assertFalse(doc.lines[0].quad!!.isRotated)
+    }
 }

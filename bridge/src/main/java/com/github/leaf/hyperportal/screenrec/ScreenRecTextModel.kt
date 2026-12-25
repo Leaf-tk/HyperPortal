@@ -112,8 +112,13 @@ data class FQuad(
     fun localBounds(): FloatArray = projectSpan(this)
 
     companion object {
-        fun fromCoords(coords: FloatArray?, hintDirX: Float = 0f, hintDirY: Float = 0f): FQuad? {
-            if (coords == null || coords.size < 8) return null
+        fun fromCoords(
+            coords: FloatArray?,
+            hintDirX: Float = 0f,
+            hintDirY: Float = 0f,
+            preferLongEdge: Boolean = false,
+        ): FQuad? {
+            if (coords == null || coords.size != 8) return null
             var px = floatArrayOf(coords[0], coords[2], coords[4], coords[6])
             var py = floatArrayOf(coords[1], coords[3], coords[5], coords[7])
             // Check signed cross product (p1-p0) x (p2-p0): in screen coords (y down),
@@ -144,20 +149,44 @@ data class FQuad(
                 }
                 shift
             } else {
-                // Default heuristic: pick the edge whose direction is closest to horizontal right (+X)
-                // when the quad is upside-down, or keep index 0 otherwise.
-                if (px[1] < px[0] && abs(px[1] - px[0]) > abs(py[1] - py[0])) 2 else 0
+                // Pick a valid edge across any CW/CCW starting corner:
+                // prefer long edges for multi-char lines, pointing rightwards (or downwards if vertical).
+                val edgeLen = FloatArray(4) { s ->
+                    val nx = (s + 1) and 3
+                    hypot(px[nx] - px[s], py[nx] - py[s])
+                }
+                val maxEdge = max(max(edgeLen[0], edgeLen[1]), max(edgeLen[2], edgeLen[3]))
+                var shift = 0
+                var bestScore = -Float.MAX_VALUE
+                var foundForward = false
+                for (s in 0..3) {
+                    if (preferLongEdge && edgeLen[s] < maxEdge * 0.99f) continue
+                    val nx = (s + 1) and 3
+                    val ex = px[nx] - px[s]
+                    val ey = py[nx] - py[s]
+                    val forward = ex >= -abs(ey) * 0.25f
+                    if (foundForward && !forward) continue
+                    val score = if (forward) ex + ey * 0.001f else ey
+                    if ((forward && !foundForward) || score > bestScore) {
+                        foundForward = forward
+                        bestScore = score
+                        shift = s
+                    }
+                }
+                shift
             }
             val i0 = bestShift and 3
             val i1 = (bestShift + 1) and 3
             val i2 = (bestShift + 2) and 3
             val i3 = (bestShift + 3) and 3
-            return FQuad(
+            val quad = FQuad(
                 px[i0], py[i0],
                 px[i1], py[i1],
                 px[i2], py[i2],
                 px[i3], py[i3],
             )
+            if (quad.length < 2f || quad.thickness < 2f) return null
+            return quad
         }
 
         fun sliceAlong(lineQuad: FQuad, t0: Float, t1: Float): FQuad {
@@ -251,9 +280,16 @@ class ScreenRecDocument(
                         hintY = lastC.centerY - firstC.centerY
                     }
                 }
-                val lineQuad = FQuad.fromCoords(src.polygon, hintX, hintY)
-                    ?: FQuad.fromCoords(src.box, hintX, hintY)
-                val lineRect = lineQuad?.boundingRect() ?: toFRect(src.box, src.polygon) ?: continue
+                val fullRect = toFRect(src.box, src.polygon) ?: continue
+                var lineQuad = FQuad.fromCoords(src.box, hintX, hintY, preferLongEdge = lineText.length >= 2)
+                    ?: FQuad.fromCoords(src.polygon, hintX, hintY, preferLongEdge = lineText.length >= 2)
+                if (lineQuad != null) {
+                    val qBounds = lineQuad.boundingRect()
+                    if (qBounds.width < fullRect.width * 0.5f || qBounds.height < fullRect.height * 0.5f) {
+                        lineQuad = null
+                    }
+                }
+                val lineRect = lineQuad?.boundingRect() ?: fullRect
                 val lineUx = if (lineQuad != null && lineQuad.length > 0.001f) (lineQuad.x1 - lineQuad.x0) else hintX
                 val lineUy = if (lineQuad != null && lineQuad.length > 0.001f) (lineQuad.y1 - lineQuad.y0) else hintY
                 val nextPara = if (i + 1 < rawLines.size) rawLines[i + 1].paragraphIndex else -1
@@ -264,8 +300,8 @@ class ScreenRecDocument(
                     var idx = 0
                     for (cb in src.chars) {
                         val cText = cb.text ?: continue
-                        val cQuad = FQuad.fromCoords(cb.polygon, lineUx, lineUy)
-                            ?: FQuad.fromCoords(cb.box, lineUx, lineUy)
+                        val cQuad = FQuad.fromCoords(cb.box, lineUx, lineUy)
+                            ?: FQuad.fromCoords(cb.polygon, lineUx, lineUy)
                         val cRect = cQuad?.boundingRect() ?: toFRect(cb.box, cb.polygon) ?: continue
                         chars.add(RecChar(lines.size, idx++, cText, cRect, quad = cQuad))
                     }
@@ -320,7 +356,7 @@ class ScreenRecDocument(
                     continue
                 }
                 val hostLine = lines.firstOrNull { it.lineIndex == e.lineId }
-                val eQuad = FQuad.fromCoords(e.polygon) ?: FQuad.fromCoords(e.box)
+                val eQuad = FQuad.fromCoords(e.box) ?: FQuad.fromCoords(e.polygon)
                 val rect = eQuad?.boundingRect()
                     ?: toFRect(e.box, e.polygon)
                     ?: hostLine?.bounds

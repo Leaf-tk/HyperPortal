@@ -9,6 +9,15 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Prevents a slower static original-image delivery from overwriting an already-ready Live Photo
+ * (e.g. when HyperPortal's LivePhotoDownloadManager beats target-app static `deliverViewImage`).
+ */
+internal fun shouldKeepExistingOriginal(
+    existing: ScreenCaptureSessionStore.OriginalImage?,
+    incoming: ScreenCaptureSessionStore.OriginalImage,
+): Boolean = existing?.isLivePhoto == true && !incoming.isLivePhoto
+
+/**
  * In-process handoff store holding the one-shot screenshot, optional
  * Flyme-style View-tree snapshot, and background-resolved original images
  * for a recognition session token.
@@ -169,7 +178,16 @@ object ScreenCaptureSessionStore {
     fun putOriginalImage(token: String, image: OriginalImage) {
         if (!isValidSessionToken(token)) return
         val bucket = originalImages.computeIfAbsent(token) { ConcurrentHashMap() }
-        bucket[image.index] = image
+        var keptExisting = false
+        bucket.compute(image.index) { _, existing ->
+            if (shouldKeepExistingOriginal(existing, image)) {
+                keptExisting = true
+                existing
+            } else {
+                image
+            }
+        }
+        if (keptExisting) return
         if (image.isLivePhoto) {
             val meta = liveMetas[token]?.get(image.index)
             if (meta != null && meta.status != LiveStatus.READY) {

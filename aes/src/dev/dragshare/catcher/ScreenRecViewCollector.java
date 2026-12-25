@@ -91,8 +91,8 @@ final class ScreenRecViewCollector {
     private static final float OCCLUSION_DROP_RATIO = 0.45f;
     private static final int MAX_VISITED_VIEWS = 1400;
     private static final int MAX_TEXT_LINES = 180;
-    private static final int MAX_IMAGE_CANDIDATES = 24;
-    private static final int MAX_OUTPUT_IMAGES = 8;
+    private static final int MAX_IMAGE_CANDIDATES = 64;
+    private static final int MAX_OUTPUT_IMAGES = 16;
     private static final int MIN_IMAGE_SIZE_PX = 130;
     private static final int SMALL_ICON_THRESHOLD_PX = 220;
     private static final int MAX_SKIP_LOGS = 40;
@@ -221,7 +221,9 @@ final class ScreenRecViewCollector {
         if (!state.liveRules.isEmpty()) {
             mergeLiveCandidates(state);
         }
+        int rawImgs = state.images.size();
         filterOccludedCandidates(state.images, state);
+        int afterOcc = state.images.size();
 
         final List<TextEntry> texts = new ArrayList<>(state.texts);
         final List<ImageCandidate> dedupedCandidates = filterAndDedupeImages(state.images, state);
@@ -249,7 +251,7 @@ final class ScreenRecViewCollector {
                     adPos,
                     currentPageIndex,
                     c.allowBroadSearch));
-            if (i < 8) {
+            if (i < 16) {
                 if (boxesDiag.length() > 0) boxesDiag.append(' ');
                 View sv = c.sourceView != null ? c.sourceView : c.liveView;
                 String cls = sv != null ? sv.getClass().getSimpleName() : "?";
@@ -275,14 +277,17 @@ final class ScreenRecViewCollector {
                 + " root=" + root.getClass().getSimpleName()
                 + " visited=" + state.visited
                 + " texts=" + texts.size() + " images=" + images.size()
+                + " rawImgs=" + rawImgs + " afterOcc=" + afterOcc
                 + " liveRules=" + state.liveRules.size() + " liveCand=" + liveCandCount
                 + " pageIdx=" + currentPageIndex
                 + " elapsed_ms=" + (System.currentTimeMillis() - start));
         if (boxesDiag.length() > 0) {
             PortalLog.i(TAG, "boxes " + boxesDiag + " wins=" + describeWindows(pkg));
         }
-        if (images.isEmpty() && !state.skipLogs.isEmpty()) {
-            PortalLog.i(TAG, "skipImg pkg=" + pkg + " " + state.skipLogs);
+        if (!state.skipLogs.isEmpty()) {
+            int limit = Math.min(state.skipLogs.size(), 12);
+            PortalLog.i(TAG, "skipImg pkg=" + pkg + " count=" + state.skipLogs.size()
+                    + " " + state.skipLogs.subList(0, limit));
         }
 
         if (texts.isEmpty() && images.isEmpty()) {
@@ -1034,13 +1039,32 @@ final class ScreenRecViewCollector {
     private static void recordOccluderIfAny(View view, int left, int top, int vw, int vh,
                                             int drawOrder, CollectorState state) {
         if (state.occluders.size() >= MAX_OCCLUDERS || vw < 120 || vh < 120) return;
+        if (Math.abs(view.getScaleX()) < 0.1f || Math.abs(view.getScaleY()) < 0.1f) return;
+        Rect vis = new Rect();
+        if (!view.getGlobalVisibleRect(vis) || vis.width() < 120 || vis.height() < 120) return;
         boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
         boolean isImage = false;
         if (view instanceof ImageView && view.getAlpha() >= 0.85f) {
+            String clsName = view.getClass().getName();
+            String idName = safeResourceName(view);
             Drawable d = ((ImageView) view).getDrawable();
-            if (d != null && !(d instanceof GradientDrawable) && !(d instanceof VectorDrawable)
-                    && isValidImageDrawable(d)) {
-                isImage = true;
+            String dName = d != null ? d.getClass().getName() : "";
+            boolean isAnimDrawable = dName.contains("Lottie") || dName.contains("Pag")
+                    || dName.contains("Svga") || dName.contains("Anim");
+            if (d != null && !isAnimDrawable && !isBlacklistedImageName(clsName, idName, vw, vh)
+                    && !(d instanceof GradientDrawable) && !(d instanceof VectorDrawable)) {
+                if (d instanceof BitmapDrawable) {
+                    Bitmap b = ((BitmapDrawable) d).getBitmap();
+                    if (b != null && !b.isRecycled() && b.getWidth() >= 64 && b.getHeight() >= 64
+                            && (!b.hasAlpha()
+                            || (vw >= state.screenW * 0.55f && vh >= state.screenH * 0.35f))) {
+                        isImage = true;
+                    }
+                } else if (d.getOpacity() == android.graphics.PixelFormat.OPAQUE
+                        || (isValidImageDrawable(d)
+                        && vw >= state.screenW * 0.65f && vh >= state.screenH * 0.45f)) {
+                    isImage = true;
+                }
             }
         }
         boolean isOpaquePanel = false;
@@ -1099,6 +1123,7 @@ final class ScreenRecViewCollector {
             Region covered = new Region();
             boolean anyIntersect = false;
             String topOccCls = null;
+            Rect topOccRect = null;
             int topOccArea = 0;
             for (OccluderRef o : state.occluders) {
                 if (o.drawOrder <= c.drawOrder) continue;
@@ -1110,6 +1135,7 @@ final class ScreenRecViewCollector {
                 if (oArea > topOccArea && tmp.width() >= base.width() * 0.5f) {
                     topOccArea = oArea;
                     topOccCls = o.view.getClass().getSimpleName();
+                    topOccRect = o.rect;
                 }
                 covered.op(tmp, Region.Op.UNION);
                 anyIntersect = true;
@@ -1123,9 +1149,14 @@ final class ScreenRecViewCollector {
                 }
             }
             if (covArea > OCCLUSION_DROP_RATIO * rawArea) {
+                String occInfo = topOccCls != null
+                        ? "occludedBy:" + topOccCls + (topOccRect != null
+                        ? "(" + topOccRect.left + "," + topOccRect.top + ","
+                        + topOccRect.right + "," + topOccRect.bottom + ")" : "")
+                        : "occluded";
                 state.recordSkip(c.sourceView.getClass().getSimpleName(), "", null,
                         c.rect.width(), c.rect.height(),
-                        "occluded" + (topOccCls != null ? "By:" + topOccCls : ""));
+                        occInfo + "@" + c.rect.left + "," + c.rect.top);
                 continue;
             }
             kept.add(c);
@@ -1285,6 +1316,13 @@ final class ScreenRecViewCollector {
                 break;
             }
         }
+        // Present top-to-bottom, left-to-right so idx=0 is the first visible image on screen.
+        Collections.sort(result, (a, b) -> {
+            if (Math.abs(a.rect.top - b.rect.top) < 48) {
+                return Integer.compare(a.rect.left, b.rect.left);
+            }
+            return Integer.compare(a.rect.top, b.rect.top);
+        });
         return result;
     }
 

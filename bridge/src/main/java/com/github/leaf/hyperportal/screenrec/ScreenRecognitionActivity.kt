@@ -232,6 +232,7 @@ class ScreenRecognitionActivity : Activity() {
         // Stage 1c: Observe background-resolved original images & animated GIFs/WebPs.
         ScreenCaptureSessionStore.observeOriginalImages(sessionToken) { orig ->
             if (isDestroyed || isFinishing) return@observeOriginalImages
+            if (shouldKeepExistingOriginal(originalImages[orig.index], orig)) return@observeOriginalImages
             originalImages[orig.index] = orig
             refreshImageBadges()
         }
@@ -657,7 +658,7 @@ class ScreenRecognitionActivity : Activity() {
             val meta = liveMetas[origIdx]
             when {
                 orig?.isLivePhoto == true -> badges[canvasIdx] = "实况" to true
-                meta?.status == ScreenCaptureSessionStore.LiveStatus.PENDING -> badges[canvasIdx] = "实况" to true
+                meta != null && meta.status != ScreenCaptureSessionStore.LiveStatus.DEMOTED -> badges[canvasIdx] = "实况" to true
                 orig?.isAnimated == true -> {
                     val label = if (orig.mimeType.equals("image/gif", ignoreCase = true)) "GIF" else "动图"
                     badges[canvasIdx] = label to true

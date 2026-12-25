@@ -2,8 +2,10 @@
 package com.github.leaf.hyperportal.screenrec
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.PriorityBlockingQueue
@@ -78,5 +80,35 @@ class LivePhotoDownloadManagerPriorityTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun shouldKeepExistingOriginalProtectsLivePhotoFromStaticOverwrite() {
+        val dummyFile = File("dummy.jpg")
+        val live = ScreenCaptureSessionStore.OriginalImage(
+            index = 0,
+            file = dummyFile,
+            mimeType = "image/jpeg",
+            isAnimated = false,
+            width = 1200,
+            height = 1600,
+            source = "live-dl",
+            isLivePhoto = true,
+        )
+        val staticImg = ScreenCaptureSessionStore.OriginalImage(
+            index = 0,
+            file = dummyFile,
+            mimeType = "image/jpeg",
+            isAnimated = false,
+            width = 540,
+            height = 403,
+            source = "remote",
+            isLivePhoto = false,
+        )
+
+        assertTrue(shouldKeepExistingOriginal(live, staticImg))
+        assertFalse(shouldKeepExistingOriginal(staticImg, live))
+        assertFalse(shouldKeepExistingOriginal(live, live))
+        assertFalse(shouldKeepExistingOriginal(null, staticImg))
     }
 }

@@ -26,6 +26,7 @@ import java.util.concurrent.RunnableFuture
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -391,6 +392,7 @@ object LivePhotoDownloadManager {
         val completion = ExecutorCompletionService<ByteArray?>(raceExecutor)
         val futures = ArrayList<Future<ByteArray?>>(urls.size)
         val connRefs = ArrayList<AtomicReference<HttpURLConnection?>>(urls.size)
+        val raceDone = AtomicBoolean(false)
         val deadline = System.currentTimeMillis() + budgetMs
         try {
             for (u in urls) {
@@ -399,8 +401,8 @@ object LivePhotoDownloadManager {
                 futures.add(
                     completion.submit(
                         Callable {
-                            if (session.cancelled) return@Callable null
-                            downloadSingleMp4(u, deadline - System.currentTimeMillis(), ref)
+                            if (session.cancelled || raceDone.get()) return@Callable null
+                            downloadSingleMp4(u, deadline - System.currentTimeMillis(), ref, raceDone, session)
                         },
                     ),
                 )
@@ -422,11 +424,13 @@ object LivePhotoDownloadManager {
                     null
                 }
                 if (bytes != null) {
+                    raceDone.set(true)
                     return bytes
                 }
             }
             return null
         } finally {
+            raceDone.set(true)
             for (f in futures) {
                 f.cancel(true)
             }
@@ -443,6 +447,8 @@ object LivePhotoDownloadManager {
         urlStr: String,
         remainingMs: Long,
         connRef: AtomicReference<HttpURLConnection?>,
+        raceDone: AtomicBoolean,
+        session: SessionJobs,
     ): ByteArray? {
         if (remainingMs <= 300L) return null
         var conn: HttpURLConnection? = null
@@ -473,7 +479,9 @@ object LivePhotoDownloadManager {
             }
             bytes
         } catch (t: Throwable) {
-            PortalLog.w(TAG, "dl err url=${shortUrl(urlStr)} ${t.javaClass.simpleName}: ${t.message}")
+            if (!raceDone.get() && !session.cancelled && !Thread.currentThread().isInterrupted) {
+                PortalLog.w(TAG, "dl err url=${shortUrl(urlStr)} ${t.javaClass.simpleName}: ${t.message}")
+            }
             null
         } finally {
             try {

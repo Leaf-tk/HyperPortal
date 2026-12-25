@@ -14040,6 +14040,80 @@ public final class Bridge {
     }
 
 
+    static java.util.List<String> extractScreenRecSeedUrls(Object rawSeed) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (!(rawSeed instanceof AnimatedProbeSeed)) return out;
+        try {
+            AnimatedProbeHint hint = expandAnimatedProbeHint((AnimatedProbeSeed) rawSeed);
+            if (hint == null || hint.candidateUrls.isEmpty()) return out;
+            java.util.ArrayList<AnimatedUrlCandidate> ordered = new java.util.ArrayList<>(hint.candidateUrls);
+            java.util.Collections.sort(ordered, new java.util.Comparator<AnimatedUrlCandidate>() {
+                @Override
+                public int compare(AnimatedUrlCandidate a, AnimatedUrlCandidate b) {
+                    return Integer.compare(b.mScore, a.mScore);
+                }
+            });
+            for (AnimatedUrlCandidate c : ordered) {
+                if (out.size() >= 8) break;
+                if (c.mUrl != null && (c.mUrl.startsWith("http://") || c.mUrl.startsWith("https://"))
+                        && !out.contains(c.mUrl)) {
+                    out.add(c.mUrl);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    static ScreenRecImagePayload resolveScreenRecLocalLivePayloadOnBg(
+            Context ctx, View view, View liveView, View coverView,
+            Bitmap fastBitmap, ScreenRecLivePhoto.Mp4Source localMp4,
+            java.util.List<String> coverUrls, long deadlineMs) {
+        if (localMp4 == null) return null;
+        View coverTarget = coverView != null ? coverView : (view != null ? view : liveView);
+        ScreenRecImagePayload cover = resolveScreenRecLiveCoverOnBg(
+                ctx, coverTarget, liveView, fastBitmap, localMp4.coverUrl,
+                coverUrls != null ? coverUrls : localMp4.coverUrls, localMp4, deadlineMs);
+        if (cover == null) {
+            return null;
+        }
+        cover.mp4Bytes = localMp4.bytes;
+        cover.mp4File = localMp4.file;
+        PortalLog.i(TAG, "screenrec-live local payload ready coverMime=" + cover.mime
+                + " cover=" + cover.width + "x" + cover.height
+                + " src=" + cover.source
+                + " mp4Bytes=" + (localMp4.bytes != null ? localMp4.bytes.length : localMp4.file.length()));
+        return cover;
+    }
+
+    private static AnimatedProbeHint filterHintForScreenRecAnimation(AnimatedProbeHint src) {
+        if (src == null) return null;
+        AnimatedProbeHint copy = new AnimatedProbeHint(src.packageName, src.drawableGeometry);
+        copy.candidatePaths.addAll(src.candidatePaths);
+        copy.candidateUris.addAll(src.candidateUris);
+        copy.candidateBytes.addAll(src.candidateBytes);
+        copy.hashes.addAll(src.hashes);
+        for (AnimatedUrlCandidate c : src.candidateUrls) {
+            if (c == null || c.mUrl == null) continue;
+            String lower = c.mUrl.toLowerCase(Locale.US);
+            boolean explicitAnim = lower.contains(".gif") || lower.contains("awebp")
+                    || lower.contains("animate") || lower.contains("sticker")
+                    || lower.contains("emoji") || lower.contains("heif_anim");
+            boolean staticThumb = (lower.contains("~tplv-") && lower.contains("medium-heic"))
+                    || lower.contains("sc=thumb")
+                    || lower.contains("biz_tag=aweme_comment")
+                    || lower.contains("sns-webpic")
+                    || lower.contains("sns-note-");
+            if (staticThumb && !lower.contains(".gif") && !lower.contains("animate")) {
+                continue;
+            }
+            if (explicitAnim || !lower.contains(".heic")) {
+                copy.candidateUrls.add(c);
+            }
+        }
+        return copy;
+    }
+
     private static ScreenRecImagePayload resolveScreenRecImageOnBgInternal(
             Context ctx, View view, Object rawSeed, Bitmap fastBitmap,
             int screenRectW, int screenRectH) {
@@ -14053,9 +14127,11 @@ public final class Bridge {
         }
 
         // 1. Animated source first (GIF / mangled QQ GIF / animated WebP / emoji hash / geometry / animated URL).
+        //    Skip obvious static thumbnail URLs (e.g. Douyin comment .heic) to avoid wasted downloads.
         try {
             if (hint != null) {
-                ResolvedAnimation anim = resolveAnimatedHintOnBg(ctx, hint);
+                AnimatedProbeHint animHint = filterHintForScreenRecAnimation(hint);
+                ResolvedAnimation anim = resolveAnimatedHintOnBg(ctx, animHint);
                 if (anim != null) {
                     boolean trulyAnim = (anim.file != null && isAnimatedFile(anim.file))
                             || (anim.bytes != null && isAnimatedHead(anim.bytes))
@@ -14142,14 +14218,24 @@ public final class Bridge {
             }
             if (remoteUrl == null && hint != null && !hint.candidateUrls.isEmpty()) {
                 AnimatedUrlCandidate best = null;
+                AnimatedUrlCandidate bestNonHeic = null;
                 for (AnimatedUrlCandidate c : hint.candidateUrls) {
                     if (c.mUrl != null && (c.mUrl.startsWith("http://") || c.mUrl.startsWith("https://"))) {
                         if (best == null || c.mScore > best.mScore) {
                             best = c;
                         }
+                        if (!c.mUrl.toLowerCase(Locale.US).contains(".heic")) {
+                            if (bestNonHeic == null || c.mScore > bestNonHeic.mScore) {
+                                bestNonHeic = c;
+                            }
+                        }
                     }
                 }
-                if (best != null) remoteUrl = best.mUrl;
+                if (bestNonHeic != null) {
+                    remoteUrl = bestNonHeic.mUrl;
+                } else if (best != null) {
+                    remoteUrl = best.mUrl;
+                }
             }
             if (remoteUrl != null && (remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://"))) {
                 byte[] data = downloadScreenRecImage(remoteUrl, 20L * 1024L * 1024L);

@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  * for a recognition session token.
  */
 object ScreenCaptureSessionStore {
-    private const val STALE_MS = 45_000L
+    private const val STALE_MS = 60_000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val entries = ConcurrentHashMap<String, Entry>()
     private val activeTokens = ConcurrentHashMap<String, Long>()
@@ -22,6 +22,8 @@ object ScreenCaptureSessionStore {
     private val snapshotListeners = ConcurrentHashMap<String, (ViewSnapshot) -> Unit>()
     private val originalImages = ConcurrentHashMap<String, ConcurrentHashMap<Int, OriginalImage>>()
     private val originalImageListeners = ConcurrentHashMap<String, (OriginalImage) -> Unit>()
+    private val liveMetas = ConcurrentHashMap<String, ConcurrentHashMap<Int, LivePhotoMeta>>()
+    private val liveMetaListeners = ConcurrentHashMap<String, (LivePhotoMeta) -> Unit>()
     private val pendingTimeouts = ConcurrentHashMap<String, Runnable>()
 
     data class ViewTextLine(
@@ -34,6 +36,21 @@ object ScreenCaptureSessionStore {
         val sourcePackage: String,
         val textLines: List<ViewTextLine>,
         val imageRects: List<FRect>,
+    )
+
+    enum class LiveStatus {
+        PENDING,
+        READY,
+        DEMOTED,
+    }
+
+    data class LivePhotoMeta(
+        val index: Int,
+        val mp4Urls: List<String>,
+        val coverUrls: List<String>,
+        val livePhotoVersion: Int,
+        val hasLocalMp4: Boolean,
+        @Volatile var status: LiveStatus = LiveStatus.PENDING,
     )
 
     data class OriginalImage(
@@ -102,10 +119,67 @@ object ScreenCaptureSessionStore {
     }
 
     @JvmStatic
+    fun putLivePhotoMeta(token: String, meta: LivePhotoMeta) {
+        if (!isValidSessionToken(token)) return
+        if (originalImages[token]?.get(meta.index)?.isLivePhoto == true) {
+            meta.status = LiveStatus.READY
+        }
+        val bucket = liveMetas.computeIfAbsent(token) { ConcurrentHashMap() }
+        bucket[meta.index] = meta
+        val listener = liveMetaListeners[token]
+        if (listener != null) {
+            mainHandler.post { listener(meta) }
+        }
+    }
+
+    fun observeLivePhotoMeta(token: String?, listener: (LivePhotoMeta) -> Unit) {
+        if (token.isNullOrEmpty()) return
+        liveMetaListeners[token] = listener
+        val existing = liveMetas[token]?.values?.toList()
+        if (!existing.isNullOrEmpty()) {
+            mainHandler.post {
+                for (meta in existing) {
+                    listener(meta)
+                }
+            }
+        }
+    }
+
+    fun getLivePhotoMeta(token: String?, index: Int): LivePhotoMeta? {
+        if (token.isNullOrEmpty()) return null
+        return liveMetas[token]?.get(index)
+    }
+
+    fun getOriginalImage(token: String?, index: Int): OriginalImage? {
+        if (token.isNullOrEmpty()) return null
+        return originalImages[token]?.get(index)
+    }
+
+    fun demoteLivePhoto(token: String?, index: Int) {
+        if (token.isNullOrEmpty()) return
+        val meta = liveMetas[token]?.get(index) ?: return
+        meta.status = LiveStatus.DEMOTED
+        val listener = liveMetaListeners[token]
+        if (listener != null) {
+            mainHandler.post { listener(meta) }
+        }
+    }
+
+    @JvmStatic
     fun putOriginalImage(token: String, image: OriginalImage) {
         if (!isValidSessionToken(token)) return
         val bucket = originalImages.computeIfAbsent(token) { ConcurrentHashMap() }
         bucket[image.index] = image
+        if (image.isLivePhoto) {
+            val meta = liveMetas[token]?.get(image.index)
+            if (meta != null && meta.status != LiveStatus.READY) {
+                meta.status = LiveStatus.READY
+                val metaListener = liveMetaListeners[token]
+                if (metaListener != null) {
+                    mainHandler.post { metaListener(meta) }
+                }
+            }
+        }
         val listener = originalImageListeners[token]
         if (listener != null) {
             mainHandler.post { listener(image) }
@@ -131,6 +205,8 @@ object ScreenCaptureSessionStore {
         originalImageListeners.remove(token)
         viewSnapshots.remove(token)
         originalImages.remove(token)
+        liveMetas.remove(token)
+        liveMetaListeners.remove(token)
         activeTokens.remove(token)
         // Do NOT delete staged original files synchronously here: an async save-to-gallery
         // worker may still be reading them; PortalFileProvider prunes dirs older than 5 min.
@@ -178,6 +254,8 @@ object ScreenCaptureSessionStore {
                 snapshotListeners.remove(key)
                 originalImages.remove(key)
                 originalImageListeners.remove(key)
+                liveMetas.remove(key)
+                liveMetaListeners.remove(key)
             }
         }
     }

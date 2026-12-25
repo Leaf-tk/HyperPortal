@@ -50,6 +50,8 @@ class ScreenRecognitionActivity : Activity() {
     private var activeMenuScreenRect: RectF? = null
     private var detectedImageOrigIndices: List<Int> = emptyList()
     private val originalImages = HashMap<Int, ScreenCaptureSessionStore.OriginalImage>()
+    private val liveMetas = HashMap<Int, ScreenCaptureSessionStore.LivePhotoMeta>()
+    private var autoPrefetchedLive = false
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var viewDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var ocrFinished = false
@@ -143,6 +145,16 @@ class ScreenRecognitionActivity : Activity() {
                     activeImageIndex = imageIndex
                     activeImageRect = imageRect
                     activeMenuScreenRect = screenRect
+                    val origIdx = detectedImageOrigIndices.getOrNull(imageIndex)
+                    val token = sessionToken
+                    if (origIdx != null && !token.isNullOrEmpty()) {
+                        val meta = liveMetas[origIdx]
+                        if (meta != null && meta.status == ScreenCaptureSessionStore.LiveStatus.PENDING &&
+                            originalImages[origIdx]?.isLivePhoto != true && meta.mp4Urls.isNotEmpty()
+                        ) {
+                            LivePhotoDownloadManager.enqueue(applicationContext, token, meta, highPriority = true)
+                        }
+                    }
                     menuOverlay.setTextSelectionActive(false)
                     menuOverlay.setImageSelectionActive(true)
                     menuOverlay.showImageMenu(screenRect)
@@ -203,7 +215,21 @@ class ScreenRecognitionActivity : Activity() {
     private fun startRecognition(bitmap: Bitmap) {
         menuOverlay.setStatus("识屏中…")
 
-        // Stage 1b: Observe background-resolved original images & animated GIFs/WebPs.
+        // Stage 1b: Observe instant zero-network Live Photo metadata (lights up "实况" immediately).
+        ScreenCaptureSessionStore.observeLivePhotoMeta(sessionToken) { meta ->
+            if (isDestroyed || isFinishing) return@observeLivePhotoMeta
+            liveMetas[meta.index] = meta
+            refreshImageBadges()
+            val token = sessionToken
+            if (!autoPrefetchedLive && !token.isNullOrEmpty() && !meta.hasLocalMp4 &&
+                meta.status == ScreenCaptureSessionStore.LiveStatus.PENDING && meta.mp4Urls.isNotEmpty()
+            ) {
+                autoPrefetchedLive = true
+                LivePhotoDownloadManager.enqueue(applicationContext, token, meta, highPriority = false)
+            }
+        }
+
+        // Stage 1c: Observe background-resolved original images & animated GIFs/WebPs.
         ScreenCaptureSessionStore.observeOriginalImages(sessionToken) { orig ->
             if (isDestroyed || isFinishing) return@observeOriginalImages
             originalImages[orig.index] = orig
@@ -504,32 +530,35 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onSaveCrop() {
-            val orig = resolveActiveOriginalImage()
-            if (orig != null) {
-                ScreenRecActionExecutor.saveImageFileToGallery(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
-            } else {
-                cropCurrent()?.let { ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, it) }
+            withActiveImageReady { orig ->
+                if (orig != null) {
+                    ScreenRecActionExecutor.saveImageFileToGallery(
+                        this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
+                } else {
+                    cropCurrent()?.let { ScreenRecActionExecutor.saveImageToGallery(this@ScreenRecognitionActivity, it) }
+                }
             }
         }
 
         override fun onCopyCrop() {
-            val orig = resolveActiveOriginalImage()
-            if (orig != null) {
-                ScreenRecActionExecutor.copyImageFile(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
-            } else {
-                cropCurrent()?.let { ScreenRecActionExecutor.copyImage(this@ScreenRecognitionActivity, it) }
+            withActiveImageReady { orig ->
+                if (orig != null) {
+                    ScreenRecActionExecutor.copyImageFile(
+                        this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isAnimated, orig.isLivePhoto)
+                } else {
+                    cropCurrent()?.let { ScreenRecActionExecutor.copyImage(this@ScreenRecognitionActivity, it) }
+                }
             }
         }
 
         override fun onShareCrop() {
-            val orig = resolveActiveOriginalImage()
-            if (orig != null) {
-                ScreenRecActionExecutor.shareImageFile(
-                    this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isLivePhoto)
-            } else {
-                cropCurrent()?.let { ScreenRecActionExecutor.shareImage(this@ScreenRecognitionActivity, it) }
+            withActiveImageReady { orig ->
+                if (orig != null) {
+                    ScreenRecActionExecutor.shareImageFile(
+                        this@ScreenRecognitionActivity, orig.file, orig.mimeType, orig.isLivePhoto)
+                } else {
+                    cropCurrent()?.let { ScreenRecActionExecutor.shareImage(this@ScreenRecognitionActivity, it) }
+                }
             }
         }
 
@@ -597,20 +626,44 @@ class ScreenRecognitionActivity : Activity() {
         }
     }
 
+    private fun withActiveImageReady(onReady: (ScreenCaptureSessionStore.OriginalImage?) -> Unit) {
+        val existing = resolveActiveOriginalImage()
+        if (existing?.isLivePhoto == true) {
+            onReady(existing)
+            return
+        }
+        val origIdx = detectedImageOrigIndices.getOrNull(activeImageIndex)
+        val token = sessionToken
+        val meta = origIdx?.let { liveMetas[it] }
+        if (origIdx != null && !token.isNullOrEmpty() && meta != null &&
+            meta.status == ScreenCaptureSessionStore.LiveStatus.PENDING && meta.mp4Urls.isNotEmpty()
+        ) {
+            Toast.makeText(this, "正在准备实况照片…", Toast.LENGTH_SHORT).show()
+            LivePhotoDownloadManager.awaitOrDownload(applicationContext, token, origIdx) { resolved ->
+                if (!isDestroyed && !isFinishing) {
+                    onReady(resolved ?: resolveActiveOriginalImage())
+                }
+            }
+            return
+        }
+        onReady(existing)
+    }
+
     private fun refreshImageBadges() {
-        if (detectedImageOrigIndices.isEmpty() || originalImages.isEmpty()) return
+        if (detectedImageOrigIndices.isEmpty() || (originalImages.isEmpty() && liveMetas.isEmpty())) return
         val badges = HashMap<Int, Pair<String, Boolean>>()
         detectedImageOrigIndices.forEachIndexed { canvasIdx, origIdx ->
-            val orig = originalImages[origIdx] ?: return@forEachIndexed
+            val orig = originalImages[origIdx]
+            val meta = liveMetas[origIdx]
             when {
-                orig.isLivePhoto -> badges[canvasIdx] = "实况" to true
-                orig.isAnimated -> {
+                orig?.isLivePhoto == true -> badges[canvasIdx] = "实况" to true
+                meta?.status == ScreenCaptureSessionStore.LiveStatus.PENDING -> badges[canvasIdx] = "实况" to true
+                orig?.isAnimated == true -> {
                     val label = if (orig.mimeType.equals("image/gif", ignoreCase = true)) "GIF" else "动图"
                     badges[canvasIdx] = label to true
                 }
-                else -> badges[canvasIdx] = "原图" to false
+                orig != null -> badges[canvasIdx] = "原图" to false
             }
-
         }
         canvasView.setImageBadges(badges)
     }
@@ -669,6 +722,7 @@ class ScreenRecognitionActivity : Activity() {
         }
         ocrRequest?.cancel()
         ocrRequest = null
+        LivePhotoDownloadManager.cancelSession(sessionToken)
         ScreenCaptureSessionStore.clearObserver(sessionToken)
         bgExecutor.shutdownNow()
         canvasView.release()

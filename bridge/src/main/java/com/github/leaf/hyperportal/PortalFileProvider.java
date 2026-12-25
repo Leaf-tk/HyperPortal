@@ -66,6 +66,9 @@ public class PortalFileProvider extends ContentProvider {
         if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_VIEW_IMAGE.equals(method)) {
             return handleDeliverViewImage(arg, extras);
         }
+        if (ScreenRecognitionContract.PROVIDER_METHOD_DELIVER_LIVE_META.equals(method)) {
+            return handleDeliverLiveMeta(arg, extras);
+        }
         if ("getLogConfig".equals(method)) {
             Context ctx = getContext();
             if (ctx == null) return null;
@@ -232,6 +235,40 @@ public class PortalFileProvider extends ContentProvider {
         return result;
     }
 
+    private Bundle handleDeliverLiveMeta(String token, Bundle extras) {
+        Bundle result = new Bundle();
+        result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, false);
+        if (extras == null || !isSafeToken(token)
+                || !ScreenCaptureSessionStore.isValidSessionToken(token)) {
+            return result;
+        }
+        int index = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_INDEX, -1);
+        if (index < 0 || index >= 32) {
+            return result;
+        }
+        ArrayList<String> mp4Urls = extras.getStringArrayList(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_MP4_URLS);
+        ArrayList<String> coverUrls = extras.getStringArrayList(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_COVER_URLS);
+        int liveVersion = extras.getInt(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_LIVE_VERSION, 1);
+        boolean hasLocalMp4 = extras.getBoolean(ScreenRecognitionContract.EXTRA_VIEW_IMAGE_HAS_LOCAL_MP4, false);
+        if (!hasLocalMp4 && (mp4Urls == null || mp4Urls.isEmpty())) {
+            return result;
+        }
+        ScreenCaptureSessionStore.putLivePhotoMeta(
+                token,
+                new ScreenCaptureSessionStore.LivePhotoMeta(
+                        index,
+                        mp4Urls != null ? new ArrayList<>(mp4Urls) : new ArrayList<>(),
+                        coverUrls != null ? new ArrayList<>(coverUrls) : new ArrayList<>(),
+                        liveVersion,
+                        hasLocalMp4,
+                        ScreenCaptureSessionStore.LiveStatus.PENDING));
+        PortalLog.i(TAG, "deliverViewLiveMeta ok token=" + token + " idx=" + index
+                + " local=" + hasLocalMp4 + " urls=" + (mp4Urls != null ? mp4Urls.size() : 0)
+                + " covers=" + (coverUrls != null ? coverUrls.size() : 0));
+        result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, true);
+        return result;
+    }
+
     private Bundle handleDeliverViewImage(String token, Bundle extras) {
         Bundle result = new Bundle();
         result.putBoolean(ScreenRecognitionContract.RESULT_ACCEPTED, false);
@@ -391,7 +428,8 @@ public class PortalFileProvider extends ContentProvider {
             PortalLog.w(TAG, "tryMuxLivePhotoFile mp4 read failed idx=" + index, t);
             return null;
         }
-        if (mp4Bytes == null || mp4Bytes.length < 16 * 1024 || !MotionPhotoMuxer.isMp4(mp4Bytes, mp4Bytes.length)) {
+        if (mp4Bytes == null || mp4Bytes.length < 16 * 1024
+                || !MotionPhotoMuxer.isCompleteMp4(mp4Bytes, mp4Bytes.length)) {
             PortalLog.w(TAG, "tryMuxLivePhotoFile invalid mp4 idx=" + index
                     + " len=" + (mp4Bytes != null ? mp4Bytes.length : -1));
             return null;

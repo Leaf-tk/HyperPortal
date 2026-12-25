@@ -22,6 +22,7 @@ object ScreenRecognitionContract {
     const val PROVIDER_METHOD_DELIVER_CAPTURE = "deliverScreenCapture"
     const val PROVIDER_METHOD_DELIVER_VIEW_SNAPSHOT = "deliverViewSnapshot"
     const val PROVIDER_METHOD_DELIVER_VIEW_IMAGE = "deliverViewImage"
+    const val PROVIDER_METHOD_DELIVER_LIVE_META = "deliverViewLiveMeta"
     const val SCREENREC_FILE_AUTHORITY = "com.github.leaf.hyperportal.screenrec.files"
     const val CAPTURE_FALLBACK_PATH_SEGMENT = "screenrec_capture"
 
@@ -50,6 +51,10 @@ object ScreenRecognitionContract {
     const val EXTRA_VIEW_IMAGE_SOURCE = "view_image_source"
     const val EXTRA_VIEW_IMAGE_VIDEO_PFD = "view_image_video_pfd"
     const val EXTRA_VIEW_IMAGE_IS_LIVE = "view_image_is_live"
+    const val EXTRA_VIEW_IMAGE_MP4_URLS = "view_image_mp4_urls"
+    const val EXTRA_VIEW_IMAGE_COVER_URLS = "view_image_cover_urls"
+    const val EXTRA_VIEW_IMAGE_LIVE_VERSION = "view_image_live_version"
+    const val EXTRA_VIEW_IMAGE_HAS_LOCAL_MP4 = "view_image_has_local_mp4"
 
 
     const val STATUS_OK = "ok"

@@ -82,6 +82,70 @@ object MotionPhotoMuxer {
     }
 
     /**
+     * Full ISO-BMFF top-level box chain validation: ensures the bytes start with a
+     * valid non-HEIF/AVIF `ftyp`, tile cleanly to `length` with no truncation or
+     * zero-padded tail, and contain both `moov` and `mdat`.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun isCompleteMp4(data: ByteArray?, length: Int = data?.size ?: 0): Boolean {
+        if (data == null || length < 24 || length > data.size) return false
+        if (!isMp4(data, length)) return false
+        var pos = 0L
+        val end = length.toLong()
+        var hasMoov = false
+        var hasMdat = false
+        while (pos + 8L <= end) {
+            val idx = pos.toInt()
+            var size = ((data[idx].toLong() and 0xFFL) shl 24) or
+                ((data[idx + 1].toLong() and 0xFFL) shl 16) or
+                ((data[idx + 2].toLong() and 0xFFL) shl 8) or
+                (data[idx + 3].toLong() and 0xFFL)
+            val headerSize: Long
+            if (size == 1L) {
+                if (pos + 16L > end) return false
+                size = ((data[idx + 8].toLong() and 0xFFL) shl 56) or
+                    ((data[idx + 9].toLong() and 0xFFL) shl 48) or
+                    ((data[idx + 10].toLong() and 0xFFL) shl 40) or
+                    ((data[idx + 11].toLong() and 0xFFL) shl 32) or
+                    ((data[idx + 12].toLong() and 0xFFL) shl 24) or
+                    ((data[idx + 13].toLong() and 0xFFL) shl 16) or
+                    ((data[idx + 14].toLong() and 0xFFL) shl 8) or
+                    (data[idx + 15].toLong() and 0xFFL)
+                headerSize = 16L
+            } else if (size == 0L) {
+                size = end - pos
+                headerSize = 8L
+            } else {
+                headerSize = 8L
+            }
+            if (size < headerSize || pos + size > end) return false
+            val t0 = data[idx + 4]
+            val t1 = data[idx + 5]
+            val t2 = data[idx + 6]
+            val t3 = data[idx + 7]
+            val b0 = t0.toInt() and 0xFF
+            val b1 = t1.toInt() and 0xFF
+            val b2 = t2.toInt() and 0xFF
+            val b3 = t3.toInt() and 0xFF
+            if (b0 !in 0x20..0x7E || b1 !in 0x20..0x7E || b2 !in 0x20..0x7E || b3 !in 0x20..0x7E) {
+                return false
+            }
+            if (t0 == 'm'.code.toByte() && t1 == 'o'.code.toByte() &&
+                t2 == 'o'.code.toByte() && t3 == 'v'.code.toByte()
+            ) {
+                hasMoov = true
+            } else if (t0 == 'm'.code.toByte() && t1 == 'd'.code.toByte() &&
+                t2 == 'a'.code.toByte() && t3 == 't'.code.toByte()
+            ) {
+                hasMdat = true
+            }
+            pos += size
+        }
+        return pos == end && hasMoov && hasMdat
+    }
+
+    /**
      * Converts non-JPEG cover bytes (PNG / WebP / GIF first frame) into a
      * high-quality (95%) JPEG. Android runtime only; unit tests call
      * {@link #mux} directly with JPEG bytes.

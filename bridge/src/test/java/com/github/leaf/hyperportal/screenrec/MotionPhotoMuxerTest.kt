@@ -327,4 +327,52 @@ class MotionPhotoMuxerTest {
             MotionPhotoMuxer.mux(jpeg.copyOfRange(0, jpeg.size - 40), mp4)
         }
     }
+
+    private fun makeBoxedMp4(brand: String = "isom", mdatSize: Int = 64): ByteArray {
+        fun box(type: String, payloadSize: Int): ByteArray {
+            val len = 8 + payloadSize
+            val b = ByteArray(len)
+            b[0] = ((len shr 24) and 0xFF).toByte()
+            b[1] = ((len shr 16) and 0xFF).toByte()
+            b[2] = ((len shr 8) and 0xFF).toByte()
+            b[3] = (len and 0xFF).toByte()
+            type.toByteArray(StandardCharsets.US_ASCII).copyInto(b, 4)
+            return b
+        }
+        val ftyp = box("ftyp", 16)
+        brand.toByteArray(StandardCharsets.US_ASCII).copyInto(ftyp, 8)
+        "isommp42".toByteArray(StandardCharsets.US_ASCII).copyInto(ftyp, 16)
+        val moov = box("moov", 16)
+        val mdat = box("mdat", mdatSize)
+        return ftyp + moov + mdat
+    }
+
+    @Test
+    fun isCompleteMp4ValidatesBoxTilingAndRejectsPaddedOrTruncatedStreams() {
+        val valid = makeBoxedMp4("isom", 256)
+        assertTrue(MotionPhotoMuxer.isCompleteMp4(valid))
+
+        // Zero-padded 1MB preload tail (like XHS live_photo_netcache without -map slicing)
+        val padded = valid + ByteArray(2048)
+        assertFalse(MotionPhotoMuxer.isCompleteMp4(padded))
+
+        // Truncated inside mdat
+        assertFalse(MotionPhotoMuxer.isCompleteMp4(valid.copyOfRange(0, valid.size - 16)))
+
+        // Still-image HEIC brand
+        assertFalse(MotionPhotoMuxer.isCompleteMp4(makeBoxedMp4("heic", 256)))
+
+        // Missing moov box (ftyp + mdat only)
+        val ftypAndMdat = ByteArray(64)
+        ftypAndMdat[3] = 24
+        "ftyp".toByteArray(StandardCharsets.US_ASCII).copyInto(ftypAndMdat, 4)
+        "isom".toByteArray(StandardCharsets.US_ASCII).copyInto(ftypAndMdat, 8)
+        ftypAndMdat[24 + 3] = 40
+        "mdat".toByteArray(StandardCharsets.US_ASCII).copyInto(ftypAndMdat, 28)
+        assertFalse(MotionPhotoMuxer.isCompleteMp4(ftypAndMdat))
+
+        // Random non-MP4 bytes (e.g. music stream / HTML error)
+        assertFalse(MotionPhotoMuxer.isCompleteMp4("ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000music-bytes-padding-1234".toByteArray()))
+        assertFalse(MotionPhotoMuxer.isCompleteMp4(null))
+    }
 }

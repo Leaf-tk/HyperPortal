@@ -237,6 +237,7 @@ final class ScreenRecLivePhoto {
         boolean walkExpired;
         byte[] foundBytesInMemory;
         boolean collectModels;
+        boolean allowBareVideo;
         final List<ModelHit> modelHits = new ArrayList<>();
         final IdentityHashMap<Object, Boolean> modelSeen = new IdentityHashMap<>();
         final IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
@@ -384,7 +385,9 @@ final class ScreenRecLivePhoto {
         long now = SystemClock.uptimeMillis();
         WalkState s = new WalkState(livePhotoVersion, now + 180L);
         s.collectModels = true;
+        s.allowBareVideo = false;
         s.phaseDeadlineUptime = now + 150L;
+        seedXhsNoteDetailDirect(s, activity);
         scanCustomFieldsOf(s, activity, android.app.Activity.class.getName(), "act", 1, 40);
         collectFragmentsOfActivity(s, activity);
         runObjectWalk(s, 640);
@@ -392,6 +395,399 @@ final class ScreenRecLivePhoto {
         pruneEmptyModelHits(s.modelHits);
         mergeOverlappingModelHits(s.modelHits);
         return new PageModelIndex(new ArrayList<>(s.modelHits));
+    }
+
+    /** Zero-network deterministic probe result returned immediately for instant Live badge UI. */
+    static final class ProbeResult {
+        final Mp4Source localMp4;
+        final List<String> mp4Urls;
+        final List<String> coverUrls;
+        final String desc;
+
+        ProbeResult(Mp4Source localMp4, List<String> mp4Urls, List<String> coverUrls, String desc) {
+            this.localMp4 = localMp4;
+            this.mp4Urls = mp4Urls != null ? mp4Urls : Collections.<String>emptyList();
+            this.coverUrls = coverUrls != null ? coverUrls : Collections.<String>emptyList();
+            this.desc = desc;
+        }
+    }
+
+    /**
+     * Strictly zero-network Live Photo probe (cloud-rule direct paths + viewTokens
+     * from Fresco seed + local XHS preload cache). Runs before any remote downloads
+     * so HyperPortal can light up the "实况" badge in milliseconds.
+     */
+    static ProbeResult probeLiveMeta(android.content.Context ctx, View liveView, View coverView,
+                                     Activity activity, int livePhotoVersion,
+                                     int adapterPosition, int currentPageIndex,
+                                     boolean allowBroadSearch, PageModelIndex pageIndex,
+                                     List<String> seedUrls) {
+        if (liveView == null) return null;
+        long startUptime = SystemClock.uptimeMillis();
+        Set<String> viewTokens = buildViewTokens(liveView, coverView, seedUrls);
+
+        ModelHit bestHit = null;
+        boolean trusted = false;
+        String hitSource = null;
+
+        // 0. Cloud-rule direct extractors (OPPO rule.db id=69 / id=70).
+        if (livePhotoVersion >= 2) {
+            ModelHit horizonHit = tryExtractDouyinHorizonHit(liveView, livePhotoVersion, viewTokens);
+            if (horizonHit != null) {
+                bestHit = horizonHit;
+                trusted = true;
+                hitSource = "dy-horizon";
+            }
+            if (!trusted) {
+                ModelHit commentHit = tryExtractDouyinCommentItemHit(liveView, livePhotoVersion, viewTokens);
+                if (commentHit != null) {
+                    bestHit = commentHit;
+                    trusted = true;
+                    hitSource = "dy-comment";
+                }
+            }
+        }
+
+        WalkState s = new WalkState(livePhotoVersion, startUptime + 110L);
+        s.allowBareVideo = allowBroadSearch;
+
+        // 1. Strict view-own scope (e.g. XHS CommentSinglePictureView).
+        if (!trusted) {
+            WalkState sOwn = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 50L);
+            sOwn.collectModels = true;
+            sOwn.allowBareVideo = allowBroadSearch;
+            sOwn.phaseDeadlineUptime = SystemClock.uptimeMillis() + 40L;
+            enqueueViewTagsAndFields(sOwn, liveView, "lv", 0);
+            if (coverView != null && coverView != liveView) {
+                enqueueViewTags(sOwn, coverView, "cv", 0);
+                scanCustomFieldsOf(sOwn, coverView, View.class.getName(), "cvf", 0, 20);
+            }
+            runObjectWalk(sOwn, 160);
+            sOwn.collectModels = false;
+            pruneEmptyModelHits(sOwn.modelHits);
+            mergeOverlappingModelHits(sOwn.modelHits);
+            if (!sOwn.modelHits.isEmpty()) {
+                ModelHit ownHit = selectModelHit(sOwn.modelHits, viewTokens, adapterPosition, currentPageIndex);
+                if (ownHit != null && (sOwn.modelHits.size() <= 1
+                        || ownHit.identityMatched || ownHit.positionMatched)) {
+                    bestHit = ownHit;
+                    trusted = true;
+                    hitSource = "view-own";
+                    s.modelHits.addAll(sOwn.modelHits);
+                }
+            }
+        }
+
+        // 2. Card-local scope.
+        if (!trusted) {
+            View cardRoot = findCardRoot(liveView);
+            s.collectModels = true;
+            s.allowBareVideo = allowBroadSearch;
+            seedCardScopedRoots(s, liveView, coverView, cardRoot);
+            s.phaseDeadlineUptime = SystemClock.uptimeMillis() + 75L;
+            runObjectWalk(s, 320);
+            s.collectModels = false;
+            pruneEmptyModelHits(s.modelHits);
+            mergeOverlappingModelHits(s.modelHits);
+            ModelHit cand = selectModelHit(s.modelHits, viewTokens, adapterPosition, currentPageIndex);
+            if (cand != null && (s.modelHits.size() <= 1
+                    || cand.identityMatched || cand.positionMatched)) {
+                bestHit = cand;
+                trusted = true;
+                hitSource = "card";
+            }
+        }
+
+        // 3. Exact URL token / hex-id match against pre-built PageModelIndex (XHS NoteDetailActivity etc.).
+        if ((!trusted || bestHit == null) && !viewTokens.isEmpty()) {
+            List<ModelHit> identityHits = new ArrayList<>();
+            if (pageIndex != null) {
+                for (ModelHit mh : pageIndex.hits) {
+                    if (hitMatchesTokens(mh, viewTokens)) identityHits.add(mh);
+                }
+            }
+            mergeOverlappingModelHits(identityHits);
+            if (identityHits.size() == 1) {
+                bestHit = identityHits.get(0);
+                bestHit.identityMatched = true;
+                trusted = true;
+                hitSource = "page-token";
+            }
+        }
+
+        if (trusted && bestHit != null) {
+            List<String> coverUrls = new ArrayList<>(bestHit.coverUrls);
+            List<String> mp4Urls = pickBestModelMp4Urls(bestHit, livePhotoVersion, 4);
+            Mp4Source localMp4 = null;
+            for (String lp : bestHit.localPaths) {
+                Mp4Source fromFile = tryLocalFile(fileFromPathString(lp));
+                if (fromFile != null) {
+                    localMp4 = fromFile.withCoverUrls(coverUrls);
+                    hitSource = hitSource + "+local";
+                    break;
+                }
+            }
+            if (localMp4 == null && ctx != null) {
+                for (String uriStr : bestHit.contentUris) {
+                    Mp4Source fromUri = readContentUriMp4(ctx, uriStr, 800L);
+                    if (fromUri != null) {
+                        localMp4 = fromUri.withCoverUrls(coverUrls);
+                        hitSource = hitSource + "+curi";
+                        break;
+                    }
+                }
+            }
+            if (localMp4 == null) {
+                int localProbes = 0;
+                for (File f : s.localFiles) {
+                    if (localProbes++ >= 8) break;
+                    Mp4Source fromFile = tryLocalFile(f);
+                    if (fromFile != null) {
+                        localMp4 = fromFile.withCoverUrls(coverUrls);
+                        hitSource = hitSource + "+cardfile";
+                        break;
+                    }
+                }
+            }
+            if (localMp4 == null && ctx != null && !mp4Urls.isEmpty()) {
+                Mp4Source cached = tryXhsPreloadCache(ctx, mp4Urls);
+                if (cached != null) {
+                    localMp4 = cached.withCoverUrls(coverUrls);
+                    hitSource = hitSource + "+xhs-cache";
+                }
+            }
+            if (localMp4 != null || !mp4Urls.isEmpty()) {
+                PortalLog.i(TAG, "screenrec-live probe hit src=" + hitSource
+                        + " local=" + (localMp4 != null) + " urls=" + mp4Urls.size()
+                        + " covers=" + coverUrls.size() + " tokens=" + viewTokens.size()
+                        + " tookMs=" + (SystemClock.uptimeMillis() - startUptime));
+                return new ProbeResult(localMp4, mp4Urls, coverUrls, hitSource);
+            }
+        }
+
+        // 4. Broad surface-only fallback (real TextureView / SurfaceView only, still ZERO network).
+        if (allowBroadSearch && SystemClock.uptimeMillis() < startUptime + 160L) {
+            WalkState sb = new WalkState(livePhotoVersion, startUptime + 160L);
+            sb.allowBareVideo = true;
+            seedViewLocalRoots(sb, liveView, coverView);
+            seedBroadRoots(sb, liveView, coverView, activity);
+            runObjectWalk(sb, MAX_OBJECT_NODES);
+            Mp4Source localMp4 = null;
+            if (sb.foundBytesInMemory != null) {
+                localMp4 = new Mp4Source(null, sb.foundBytesInMemory, "memory");
+            }
+            if (localMp4 == null) {
+                int probes = 0;
+                for (File f : sb.localFiles) {
+                    if (probes++ >= 20) break;
+                    localMp4 = tryLocalFile(f);
+                    if (localMp4 != null) break;
+                }
+            }
+            if (localMp4 == null) {
+                int probes = 0;
+                for (String lp : sb.localPaths) {
+                    if (probes++ >= 20) break;
+                    localMp4 = tryLocalFile(fileFromPathString(lp));
+                    if (localMp4 != null) break;
+                }
+            }
+            List<String> broadUrls = new ArrayList<>();
+            Collections.sort(sb.urls, new Comparator<UrlCandidate>() {
+                @Override
+                public int compare(UrlCandidate a, UrlCandidate b) {
+                    return Integer.compare(b.score, a.score);
+                }
+            });
+            for (UrlCandidate uc : sb.urls) {
+                if (broadUrls.size() >= 3) break;
+                if (!looksLikeImageUrl(uc.url.toLowerCase(Locale.US)) && !broadUrls.contains(uc.url)) {
+                    broadUrls.add(uc.url);
+                }
+            }
+            if (localMp4 == null && ctx != null && !broadUrls.isEmpty()) {
+                localMp4 = tryXhsPreloadCache(ctx, broadUrls);
+            }
+            if (localMp4 != null || !broadUrls.isEmpty()) {
+                PortalLog.i(TAG, "screenrec-live probe broad local=" + (localMp4 != null)
+                        + " urls=" + broadUrls.size() + " tokens=" + viewTokens.size()
+                        + " tookMs=" + (SystemClock.uptimeMillis() - startUptime));
+                return new ProbeResult(localMp4, broadUrls, null, "broad");
+            }
+        }
+
+        PortalLog.i(TAG, "screenrec-live probe miss liveView=" + liveView.getClass().getSimpleName()
+                + " modelGroups=" + s.modelHits.size() + " trusted=" + trusted
+                + " adapterPos=" + adapterPosition + " pageIdx=" + currentPageIndex
+                + " tokens=" + viewTokens.size()
+                + " pageHits=" + (pageIndex != null ? pageIndex.hits.size() : -1)
+                + " tookMs=" + (SystemClock.uptimeMillis() - startUptime));
+        return null;
+    }
+
+    /** Cloud-rule direct extractor for Douyin FlowPageActivity HorizonViewPager (rule.db id=69). */
+    private static ModelHit tryExtractDouyinHorizonHit(View start, int livePhotoVersion, Set<String> viewTokens) {
+        try {
+            ViewParent p = start.getParent();
+            ViewGroup hvp = null;
+            for (int i = 0; p instanceof ViewGroup && i < 10; i++) {
+                ViewGroup g = (ViewGroup) p;
+                String cn = g.getClass().getName();
+                if (cn.contains("HorizonViewPager")) {
+                    hvp = g;
+                    break;
+                }
+                if (cn.contains("ViewPager2")) {
+                    int cur = invokeIntMethod(g, "getCurrentItem", -1);
+                    if (cur >= 0) {
+                        for (int c = 0; c < g.getChildCount(); c++) {
+                            View ch = g.getChildAt(c);
+                            if (ch instanceof ViewGroup && isRecyclerViewClass(ch.getClass())) {
+                                try {
+                                    Object vh = ch.getClass().getMethod("findViewHolderForAdapterPosition", int.class).invoke(ch, cur);
+                                    Object iv = vh != null ? readFieldDirect(vh, "itemView") : null;
+                                    if (iv instanceof View) hvp = findDescendantByClassName((View) iv, "HorizonViewPager", 4);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    }
+                    if (hvp != null) break;
+                }
+                p = g.getParent();
+            }
+            if (hvp == null) return null;
+            int cur = invokeIntMethod(hvp, "getCurrentItem", -1);
+            Object adapter = hvp.getClass().getMethod("getAdapter").invoke(hvp);
+            if (adapter == null) return null;
+            FieldPlan plan = getFieldPlan(adapter.getClass(), "androidx.recyclerview.widget.RecyclerView$Adapter");
+            for (int i = 0; i < Math.min(plan.fields.length, 20); i++) {
+                Field f = plan.fields[i];
+                if (!List.class.isAssignableFrom(f.getType())) continue;
+                Object listObj = f.get(adapter);
+                if (!(listObj instanceof List)) continue;
+                List<?> list = (List<?>) listObj;
+                if (list.isEmpty()) continue;
+                ModelHit tokenMatch = null;
+                ModelHit curMatch = null;
+                for (int idx = 0; idx < Math.min(list.size(), 30); idx++) {
+                    Object elem = list.get(idx);
+                    if (elem == null) continue;
+                    Object urlStruct = readFieldDirect(elem, "urlStruct");
+                    if (urlStruct == null) urlStruct = elem;
+                    Object videoObj = readFieldDirect(urlStruct, "video");
+                    if (videoObj == null) videoObj = readFieldDirect(urlStruct, "liveVideo");
+                    if (videoObj == null || videoObj instanceof String) continue;
+                    ModelHit mh = new ModelHit(0);
+                    mh.listIndex = idx;
+                    collectVideoMp4Urls(videoObj, mh.mp4Urls, livePhotoVersion);
+                    if (mh.mp4Urls.isEmpty()) continue;
+                    addListStringsFromField(urlStruct, "urlList", mh.coverUrls, true);
+                    addListStringsFromField(urlStruct, "watermarkFreeDownloadUrlList", mh.coverUrls, true);
+                    Object uri = readFieldDirect(urlStruct, "uri");
+                    if (uri instanceof String && !((String) uri).isEmpty()) mh.identity = (String) uri;
+                    if (idx == cur) curMatch = mh;
+                    if (!viewTokens.isEmpty() && hitMatchesTokens(mh, viewTokens)) {
+                        mh.identityMatched = true;
+                        tokenMatch = mh;
+                        break;
+                    }
+                }
+                if (tokenMatch != null) return tokenMatch;
+                if (curMatch != null && (start instanceof TextureView || start instanceof SurfaceView)) {
+                    return curMatch;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static ViewGroup findDescendantByClassName(View root, String nameSubstr, int maxDepth) {
+        if (root == null || maxDepth < 0) return null;
+        if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            if (vg.getClass().getName().contains(nameSubstr)) return vg;
+            for (int i = 0; i < Math.min(vg.getChildCount(), 8); i++) {
+                ViewGroup hit = findDescendantByClassName(vg.getChildAt(i), nameSubstr, maxDepth - 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    /** Cloud-rule direct extractor for Douyin CommentRecyclerView item (rule.db id=70 pattern). */
+    private static ModelHit tryExtractDouyinCommentItemHit(View start, int livePhotoVersion, Set<String> viewTokens) {
+        try {
+            View child = start;
+            ViewParent p = start.getParent();
+            ViewGroup rv = null;
+            View itemView = null;
+            for (int i = 0; p instanceof ViewGroup && i < 12; i++) {
+                ViewGroup g = (ViewGroup) p;
+                if (isRecyclerViewClass(g.getClass())) {
+                    rv = g;
+                    itemView = child;
+                    break;
+                }
+                child = g;
+                p = g.getParent();
+            }
+            if (rv == null || itemView == null) return null;
+            Object vh = null;
+            try {
+                vh = rv.getClass().getMethod("getChildViewHolder", View.class).invoke(rv, itemView);
+            } catch (Throwable ignored) {
+            }
+            if (vh == null) return null;
+            int pos = invokeIntMethod(vh, "getBindingAdapterPosition", -1);
+            if (pos < 0) pos = invokeIntMethod(vh, "getAdapterPosition", -1);
+            WalkState s = new WalkState(livePhotoVersion, SystemClock.uptimeMillis() + 30L);
+            s.collectModels = true;
+            s.allowBareVideo = false;
+            scanCustomFieldsOf(s, vh, "androidx.recyclerview.widget.RecyclerView$ViewHolder", "dyvh", 0, 20);
+            try {
+                Object adapter = rv.getClass().getMethod("getAdapter").invoke(rv);
+                if (adapter != null && pos >= 0) {
+                    scanAdapterListAt(s, adapter, pos, "dyad");
+                }
+            } catch (Throwable ignored) {
+            }
+            runObjectWalk(s, 120);
+            s.collectModels = false;
+            pruneEmptyModelHits(s.modelHits);
+            mergeOverlappingModelHits(s.modelHits);
+            if (s.modelHits.isEmpty()) return null;
+            ModelHit best = selectModelHit(s.modelHits, viewTokens, pos, -1);
+            if (best != null && (best.identityMatched || s.modelHits.size() == 1)) {
+                return best;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Cloud-rule direct seeder for XHS NoteDetailActivity -> finishInterceptor -> noteFeed (rule.db id=71). */
+    private static void seedXhsNoteDetailDirect(WalkState s, Activity activity) {
+        if (activity == null || !activity.getClass().getName().contains("NoteDetailActivity")) return;
+        try {
+            Object interceptor = readFieldDirect(activity, "finishInterceptor");
+            if (interceptor == null) return;
+            Object repo = readFieldDirect(interceptor, "e");
+            if (repo == null) return;
+            Object holder = readFieldDirect(repo, "u");
+            if (holder == null) return;
+            Object noteFeed = readFieldDirect(holder, "d");
+            if (noteFeed == null) return;
+            Object nf = readFieldDirect(noteFeed, "noteFeed");
+            if (nf == null) nf = noteFeed;
+            Object imageList = readFieldDirect(nf, "imageList");
+            if (imageList == null) imageList = readFieldDirect(nf, "imagesList");
+            if (imageList != null) {
+                scanValue(imageList, 0, "xhs.direct.imageList", s);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     static Mp4Source findMp4(android.content.Context ctx, View liveView, View coverView,
@@ -911,7 +1307,16 @@ final class ScreenRecLivePhoto {
     }
 
     private static Set<String> buildViewTokens(View liveView, View coverView) {
+        return buildViewTokens(liveView, coverView, null);
+    }
+
+    private static Set<String> buildViewTokens(View liveView, View coverView, List<String> seedUrls) {
         Set<String> tokens = new HashSet<>();
+        if (seedUrls != null) {
+            for (String u : seedUrls) {
+                if (u != null) addModelTokenUrl(tokens, u);
+            }
+        }
         List<View> targets = new ArrayList<>(4);
         if (liveView != null) targets.add(liveView);
         if (coverView != null && coverView != liveView) targets.add(coverView);
@@ -1069,7 +1474,13 @@ final class ScreenRecLivePhoto {
         for (String ext : IMAGE_EXTENSIONS) {
             if (path.endsWith(ext)) return true;
         }
-        if (lowerUrl.contains("douyinpic.com") || lowerUrl.contains("~tplv-")
+        if (path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".aac")
+                || path.endsWith(".ogg") || path.endsWith(".wav")) {
+            return true;
+        }
+        if (lowerUrl.contains("-music.douyinstatic.com") || lowerUrl.contains("music.douyin")
+                || lowerUrl.contains("/play/music/") || lowerUrl.contains("aweme/v1/play/music")
+                || lowerUrl.contains("douyinpic.com") || lowerUrl.contains("~tplv-")
                 || lowerUrl.contains("imageview2") || lowerUrl.contains(".image")
                 || lowerUrl.contains("sns-webpic") || lowerUrl.contains("sns-note-")
                 || lowerUrl.contains("sns-avatar") || lowerUrl.contains("/avatar/")
@@ -1271,8 +1682,9 @@ final class ScreenRecLivePhoto {
             return true;
         }
 
-        // C. Bare Video model (has VideoUrlModel-typed fields, not base cover UrlModel, not a View).
-        if (!(v instanceof View) && findVideoUrlModelFields(cls).length > 0) {
+        // C. Bare Video model (strictly gated to real player surfaces via allowBareVideo;
+        //    prevents Douyin background BGM Video models from attaching to comment thumbnails).
+        if (s.allowBareVideo && !(v instanceof View) && findVideoUrlModelFields(cls).length > 0) {
             if (s.modelSeen.put(v, Boolean.TRUE) != null) return true;
             ModelHit mh = new ModelHit(objDepth);
             mh.listIndex = listIndex;
@@ -1459,8 +1871,15 @@ final class ScreenRecLivePhoto {
             Field sf = findFieldFast(media.getClass(), "stream");
             Object stream = sf != null ? sf.get(media) : null;
             if (stream == null) {
-                if (mcn.contains("JsonObject") || "com.google.gson.l".equals(mcn)) {
+                if (mcn.contains("JsonObject") || "com.google.gson.l".equals(mcn) || mcn.contains("Map")) {
                     String raw = media.toString();
+                    if (raw != null && raw.length() > 16) {
+                        extractJsonVideoUrls(raw, out, livePhotoVersion);
+                    }
+                }
+                Object mapObj = readFieldDirect(media, "d");
+                if (mapObj instanceof Map) {
+                    String raw = mapObj.toString();
                     if (raw != null && raw.length() > 16) {
                         extractJsonVideoUrls(raw, out, livePhotoVersion);
                     }

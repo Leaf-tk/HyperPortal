@@ -42,6 +42,9 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 @Composable
 fun ScreenRecPage(bottomPadding: Dp) {
     val context = LocalContext.current
+    var ocrEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecOcrEnabled(context))
+    }
     var outerBlurEnabled by remember {
         mutableStateOf(HyperPortalPreferences.getScreenRecOuterBlurEnabled(context))
     }
@@ -71,6 +74,7 @@ fun ScreenRecPage(bottomPadding: Dp) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                ocrEnabled = HyperPortalPreferences.getScreenRecOcrEnabled(context)
                 outerBlurEnabled = HyperPortalPreferences.getScreenRecOuterBlurEnabled(context)
                 triggerHapticEnabled = HyperPortalPreferences.getScreenRecTriggerHaptic(context)
                 screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
@@ -183,6 +187,27 @@ fun ScreenRecPage(bottomPadding: Dp) {
                                 context.startActivity(Intent(Settings.ACTION_SETTINGS))
                             }
                         }
+                    },
+                )
+            }
+        }
+
+        item(key = "title_screen_rec_mode") {
+            SmallTitle(text = "识别方式")
+        }
+        item(key = "card_screen_rec_mode") {
+            Card(modifier = Modifier.nextBlock()) {
+                SwitchPreference(
+                    title = "启用全屏 OCR 识别",
+                    summary = if (ocrEnabled) {
+                        "并行运行系统 AICR 文字识别，补充图片内文字与网页等区域（View 原文优先）"
+                    } else {
+                        "已关闭全屏 OCR，仅使用 View / Canvas 轻量提取（可用于测试纯提取覆盖范围）"
+                    },
+                    checked = ocrEnabled,
+                    onCheckedChange = { checked ->
+                        ocrEnabled = checked
+                        HyperPortalPreferences.setScreenRecOcrEnabled(context, checked)
                     },
                 )
             }

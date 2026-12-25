@@ -115,6 +115,8 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_NAV_LONG_PRESS = false
     const val KEY_SCREENREC_NAV_DOUBLE_CLICK = "screenrec_nav_double_click"
     const val DEFAULT_SCREENREC_NAV_DOUBLE_CLICK = false
+    const val KEY_SCREENREC_OCR_ENABLED = "screenrec_ocr_enabled"
+    const val DEFAULT_SCREENREC_OCR_ENABLED = true
 
     const val KEY_BIGBANG_STYLE = "bigbang_style"
     const val BIGBANG_STYLE_GLASS = "glass"
@@ -552,6 +554,15 @@ object HyperPortalPreferences {
             putBoolean(KEY_SCREENREC_NAV_DOUBLE_CLICK, enabled)
         }
         notifyChanged(context)
+    }
+
+    fun getScreenRecOcrEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_OCR_ENABLED, DEFAULT_SCREENREC_OCR_ENABLED)
+
+    fun setScreenRecOcrEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_OCR_ENABLED, enabled)
+        }
     }
 
     fun getExpandEdgeScrollRange(context: Context): Boolean =

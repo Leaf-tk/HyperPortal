@@ -65,6 +65,8 @@ class ScreenRecognitionActivity : Activity() {
     private var activeQrHit: QrCodeScanner.QrHit? = null
     private var viewDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var ocrDoc: ScreenRecDocument = ScreenRecDocument.empty()
+    private var ocrEnabled = true
+    private var ocrSkipDoneRunnable: Runnable? = null
     private var ocrFinished = false
     private var qrFinished = false
     private var viewSnapReceived = false
@@ -255,7 +257,8 @@ class ScreenRecognitionActivity : Activity() {
     }
 
     private fun startRecognition(bitmap: Bitmap) {
-        menuOverlay.setStatus("识屏中…")
+        ocrEnabled = HyperPortalPreferences.getScreenRecOcrEnabled(this)
+        menuOverlay.setStatus(if (ocrEnabled) "识屏中…" else "提取中…")
 
         // Stage 1b: Observe instant zero-network Live Photo metadata (lights up "实况" immediately).
         ScreenCaptureSessionStore.observeLivePhotoMeta(sessionToken) { meta ->
@@ -330,61 +333,78 @@ class ScreenRecognitionActivity : Activity() {
                     if (doc.lines.isNotEmpty() || imgs.isNotEmpty()) {
                         canvasView.setRecognizing(false)
                     }
+                    if (!ocrEnabled && !ocrFinished) {
+                        ocrSkipDoneRunnable?.let { mainHandler.removeCallbacks(it) }
+                        ocrSkipDoneRunnable = null
+                        ocrFinished = true
+                    }
                     updateRecognitionDoneState()
                 }
             }
         }
 
         // Stage 2: Parallel AICR V2 OCR (downsampled to <= 1920px long edge, coords mapped back 1:1)
-        ocrRequest = AicrOcrClient.recognizeForScreenRec(
-            applicationContext,
-            bitmap,
-            ScreenRecognitionContract.OCR_MAX_EDGE_PX,
-        ) { result, error ->
-            if (isDestroyed || isFinishing) return@recognizeForScreenRec
-            ocrFinished = true
-            bgExecutor.execute {
-                val builtOcrDoc = if (result != null && result.lines.isNotEmpty()) {
-                    val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
-                        SmartActionMatcher.match(text, smartRules, packageProbe)
+        if (!ocrEnabled) {
+            PortalLog.i(TAG, "stage2 OCR disabled; View-only mode")
+            val doneTask = Runnable {
+                ocrSkipDoneRunnable = null
+                if (isDestroyed || isFinishing || ocrFinished) return@Runnable
+                ocrFinished = true
+                updateRecognitionDoneState()
+            }
+            ocrSkipDoneRunnable = doneTask
+            mainHandler.postDelayed(doneTask, 350L)
+        } else {
+            ocrRequest = AicrOcrClient.recognizeForScreenRec(
+                applicationContext,
+                bitmap,
+                ScreenRecognitionContract.OCR_MAX_EDGE_PX,
+            ) { result, error ->
+                if (isDestroyed || isFinishing) return@recognizeForScreenRec
+                ocrFinished = true
+                bgExecutor.execute {
+                    val builtOcrDoc = if (result != null && result.lines.isNotEmpty()) {
+                        val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
+                            SmartActionMatcher.match(text, smartRules, packageProbe)
+                        }
+                        // Drop accidental status-bar / gesture-bar OCR hits (e.g. top-left clock).
+                        val filteredLines = fullDoc.lines.filter { line ->
+                            line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx
+                        }.mapIndexed { idx, line ->
+                            line.copy(
+                                lineIndex = idx,
+                                chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = idx, charIndex = ci) },
+                            )
+                        }
+                        val filteredEntities = fullDoc.entities.filter { entity ->
+                            entity.bounds.centerY > safeTopPx && entity.bounds.centerY < safeBottomPx
+                        }
+                        ScreenRecDocument(filteredLines, filteredEntities)
+                    } else {
+                        if (error != null) {
+                            PortalLog.i(TAG, "OCR returned no text or error: ${error.message}")
+                        }
+                        ScreenRecDocument.empty()
                     }
-                    // Drop accidental status-bar / gesture-bar OCR hits (e.g. top-left clock).
-                    val filteredLines = fullDoc.lines.filter { line ->
-                        line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx
-                    }.mapIndexed { idx, line ->
-                        line.copy(
-                            lineIndex = idx,
-                            chars = line.chars.mapIndexed { ci, ch -> ch.copy(lineIndex = idx, charIndex = ci) },
+                    mainHandler.post {
+                        if (isDestroyed || isFinishing) return@post
+                        ocrDoc = builtOcrDoc
+                        val mergedDoc = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
+                        PortalLog.i(
+                            TAG,
+                            "stage2 view=${viewDoc.lines.size} ocr=${ocrDoc.lines.size} merged=${mergedDoc.lines.size}",
                         )
+                        // Never clobber an active Stage-1 user selection mid-swipe.
+                        if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
+                            ocrLineCount = mergedDoc.lines.size
+                            canvasView.setDocument(mergedDoc)
+                            menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
+                        } else if (ocrLineCount == 0) {
+                            ocrLineCount = mergedDoc.lines.size
+                            menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
+                        }
+                        updateRecognitionDoneState()
                     }
-                    val filteredEntities = fullDoc.entities.filter { entity ->
-                        entity.bounds.centerY > safeTopPx && entity.bounds.centerY < safeBottomPx
-                    }
-                    ScreenRecDocument(filteredLines, filteredEntities)
-                } else {
-                    if (error != null) {
-                        PortalLog.i(TAG, "OCR returned no text or error: ${error.message}")
-                    }
-                    ScreenRecDocument.empty()
-                }
-                mainHandler.post {
-                    if (isDestroyed || isFinishing) return@post
-                    ocrDoc = builtOcrDoc
-                    val mergedDoc = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
-                    PortalLog.i(
-                        TAG,
-                        "stage2 view=${viewDoc.lines.size} ocr=${ocrDoc.lines.size} merged=${mergedDoc.lines.size}",
-                    )
-                    // Never clobber an active Stage-1 user selection mid-swipe.
-                    if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
-                        ocrLineCount = mergedDoc.lines.size
-                        canvasView.setDocument(mergedDoc)
-                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
-                    } else if (ocrLineCount == 0) {
-                        ocrLineCount = mergedDoc.lines.size
-                        menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
-                    }
-                    updateRecognitionDoneState()
                 }
             }
         }
@@ -416,7 +436,9 @@ class ScreenRecognitionActivity : Activity() {
             return
         }
         if (ocrLineCount == 0 && imgCount == 0 && qrCount == 0 && ocrFinished && qrFinished) {
-            menuOverlay.setStatus("未识别到文字，可点左下角框图")
+            menuOverlay.setStatus(
+                if (ocrEnabled) "未识别到文字，可点左下角框图" else "未识别到文字（OCR 已关闭），可点左下角框图",
+            )
         } else {
             menuOverlay.setStatus(null)
         }
@@ -817,6 +839,8 @@ class ScreenRecognitionActivity : Activity() {
     private fun dismissWithFadeOut() {
         if (isDismissing || isFinishing || isDestroyed) return
         isDismissing = true
+        ocrSkipDoneRunnable?.let { mainHandler.removeCallbacks(it) }
+        ocrSkipDoneRunnable = null
         ocrRequest?.cancel()
         ocrRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)
@@ -863,6 +887,8 @@ class ScreenRecognitionActivity : Activity() {
             unregisterReceiver(screenOffReceiver)
         } catch (_: Throwable) {
         }
+        ocrSkipDoneRunnable?.let { mainHandler.removeCallbacks(it) }
+        ocrSkipDoneRunnable = null
         ocrRequest?.cancel()
         ocrRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)

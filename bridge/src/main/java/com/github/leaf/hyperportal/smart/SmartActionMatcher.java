@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.smart;
 
+import com.github.leaf.hyperportal.ocr.AicrNerEntity;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,11 +55,30 @@ public final class SmartActionMatcher {
     private static final Pattern SCHEDULE_SLASH_DATE = Pattern.compile(
             "(?:(\\d{4})\\s*[\\-/\\.]\\s*)?(\\d{1,2})\\s*[\\-/]\\s*(\\d{1,2})(?!\\d)");
     private static final Pattern SCHEDULE_REL_DAY = Pattern.compile(
-            "(今天|今日|明天|明日|后天|大后天|(?:下|本)?(?:周|星期|礼拜)[一二三四五六日天])");
+            "(今天|今日|今晚|今早|明天|明日|明晚|明早|后天|大后天|(?:下|本)?(?:周|星期|礼拜)[一二三四五六日天])");
     private static final Pattern SCHEDULE_TIME_COLON = Pattern.compile(
             "(上午|早上|凌晨|中午|下午|晚上|傍晚)?\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)");
     private static final Pattern SCHEDULE_TIME_CN = Pattern.compile(
             "(上午|早上|凌晨|中午|下午|晚上|傍晚)?\\s*(\\d{1,2})\\s*[点时](?:\\s*(\\d{1,2})\\s*分?|\\s*(半))?");
+    private static final Pattern NER_LOC_THREE_CHAR_CUE = Pattern.compile(
+            "[站馆院场楼厦区路街园店寺山湖港机桥巷村镇校市县广]");
+    private static final Pattern NER_PURE_DIGITS = Pattern.compile("^\\d+$");
+    private static final Pattern NER_PAST_TIME = Pattern.compile(
+            "(昨天|前天|天前|小时前|分钟前|秒前|年前|月前|周前|刚刚)");
+    private static final Pattern NER_SCHEDULE_CUE = Pattern.compile(
+            "(今天|今日|今晚|今早|明天|明日|明晚|明早|后天|大后天|周|星期|礼拜|月|点|时|:|：)");
+    private static final Pattern NER_BARE_MONTH_DAY = Pattern.compile(
+            "^\\d{1,2}\\s*[\\-/]\\s*\\d{1,2}$");
+    private static final Pattern NER_EXPRESS_CODE = Pattern.compile("^[A-Za-z0-9]{8,24}$");
+    private static final Pattern NER_TRAIN_CODE = Pattern.compile("^[GCDZTKYLSC]\\d{1,4}$");
+    private static final Pattern NER_FLIGHT_CODE = Pattern.compile(
+            "^(?=.*[A-Z])[A-Z0-9]{2}\\d{3,4}[A-Z]?$");
+    private static final Set<String> BARE_REGION_NAMES = new HashSet<>(Arrays.asList(
+            "北京", "上海", "天津", "重庆", "河北", "山西", "辽宁", "吉林", "黑龙江",
+            "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南",
+            "广东", "海南", "四川", "贵州", "云南", "陕西", "甘肃", "青海", "台湾",
+            "内蒙古", "广西", "西藏", "宁夏", "新疆", "香港", "澳门", "中国"
+    ));
 
     private static final String[][] MAP_FALLBACKS = new String[][]{
             {"com.autonavi.minimap", "amapuri://search/general?sourceApplication=hyperportal&keyword="},
@@ -453,18 +474,310 @@ public final class SmartActionMatcher {
         }
 
         if (isAddressLike(trimmed)) {
-            String encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8);
-            for (String[] map : MAP_FALLBACKS) {
-                if (probe.isPackageInstalled(map[0])) {
-                    return new MatchResult(TYPE_URL, "address", "搜索地址", map[0],
-                            null, map[1] + encoded, null, "address");
-                }
-            }
-            return new MatchResult(TYPE_URL, "address", "搜索地址", null,
-                    null, "geo:0,0?q=" + encoded, null, "address");
+            return buildMapSearchMatch(trimmed, "address", "搜索地址", probe);
         }
 
         return matchSchedule(trimmed);
+    }
+
+    /**
+     * Converts an entity detected by HyperOS {@code INerService} into an actionable
+     * {@link MatchResult}, preserving ShortX app-link rules for URLs and filtering
+     * noisy province IP tags / past comment timestamps.
+     */
+    public static MatchResult matchNerEntity(int nerType,
+                                             String entityText,
+                                             SmartRuleStore.Rules rules,
+                                             PackageProbe probe) {
+        if (entityText == null || probe == null) {
+            return null;
+        }
+        String clean = sanitizeNerText(entityText);
+        if (clean.isEmpty()) {
+            return null;
+        }
+        switch (nerType) {
+            case AicrNerEntity.TYPE_LOC:
+                return matchNerLocation(clean, probe);
+            case AicrNerEntity.TYPE_TEL:
+                return matchNerPhone(clean, probe);
+            case AicrNerEntity.TYPE_MAIL:
+                return matchNerMail(clean, probe);
+            case AicrNerEntity.TYPE_URL:
+                return matchNerUrl(clean, rules, probe);
+            case AicrNerEntity.TYPE_SCHEDULER:
+                return matchNerSchedule(clean);
+            case AicrNerEntity.TYPE_ENO:
+                return matchNerExpress(clean, probe);
+            case AicrNerEntity.TYPE_TRAIN:
+                return matchNerTrain(clean, probe);
+            case AicrNerEntity.TYPE_FLN:
+                return matchNerFlight(clean, probe);
+            default:
+                return null;
+        }
+    }
+
+    private static MatchResult matchNerLocation(String clean, PackageProbe probe) {
+        if (clean.length() < 3 || clean.length() > 120) {
+            return null;
+        }
+        if (BARE_REGION_NAMES.contains(clean) || NER_PURE_DIGITS.matcher(clean).matches()) {
+            return null;
+        }
+        if (clean.length() == 3 && !NER_LOC_THREE_CHAR_CUE.matcher(clean).find()) {
+            return null;
+        }
+        return buildMapSearchMatch(clean, "ner_address", "导航 · " + truncateLabel(clean, 10), probe);
+    }
+
+    private static MatchResult buildMapSearchMatch(String query,
+                                                   String ruleName,
+                                                   String label,
+                                                   PackageProbe probe) {
+        String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
+        for (String[] map : MAP_FALLBACKS) {
+            if (probe.isPackageInstalled(map[0])) {
+                return new MatchResult(TYPE_URL, ruleName, label, map[0],
+                        null, map[1] + encoded, null, "address");
+            }
+        }
+        return new MatchResult(TYPE_URL, ruleName, label, null,
+                null, "geo:0,0?q=" + encoded, null, "address");
+    }
+
+    private static MatchResult matchNerPhone(String clean, PackageProbe probe) {
+        String digits = clean.replaceAll("[^0-9+]", "");
+        if (digits.length() < 5 || digits.length() > 15) {
+            return null;
+        }
+        String dialerPkg = probe.resolveDefaultDialer();
+        return new MatchResult(TYPE_DIAL, "ner_phone", "拨打 " + truncateLabel(clean, 14),
+                dialerPkg, null, "tel:" + digits, null, "phone");
+    }
+
+    private static MatchResult matchNerMail(String clean, PackageProbe probe) {
+        Matcher m = EMAIL_PATTERN.matcher(clean);
+        if (!m.find()) {
+            return null;
+        }
+        String email = m.group();
+        String mailPkg = probe.resolveDefaultMail();
+        return new MatchResult(TYPE_MAIL, "ner_email", "发邮件", mailPkg,
+                null, "mailto:" + email, null, "email");
+    }
+
+    private static MatchResult matchNerUrl(String clean,
+                                           SmartRuleStore.Rules rules,
+                                           PackageProbe probe) {
+        if (rules != null) {
+            MatchResult ruleMatch = match(clean, rules, probe);
+            if (ruleMatch != null) {
+                return ruleMatch;
+            }
+        }
+        if (clean.contains(".") && !clean.contains(" ")) {
+            String uri = (clean.startsWith("http://") || clean.startsWith("https://"))
+                    ? clean : "https://" + clean;
+            return new MatchResult(TYPE_URL, "ner_url", "打开链接",
+                    probe.resolveDefaultBrowser(), null, uri, null, "url");
+        }
+        return null;
+    }
+
+    private static MatchResult matchNerSchedule(String clean) {
+        if (clean.length() < 2 || clean.length() > 160) {
+            return null;
+        }
+        if (NER_PAST_TIME.matcher(clean).find() || NER_BARE_MONTH_DAY.matcher(clean).matches()) {
+            return null;
+        }
+        String label = "日程 · " + truncateLabel(clean, 10);
+        MatchResult parsed = matchSchedule(clean);
+        if (parsed != null) {
+            return new MatchResult(
+                    TYPE_SCHEDULE,
+                    "ner_schedule",
+                    label,
+                    null,
+                    null,
+                    parsed.targetUri,
+                    null,
+                    "schedule"
+            );
+        }
+        if (!NER_SCHEDULE_CUE.matcher(clean).find()) {
+            return null;
+        }
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        boolean hasTime = applyScheduleTime(clean, cal);
+        if (clean.contains("大后天")) {
+            cal.add(Calendar.DAY_OF_MONTH, 3);
+            if (!hasTime) {
+                cal.set(Calendar.HOUR_OF_DAY, 9);
+                cal.set(Calendar.MINUTE, 0);
+            }
+        } else if (clean.contains("后天")) {
+            cal.add(Calendar.DAY_OF_MONTH, 2);
+            if (!hasTime) {
+                cal.set(Calendar.HOUR_OF_DAY, 9);
+                cal.set(Calendar.MINUTE, 0);
+            }
+        } else if (clean.contains("明晚")) {
+            cal.add(Calendar.DAY_OF_MONTH, 1);
+            if (!hasTime) {
+                cal.set(Calendar.HOUR_OF_DAY, 20);
+                cal.set(Calendar.MINUTE, 0);
+            }
+        } else if (clean.contains("明早") || clean.contains("明天") || clean.contains("明日")) {
+            cal.add(Calendar.DAY_OF_MONTH, 1);
+            if (!hasTime) {
+                cal.set(Calendar.HOUR_OF_DAY, 9);
+                cal.set(Calendar.MINUTE, 0);
+            }
+        } else if (clean.contains("今晚")) {
+            if (!hasTime) {
+                cal.set(Calendar.HOUR_OF_DAY, 20);
+                cal.set(Calendar.MINUTE, 0);
+            }
+        } else if (!hasTime) {
+            cal.add(Calendar.HOUR_OF_DAY, 1);
+            cal.set(Calendar.MINUTE, 0);
+        }
+        String title = clean.length() > 48 ? clean.substring(0, 48) : clean;
+        String encodedTitle = URLEncoder.encode(title, StandardCharsets.UTF_8);
+        return new MatchResult(
+                TYPE_SCHEDULE,
+                "ner_schedule",
+                label,
+                null,
+                null,
+                "schedule://" + cal.getTimeInMillis() + "?title=" + encodedTitle,
+                null,
+                "schedule"
+        );
+    }
+
+    private static boolean applyScheduleTime(String text, Calendar cal) {
+        Matcher colonTime = SCHEDULE_TIME_COLON.matcher(text);
+        if (colonTime.find()) {
+            String meridiem = colonTime.group(1);
+            int hour = safeParseInt(colonTime.group(2), -1);
+            int minute = safeParseInt(colonTime.group(3), -1);
+            if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+                cal.set(Calendar.HOUR_OF_DAY, applyMeridiem(hour, meridiem));
+                cal.set(Calendar.MINUTE, minute);
+                return true;
+            }
+        }
+        Matcher cnTime = SCHEDULE_TIME_CN.matcher(text);
+        if (cnTime.find()) {
+            String meridiem = cnTime.group(1);
+            int hour = safeParseInt(cnTime.group(2), -1);
+            int minute = 0;
+            if (cnTime.group(3) != null) {
+                minute = safeParseInt(cnTime.group(3), 0);
+            } else if (cnTime.group(4) != null) {
+                minute = 30;
+            }
+            if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+                if ((meridiem == null || meridiem.isEmpty())
+                        && (text.contains("今晚") || text.contains("明晚")) && hour < 12) {
+                    hour += 12;
+                } else {
+                    hour = applyMeridiem(hour, meridiem);
+                }
+                cal.set(Calendar.HOUR_OF_DAY, hour);
+                cal.set(Calendar.MINUTE, minute);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static MatchResult matchNerExpress(String clean, PackageProbe probe) {
+        String code = clean.replaceAll("\\s+", "");
+        if (!NER_EXPRESS_CODE.matcher(code).matches()) {
+            return null;
+        }
+        int digitCount = 0;
+        for (int i = 0; i < code.length(); i++) {
+            char ch = code.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                digitCount++;
+            }
+        }
+        if (digitCount < 6) {
+            return null;
+        }
+        String url = "https://www.baidu.com/s?wd="
+                + URLEncoder.encode("快递 " + code, StandardCharsets.UTF_8);
+        return new MatchResult(TYPE_URL, "ner_express", "查快递 · " + truncateLabel(code, 12),
+                probe.resolveDefaultBrowser(), null, url, null, "express");
+    }
+
+    private static MatchResult matchNerTrain(String clean, PackageProbe probe) {
+        String code = clean.replaceAll("\\s+", "").toUpperCase(Locale.US);
+        if (!NER_TRAIN_CODE.matcher(code).matches()) {
+            return null;
+        }
+        String url = "https://www.baidu.com/s?wd="
+                + URLEncoder.encode(code + " 列车时刻表", StandardCharsets.UTF_8);
+        return new MatchResult(TYPE_URL, "ner_train", "查车次 · " + code,
+                probe.resolveDefaultBrowser(), null, url, null, "train");
+    }
+
+    private static MatchResult matchNerFlight(String clean, PackageProbe probe) {
+        String code = clean.replaceAll("\\s+", "").toUpperCase(Locale.US);
+        if (!NER_FLIGHT_CODE.matcher(code).matches()) {
+            return null;
+        }
+        String url = "https://www.baidu.com/s?wd="
+                + URLEncoder.encode(code + " 航班动态", StandardCharsets.UTF_8);
+        return new MatchResult(TYPE_URL, "ner_flight", "查航班 · " + code,
+                probe.resolveDefaultBrowser(), null, url, null, "flight");
+    }
+
+    private static String sanitizeNerText(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.indexOf('\n') < 0 && trimmed.indexOf('\r') < 0) {
+            return trimmed;
+        }
+        StringBuilder sb = new StringBuilder(trimmed.length());
+        String[] parts = trimmed.split("\\r?\\n");
+        for (String part : parts) {
+            String p = part.trim();
+            if (p.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                char prev = sb.charAt(sb.length() - 1);
+                char next = p.charAt(0);
+                if (isAsciiWordChar(prev) && isAsciiWordChar(next)) {
+                    sb.append(' ');
+                }
+            }
+            sb.append(p);
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean isAsciiWordChar(char ch) {
+        return (ch >= '0' && ch <= '9')
+                || (ch >= 'a' && ch <= 'z')
+                || (ch >= 'A' && ch <= 'Z');
+    }
+
+    private static String truncateLabel(String text, int maxChars) {
+        if (text.length() <= maxChars) {
+            return text;
+        }
+        return text.substring(0, maxChars) + "…";
     }
 
     /**
@@ -528,7 +841,8 @@ public final class SmartActionMatcher {
             Matcher relMatcher = SCHEDULE_REL_DAY.matcher(trimmed);
             if (relMatcher.find()) {
                 String token = relMatcher.group(1);
-                if ("明天".equals(token) || "明日".equals(token)) {
+                if ("明天".equals(token) || "明日".equals(token)
+                        || "明晚".equals(token) || "明早".equals(token)) {
                     cal.add(Calendar.DAY_OF_MONTH, 1);
                     hasDate = true;
                 } else if ("后天".equals(token)) {
@@ -537,7 +851,8 @@ public final class SmartActionMatcher {
                 } else if ("大后天".equals(token)) {
                     cal.add(Calendar.DAY_OF_MONTH, 3);
                     hasDate = true;
-                } else if ("今天".equals(token) || "今日".equals(token)) {
+                } else if ("今天".equals(token) || "今日".equals(token)
+                        || "今晚".equals(token) || "今早".equals(token)) {
                     hasDate = true;
                 } else {
                     int targetDow = parseChineseWeekday(token);

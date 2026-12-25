@@ -25,6 +25,7 @@ import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.Toast
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
+import com.github.leaf.hyperportal.ocr.AicrNerClient
 import com.github.leaf.hyperportal.ocr.AicrOcrClient
 import com.github.leaf.hyperportal.smart.AndroidSmartPackageProbe
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
@@ -54,6 +55,9 @@ class ScreenRecognitionActivity : Activity() {
     private var sessionToken: String? = null
     private var frozenBitmap: Bitmap? = null
     private var ocrRequest: AicrOcrClient.Request? = null
+    private var nerRequest: AicrNerClient.Request? = null
+    private var lastNerInputText: String? = null
+    private var activeDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var lastAnchor: RectF? = null
     private var activeImageRect: RectF? = null
     private var activeImageIndex: Int = -1
@@ -317,11 +321,15 @@ class ScreenRecognitionActivity : Activity() {
                     )
                     if (!canvasView.hasSelection() && merged.lines.isNotEmpty()) {
                         ocrLineCount = merged.lines.size
+                        activeDoc = merged
                         canvasView.setDocument(merged)
                         menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(merged))
+                        triggerNerEnrichment(merged)
                     } else if (ocrLineCount == 0 && merged.lines.isNotEmpty()) {
                         ocrLineCount = merged.lines.size
+                        activeDoc = merged
                         menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(merged))
+                        triggerNerEnrichment(merged)
                     }
                     if (imgs.isNotEmpty()) {
                         imgCount = imgs.size
@@ -397,11 +405,15 @@ class ScreenRecognitionActivity : Activity() {
                         // Never clobber an active Stage-1 user selection mid-swipe.
                         if (!canvasView.hasSelection() && (mergedDoc.lines.isNotEmpty() || !viewSnapReceived)) {
                             ocrLineCount = mergedDoc.lines.size
+                            activeDoc = mergedDoc
                             canvasView.setDocument(mergedDoc)
                             menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
+                            triggerNerEnrichment(mergedDoc)
                         } else if (ocrLineCount == 0) {
                             ocrLineCount = mergedDoc.lines.size
+                            activeDoc = mergedDoc
                             menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(mergedDoc))
+                            triggerNerEnrichment(mergedDoc)
                         }
                         updateRecognitionDoneState()
                     }
@@ -449,6 +461,37 @@ class ScreenRecognitionActivity : Activity() {
         return if (id > 0) resources.getDimensionPixelSize(id) else fallback
     }
 
+    private fun triggerNerEnrichment(doc: ScreenRecDocument) {
+        val inputText = ScreenRecDocument.buildNerInputText(doc.lines)
+        if (inputText.isBlank() || inputText == lastNerInputText) {
+            return
+        }
+        lastNerInputText = inputText
+        nerRequest?.cancel()
+        nerRequest = AicrNerClient.extractForScreenRecognition(
+            applicationContext,
+            inputText,
+        ) { entities, error ->
+            if (isDestroyed || isFinishing) return@extractForScreenRecognition
+            if (error != null) {
+                PortalLog.i(TAG, "NER unavailable/failed: ${error.message}")
+                return@extractForScreenRecognition
+            }
+            if (entities.isNullOrEmpty()) return@extractForScreenRecognition
+            bgExecutor.execute {
+                val enriched = doc.withNerEntities(entities) { ner ->
+                    SmartActionMatcher.matchNerEntity(ner.type, ner.text, smartRules, packageProbe)
+                }
+                mainHandler.post {
+                    if (isDestroyed || isFinishing || activeDoc !== doc) return@post
+                    activeDoc = enriched
+                    canvasView.updateDocumentEntities(enriched.entities)
+                    menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(enriched))
+                }
+            }
+        }
+    }
+
     private fun extractScreenSmartSuggestions(doc: ScreenRecDocument): List<SmartActionMatcher.MatchResult> {
         val out = ArrayList<SmartActionMatcher.MatchResult>()
         val seen = HashSet<String>()
@@ -459,18 +502,21 @@ class ScreenRecognitionActivity : Activity() {
                     "schedule" -> 0
                     "app_link" -> 1
                     "url" -> 2
-                    "phone" -> 3
-                    "email" -> 4
-                    "address" -> 5
-                    else -> 6
+                    "express" -> 3
+                    "train" -> 4
+                    "flight" -> 5
+                    "phone" -> 6
+                    "email" -> 7
+                    "address" -> 8
+                    else -> 9
                 }
             }
         for (e in candidates) {
             val m = e.matchResult ?: continue
-            val key = "${m.type}:${m.label}"
+            val key = "${m.type}:${m.targetUri ?: m.label}"
             if (seen.add(key)) {
                 out.add(m)
-                if (out.size >= 3) break
+                if (out.size >= 4) break
             }
         }
         return out
@@ -843,6 +889,8 @@ class ScreenRecognitionActivity : Activity() {
         ocrSkipDoneRunnable = null
         ocrRequest?.cancel()
         ocrRequest = null
+        nerRequest?.cancel()
+        nerRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)
         // Clear fallback flags so fade-out reveals the live underlying app directly.
         window.clearFlags(
@@ -891,6 +939,8 @@ class ScreenRecognitionActivity : Activity() {
         ocrSkipDoneRunnable = null
         ocrRequest?.cancel()
         ocrRequest = null
+        nerRequest?.cancel()
+        nerRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)
         ScreenCaptureSessionStore.clearObserver(sessionToken)
         bgExecutor.shutdownNow()

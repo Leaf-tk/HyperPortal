@@ -371,6 +371,12 @@ class ScreenRecCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Updates smart entities without resetting an active user swipe selection. */
+    fun updateDocumentEntities(entities: List<RecEntity>) {
+        document = ScreenRecDocument(document.lines, entities)
+        invalidate()
+    }
+
     fun setQrHits(hits: List<QrCodeScanner.QrHit>) {
         qrHits = hits
         contentPathDirty = true

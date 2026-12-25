@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.github.leaf.hyperportal.screenrec
 
+import com.github.leaf.hyperportal.ocr.AicrNerEntity
 import com.github.leaf.hyperportal.ocr.AicrOcrResult
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
 import kotlin.math.abs
@@ -256,8 +257,129 @@ class ScreenRecDocument(
     val lines: List<RecLine>,
     val entities: List<RecEntity>,
 ) {
+    /**
+     * Merges offline {@code INerService} entities into this document while keeping
+     * high-priority ShortX rule matches intact and filtering comment-metadata noise.
+     */
+    fun withNerEntities(
+        nerEntities: List<AicrNerEntity>,
+        nerMatcher: (AicrNerEntity) -> SmartActionMatcher.MatchResult?,
+    ): ScreenRecDocument {
+        if (lines.isEmpty() || nerEntities.isEmpty()) return this
+
+        val lineStarts = IntArray(lines.size)
+        var offset = 0
+        for (i in lines.indices) {
+            lineStarts[i] = offset
+            offset += lines[i].text.length + 1
+        }
+
+        val mergedEntities = ArrayList<RecEntity>()
+        val seen = HashSet<String>()
+
+        // 1. Preserve high-priority rule-based matches (ShortX cloud/nolink/app links).
+        for (existing in entities) {
+            val sc = existing.matchResult?.scenario
+            if (sc == "cloud_rule" || sc == "nolink_rule" || sc == "app_link") {
+                addEntityIfUnique(mergedEntities, seen, existing)
+            }
+        }
+
+        // 2. Map INerService entities back to exact line bounds/quads.
+        for (ner in nerEntities) {
+            val nerText = ner.text.trim()
+            if (nerText.isEmpty() || isUiNoiseEntityText(nerText)) continue
+            val hostIdx = findHostLineIndex(lines, lineStarts, ner) ?: continue
+            val hostLine = lines[hostIdx]
+            if ((ner.type == AicrNerEntity.TYPE_LOC || ner.type == AicrNerEntity.TYPE_SCHEDULER) &&
+                isCommentMetaLine(hostLine.text)
+            ) {
+                continue
+            }
+            val match = nerMatcher(ner) ?: continue
+            val lineStart = lineStarts[hostIdx]
+            val lineLen = hostLine.text.length
+            val rawStart = ner.start - lineStart
+            val rawEnd = ner.end - lineStart
+            val localStart: Int
+            val localEnd: Int
+            if (rawStart in 0 until lineLen && rawEnd > rawStart) {
+                localStart = rawStart
+                localEnd = min(lineLen, rawEnd)
+            } else {
+                val found = hostLine.text.indexOf(nerText)
+                if (found >= 0) {
+                    localStart = found
+                    localEnd = min(lineLen, found + nerText.length)
+                } else {
+                    localStart = 0
+                    localEnd = lineLen
+                }
+            }
+            val bounds = sliceLineBounds(hostLine, localStart, localEnd)
+            val quad = sliceLineQuad(hostLine, localStart, localEnd)
+            addEntityIfUnique(
+                mergedEntities,
+                seen,
+                RecEntity(
+                    text = nerText.replace('\n', ' ').trim(),
+                    bounds = bounds,
+                    lineIndex = hostLine.lineIndex,
+                    start = localStart,
+                    end = localEnd,
+                    matchResult = match,
+                    quad = quad,
+                ),
+            )
+        }
+
+        // 3. Keep remaining non-overlapping fallback entities.
+        for (existing in entities) {
+            addEntityIfUnique(mergedEntities, seen, existing)
+        }
+
+        return ScreenRecDocument(lines, mergedEntities)
+    }
+
     companion object {
         fun empty(): ScreenRecDocument = ScreenRecDocument(emptyList(), emptyList())
+
+        fun buildNerInputText(lines: List<RecLine>): String =
+            if (lines.isEmpty()) "" else lines.joinToString("\n") { it.text }
+
+        private fun findHostLineIndex(
+            lines: List<RecLine>,
+            lineStarts: IntArray,
+            ner: AicrNerEntity,
+        ): Int? {
+            if (ner.start >= 0 && ner.end > ner.start) {
+                for (i in lines.indices) {
+                    val start = lineStarts[i]
+                    val end = start + lines[i].text.length
+                    if (ner.start in start until end) {
+                        return i
+                    }
+                }
+            }
+            val needle = ner.text.trim()
+            if (needle.isNotEmpty()) {
+                val firstLine = needle.lineSequence().firstOrNull()?.trim().orEmpty()
+                if (firstLine.isNotEmpty()) {
+                    for (i in lines.indices) {
+                        if (lines[i].text.contains(firstLine)) {
+                            return i
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun isCommentMetaLine(text: String): Boolean {
+            val t = text.trim()
+            if (t.isEmpty()) return false
+            return COMMENT_META_LINE_REGEX.matches(t)
+        }
 
         fun buildFromOcr(
             result: AicrOcrResult,
@@ -639,6 +761,9 @@ class ScreenRecDocument(
         }
 
         private val UI_NOISE_ENTITY_REGEX = Regex("""^(\u5c55\u5f00\s*\d+\s*\u6761\u56de\u590d.*|\u6536\u8d77.*\u56de\u590d.*|\d+[\u4e07\u5343\u767ekKmM+]*)$""")
+        private val COMMENT_META_LINE_REGEX = Regex(
+            """^(?:\d+\s*(?:\u5929|\u5c0f\u65f6|\u5206\u949f)\u524d.*|(?:\u6628\u5929|\u524d\u5929)\s+\d{1,2}:\d{2}.*|\d{1,2}-\d{1,2}\s*[\u00b7\s].*(?:\u56de\u590d|\u5317\u4eac|\u4e0a\u6d77|\u5e7f\u4e1c|\u6c5f\u82cf|\u6d59\u6c5f|\u5c71\u4e1c|\u6cb3\u5357|\u56db\u5ddd|\u6e56\u5317|\u6e56\u5357|\u798f\u5efa|\u5b89\u5fbd|\u6cb3\u5317|\u9655\u897f|\u8fbd\u5b81|\u9ed1\u9f99\u6c5f|\u5409\u6797|\u6c5f\u897f|\u5e7f\u897f|\u4e91\u5357|\u5c71\u897f|\u8d35\u5dde|\u91cd\u5e86|\u5929\u6d25|\u5185\u8499\u53e4|\u65b0\u7586|\u7518\u8083|\u6d77\u5357|\u5b81\u590f|\u9752\u6d77|\u897f\u85cf|\u9999\u6e2f|\u6fb3\u95e8|\u53f0\u6e7e).*)$""",
+        )
         private val SCHEDULE_DATE_ONLY_REGEX = Regex("""\u4eca\u5929|\u4eca\u65e5|\u660e\u5929|\u660e\u65e5|\u540e\u5929|\u5927\u540e\u5929|(?:\u4e0b|\u672c)?(?:\u5468|\u661f\u671f|\u793c\u62dc)[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?""")
         private val SCHEDULE_TIME_ONLY_REGEX = Regex("""\d{1,2}\s*[:：]\s*\d{2}(?!\d)|\d{1,2}\s*[\u70b9\u65f6]""")
         private val BARE_SLASH_DATE_REGEX = Regex("""^\d{1,2}\s*[\-/]\s*\d{1,2}$""")

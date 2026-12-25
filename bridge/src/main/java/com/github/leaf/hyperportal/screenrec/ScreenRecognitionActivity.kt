@@ -258,7 +258,8 @@ class ScreenRecognitionActivity : Activity() {
             if (isDestroyed || isFinishing) return@observeViewSnapshot
             bgExecutor.execute {
                 val filteredLines = snapshot.textLines.filter { line ->
-                    line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx
+                    line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx &&
+                        hasVisibleTextContrast(bitmap, line.bounds)
                 }
                 val doc = ScreenRecDocument.buildFromViewLines(filteredLines) { text ->
                     SmartActionMatcher.match(text, smartRules, packageProbe)
@@ -713,6 +714,38 @@ class ScreenRecognitionActivity : Activity() {
         val bmp = frozenBitmap ?: return null
         val rect = activeImageRect ?: canvasView.getCropImageRect() ?: return null
         return ScreenRecActionExecutor.cropBitmap(bmp, rect)
+    }
+
+    /** Rejects Stage-1 View text boxes occluded behind flat opaque top/bottom bars. */
+    private fun hasVisibleTextContrast(bitmap: Bitmap, r: FRect): Boolean {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return true
+        val l = r.left.toInt().coerceIn(0, bitmap.width - 1)
+        val t = r.top.toInt().coerceIn(0, bitmap.height - 1)
+        val rr = r.right.toInt().coerceIn(l, bitmap.width - 1)
+        val b = r.bottom.toInt().coerceIn(t, bitmap.height - 1)
+        val w = rr - l + 1
+        val h = b - t + 1
+        if (w <= 0 || h <= 0) return false
+        val stepX = if (w <= 32) 1 else (w / 32).coerceAtLeast(1)
+        val ys = intArrayOf(
+            (t + (h * 0.30f).toInt()).coerceIn(t, b),
+            (t + (h * 0.50f).toInt()).coerceIn(t, b),
+            (t + (h * 0.70f).toInt()).coerceIn(t, b),
+        )
+        var minLum = 255
+        var maxLum = 0
+        for (y in ys) {
+            var x = l
+            while (x <= rr) {
+                val c = bitmap.getPixel(x, y)
+                val lum = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
+                if (lum < minLum) minLum = lum
+                if (lum > maxLum) maxLum = lum
+                if (maxLum - minLum >= 12) return true
+                x += stepX
+            }
+        }
+        return false
     }
 
     private fun applyStatusBarAppearance(bitmap: Bitmap) {

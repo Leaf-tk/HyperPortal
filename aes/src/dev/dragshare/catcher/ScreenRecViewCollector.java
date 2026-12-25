@@ -223,6 +223,7 @@ final class ScreenRecViewCollector {
         }
         int rawImgs = state.images.size();
         filterOccludedCandidates(state.images, state);
+        filterOccludedTexts(state.texts, state);
         int afterOcc = state.images.size();
 
         final List<TextEntry> texts = new ArrayList<>(state.texts);
@@ -910,11 +911,20 @@ final class ScreenRecViewCollector {
         int scrollX = tv.getScrollX();
         int scrollY = tv.getScrollY();
         Layout layout = tv.getLayout();
+        Rect visibleBounds = new Rect();
+        if (!tv.getGlobalVisibleRect(visibleBounds) || visibleBounds.width() < 8 || visibleBounds.height() < 8) {
+            return;
+        }
         if (layout == null || layout.getLineCount() == 0) {
             String trimmed = full.trim();
-            Rect r = clipToSafe(new Rect(viewLeft, viewTop, viewLeft + tv.getWidth(), viewTop + tv.getHeight()), state);
+            Rect rawRect = new Rect(viewLeft, viewTop, viewLeft + tv.getWidth(), viewTop + tv.getHeight());
+            int origH = rawRect.height();
+            if (!rawRect.intersect(visibleBounds) || rawRect.height() < origH * 0.45f) {
+                return;
+            }
+            Rect r = clipToSafe(rawRect, state);
             if (r != null && state.dedupText(trimmed, r)) {
-                state.texts.add(new TextEntry(trimmed, new RectF(r), state.nextPara++));
+                state.texts.add(new TextEntry(trimmed, new RectF(r), state.nextPara++, state.currentOrder, tv));
             }
             return;
         }
@@ -954,12 +964,17 @@ final class ScreenRecViewCollector {
             int st = Math.round(viewTop + padT - scrollY + lineTop);
             int sr = Math.round(viewLeft + padL - scrollX + rx);
             int sb = Math.round(viewTop + padT - scrollY + lineBottom);
-            Rect clipped = clipToSafe(new Rect(sl, st, sr, sb), state);
+            Rect rawLine = new Rect(sl, st, sr, sb);
+            int origH = rawLine.height();
+            if (!rawLine.intersect(visibleBounds) || rawLine.height() < origH * 0.45f) {
+                continue;
+            }
+            Rect clipped = clipToSafe(rawLine, state);
             if (clipped != null && clipped.width() >= 8 && clipped.height() >= 8
                     && state.dedupText(lineStr, clipped)) {
                 int paraId = (e < full.length() && full.charAt(Math.max(0, e - 1)) == '\n')
                         ? state.nextPara++ : basePara;
-                state.texts.add(new TextEntry(lineStr, new RectF(clipped), paraId));
+                state.texts.add(new TextEntry(lineStr, new RectF(clipped), paraId, state.currentOrder, tv));
             }
         }
     }
@@ -1002,14 +1017,20 @@ final class ScreenRecViewCollector {
                     float tw = floatFieldOf(cell, "textLayoutWidth");
                     float th = floatFieldOf(cell, "textLayoutHeight");
                     if (tw > 8f && th > 8f) {
-                        Rect r = clipToSafe(new Rect(
-                                Math.round(viewLeft + tx),
-                                Math.round(viewTop + ty),
-                                Math.round(viewLeft + tx + tw),
-                                Math.round(viewTop + ty + th)), state);
-                        String s = msgText.toString().trim();
-                        if (r != null && !s.isEmpty() && !s.contains("\n") && state.dedupText(s, r)) {
-                            state.texts.add(new TextEntry(s, new RectF(r), state.nextPara++));
+                        Rect cellVis = new Rect();
+                        if (cell.getGlobalVisibleRect(cellVis)) {
+                            Rect rawText = new Rect(
+                                    Math.round(viewLeft + tx),
+                                    Math.round(viewTop + ty),
+                                    Math.round(viewLeft + tx + tw),
+                                    Math.round(viewTop + ty + th));
+                            if (rawText.intersect(cellVis)) {
+                                Rect r = clipToSafe(rawText, state);
+                                String s = msgText.toString().trim();
+                                if (r != null && !s.isEmpty() && !s.contains("\n") && state.dedupText(s, r)) {
+                                    state.texts.add(new TextEntry(s, new RectF(r), state.nextPara++, state.currentOrder, cell));
+                                }
+                            }
                         }
                     }
                 }
@@ -1050,13 +1071,19 @@ final class ScreenRecViewCollector {
 
     private static void recordOccluderIfAny(View view, int left, int top, int vw, int vh,
                                             int drawOrder, CollectorState state) {
-        if (state.occluders.size() >= MAX_OCCLUDERS || vw < 120 || vh < 120) return;
+        if (state.occluders.size() >= MAX_OCCLUDERS) return;
+        boolean isWideBarSize = vw >= state.screenW * 0.5f && vh >= 60;
+        boolean isGeneralSize = vw >= 120 && vh >= 120;
+        if (!isGeneralSize && !isWideBarSize) return;
         if (Math.abs(view.getScaleX()) < 0.1f || Math.abs(view.getScaleY()) < 0.1f) return;
         Rect vis = new Rect();
-        if (!view.getGlobalVisibleRect(vis) || vis.width() < 120 || vis.height() < 120) return;
-        boolean isSurface = view instanceof TextureView || view instanceof SurfaceView;
+        if (!view.getGlobalVisibleRect(vis)) return;
+        boolean visOk = (vis.width() >= 120 && vis.height() >= 120)
+                || (vis.width() >= state.screenW * 0.5f && vis.height() >= 60);
+        if (!visOk) return;
+        boolean isSurface = isGeneralSize && (view instanceof TextureView || view instanceof SurfaceView);
         boolean isImage = false;
-        if (view instanceof ImageView && view.getAlpha() >= 0.85f) {
+        if (isGeneralSize && view instanceof ImageView && view.getAlpha() >= 0.85f) {
             String clsName = view.getClass().getName();
             String idName = safeResourceName(view);
             Drawable d = ((ImageView) view).getDrawable();
@@ -1081,36 +1108,96 @@ final class ScreenRecViewCollector {
         }
         boolean isOpaquePanel = false;
         if (!isSurface && !isImage && view.getAlpha() >= 0.95f) {
-            Drawable bg = view.getBackground();
-            if (bg instanceof ColorDrawable) {
-                isOpaquePanel = ((ColorDrawable) bg).getAlpha() >= 245;
-            } else if (bg instanceof GradientDrawable) {
-                GradientDrawable gd = (GradientDrawable) bg;
-                if (gd.getAlpha() >= 245) {
-                    if (gd.getOpacity() == android.graphics.PixelFormat.OPAQUE) {
-                        isOpaquePanel = true;
-                    } else {
-                        try {
-                            android.content.res.ColorStateList csl = gd.getColor();
-                            if (csl != null && android.graphics.Color.alpha(csl.getDefaultColor()) >= 245) {
-                                isOpaquePanel = true;
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }
-            } else if (bg instanceof ShapeDrawable) {
-                ShapeDrawable sd = (ShapeDrawable) bg;
-                isOpaquePanel = sd.getOpacity() == android.graphics.PixelFormat.OPAQUE
-                        && sd.getPaint().getAlpha() >= 245;
-            }
+            isOpaquePanel = isOpaqueBackground(view.getBackground(), 0);
         }
         if (!isSurface && !isImage && !isOpaquePanel) return;
-        // Occluders are clipped to SCREEN bounds (not safeTop/safeBottom) so a top bar or
-        // bottom panel covering an image counts fully towards its occlusion area.
+        // Occluders are clipped to SCREEN bounds (not safeTop/safeBottom) and visible clip
+        // so opaque top/bottom bars count accurately without offscreen overflow.
         Rect r = clipToScreenBounds(new Rect(left, top, left + vw, top + vh), state);
-        if (r == null || r.width() < 120 || r.height() < 120) return;
+        if (r == null || !r.intersect(vis)) return;
+        boolean finalOk = (r.width() >= 120 && r.height() >= 120)
+                || (r.width() >= state.screenW * 0.5f && r.height() >= 60);
+        if (!finalOk) return;
         state.occluders.add(new OccluderRef(drawOrder, r, view));
+    }
+
+    private static boolean isOpaqueBackground(Drawable bg, int depth) {
+        if (bg == null || depth > 4) return false;
+        if (isBackgroundBlurDrawable(bg)) return true;
+        if (bg instanceof DrawableWrapper) {
+            return isOpaqueBackground(((DrawableWrapper) bg).getDrawable(), depth + 1);
+        }
+        if (bg instanceof LayerDrawable) {
+            LayerDrawable ld = (LayerDrawable) bg;
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                if (isOpaqueBackground(ld.getDrawable(i), depth + 1)) return true;
+            }
+            return false;
+        }
+        if (bg instanceof ColorDrawable) {
+            return ((ColorDrawable) bg).getAlpha() >= 235;
+        }
+        if (bg instanceof GradientDrawable) {
+            GradientDrawable gd = (GradientDrawable) bg;
+            if (gd.getAlpha() >= 235) {
+                if (gd.getOpacity() == android.graphics.PixelFormat.OPAQUE) return true;
+                try {
+                    android.content.res.ColorStateList csl = gd.getColor();
+                    if (csl != null && android.graphics.Color.alpha(csl.getDefaultColor()) >= 235) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return false;
+        }
+        if (bg instanceof ShapeDrawable) {
+            ShapeDrawable sd = (ShapeDrawable) bg;
+            return sd.getOpacity() == android.graphics.PixelFormat.OPAQUE
+                    && sd.getPaint().getAlpha() >= 235;
+        }
+        return false;
+    }
+
+    /** Drops View-tree text lines covered (>45%) by higher z-order opaque panels/bars. */
+    private static void filterOccludedTexts(List<TextEntry> texts, CollectorState state) {
+        if (texts.isEmpty() || state.occluders.isEmpty()) return;
+        List<TextEntry> kept = new ArrayList<>(texts.size());
+        Rect base = new Rect();
+        Rect tmp = new Rect();
+        Rect iterRect = new Rect();
+        for (TextEntry t : texts) {
+            base.set(
+                    Math.round(t.rect.left),
+                    Math.round(t.rect.top),
+                    Math.round(t.rect.right),
+                    Math.round(t.rect.bottom));
+            float textArea = (float) base.width() * base.height();
+            if (textArea <= 0f) continue;
+            Region covered = new Region();
+            boolean anyIntersect = false;
+            for (OccluderRef o : state.occluders) {
+                if (o.drawOrder <= t.drawOrder) continue;
+                if (o.view == t.sourceView) continue;
+                tmp.set(o.rect);
+                if (!tmp.intersect(base)) continue;
+                covered.op(tmp, Region.Op.UNION);
+                anyIntersect = true;
+            }
+            int covArea = 0;
+            if (anyIntersect) {
+                RegionIterator it = new RegionIterator(covered);
+                while (it.next(iterRect)) {
+                    covArea += iterRect.width() * iterRect.height();
+                }
+            }
+            if (covArea > OCCLUSION_DROP_RATIO * textArea) {
+                continue;
+            }
+            kept.add(t);
+        }
+        texts.clear();
+        texts.addAll(kept);
     }
 
     /**
@@ -1598,11 +1685,15 @@ final class ScreenRecViewCollector {
         final String text;
         final RectF rect;
         final int paraIndex;
+        final int drawOrder;
+        final View sourceView;
 
-        TextEntry(String text, RectF rect, int paraIndex) {
+        TextEntry(String text, RectF rect, int paraIndex, int drawOrder, View sourceView) {
             this.text = text;
             this.rect = rect;
             this.paraIndex = paraIndex;
+            this.drawOrder = drawOrder;
+            this.sourceView = sourceView;
         }
     }
 

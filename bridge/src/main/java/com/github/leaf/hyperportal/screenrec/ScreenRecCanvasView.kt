@@ -98,12 +98,17 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     private val rotatedHelperPath = Path()
     private val rotatedHelperMatrix = Matrix()
 
-    // Hardware outer blur (Breeno SuperTextView style)
+    // Hardware outer blur (Breeno SuperTextView style) vs dim-only (Flyme Aicy #73000000)
+    private var outerBlurEnabled: Boolean = true
     private var blurNode: RenderNode? = null
     private val contentPath = Path()
     private var contentPathDirty = true
     private val outerDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(48, 8, 12, 22)
+        style = Paint.Style.FILL
+    }
+    private val flymeDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(0x73, 0, 0, 0)
         style = Paint.Style.FILL
     }
 
@@ -310,6 +315,21 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             )
             start()
         }
+    }
+
+    fun setOuterBlurEnabled(enabled: Boolean) {
+        if (outerBlurEnabled == enabled) return
+        outerBlurEnabled = enabled
+        if (enabled) {
+            rebuildBlurNode()
+        } else {
+            try {
+                blurNode?.discardDisplayList()
+            } catch (_: Throwable) {
+            }
+            blurNode = null
+        }
+        invalidate()
     }
 
     fun setScreenshot(bitmap: Bitmap) {
@@ -565,6 +585,14 @@ class ScreenRecCanvasView(context: Context) : View(context) {
     }
 
     private fun rebuildBlurNode() {
+        if (!outerBlurEnabled) {
+            try {
+                blurNode?.discardDisplayList()
+            } catch (_: Throwable) {
+            }
+            blurNode = null
+            return
+        }
         val bmp = screenshot ?: return
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
         try {
@@ -718,12 +746,22 @@ class ScreenRecCanvasView(context: Context) : View(context) {
             if (cropRect != null && !contentPath.isEmpty) {
                 canvas.save()
                 canvas.clipOutPath(contentPath)
-                outerDimPaint.alpha = if (isNightMode) 96 else 64
-                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+                if (outerBlurEnabled) {
+                    outerDimPaint.alpha = if (isNightMode) 96 else 64
+                    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+                } else {
+                    flymeDimPaint.alpha = 0x73
+                    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), flymeDimPaint)
+                }
                 canvas.restore()
             } else {
-                outerDimPaint.alpha = if (isNightMode) 84 else 52
-                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+                if (outerBlurEnabled) {
+                    outerDimPaint.alpha = if (isNightMode) 84 else 52
+                    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
+                } else {
+                    flymeDimPaint.alpha = 0x73
+                    canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), flymeDimPaint)
+                }
             }
         } else if (shouldShowBlur && !contentPath.isEmpty) {
             canvas.save()
@@ -739,18 +777,23 @@ class ScreenRecCanvasView(context: Context) : View(context) {
                 canvas.clipPath(revealClipPath)
             }
             canvas.clipOutPath(contentPath)
-            val node = blurNode
-            if (node != null && canvas.isHardwareAccelerated) {
-                node.alpha = blurAlpha
-                canvas.drawRenderNode(node)
-            }
-            val dimBase = if (focusedImage || focusedText) {
-                if (isNightMode) 72 else 42
+            if (outerBlurEnabled) {
+                val node = blurNode
+                if (node != null && canvas.isHardwareAccelerated) {
+                    node.alpha = blurAlpha
+                    canvas.drawRenderNode(node)
+                }
+                val dimBase = if (focusedImage || focusedText) {
+                    if (isNightMode) 72 else 42
+                } else {
+                    if (isNightMode) 48 else 26
+                }
+                outerDimPaint.alpha = (dimBase * blurAlpha).toInt()
+                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
             } else {
-                if (isNightMode) 48 else 26
+                flymeDimPaint.alpha = (0x73 * blurAlpha).toInt()
+                canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), flymeDimPaint)
             }
-            outerDimPaint.alpha = (dimBase * blurAlpha).toInt()
-            canvas.drawRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), outerDimPaint)
             canvas.restore()
         }
 

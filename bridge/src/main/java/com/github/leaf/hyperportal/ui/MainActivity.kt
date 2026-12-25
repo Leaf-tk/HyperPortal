@@ -23,23 +23,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.github.leaf.hyperportal.ui.component.DynamicGlassNavigationBar
 import com.github.leaf.hyperportal.util.LocalPageBackdrop
 import com.github.leaf.hyperportal.util.rememberMiuixBlurBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiScan
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
-import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
 /**
- * 外壳：两个 Tab，底部一条 Glass 导航栏。
+ * 外壳：四个 Tab（首页 / 拖拽分享 / 全屏识别 / 关于），底部居中自适应宽度的悬浮 Glass 导航栏。
  *
  * 外层 Scaffold 持有 MiuixPopupHost（供页面内 GlassDropdownPreference / GlassDialog 使用，
  * 避免浮层被录进 pageBackdrop 触发自采样）；内层 Scaffold 传入 popupHost = {} 并托管底栏。
@@ -67,7 +69,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun HyperPortalMainScreen(resumeKey: Int) {
-    val pagerState = rememberPagerState(pageCount = { 2 })
+    val pagerState = rememberPagerState(pageCount = { 4 })
     var selectedIndex by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val navItems = remember {
@@ -77,8 +79,16 @@ private fun HyperPortalMainScreen(resumeKey: Int) {
                 label = "首页",
             ),
             GlassNavigationItem(
-                icon = MiuixIcons.Symbol.Settings.toImageVector(),
-                label = "设置",
+                icon = MiuixIcons.Symbol.Share.toImageVector(),
+                label = "拖拽分享",
+            ),
+            GlassNavigationItem(
+                icon = MiuixIcons.Symbol.AiScan.toImageVector(),
+                label = "全屏识别",
+            ),
+            GlassNavigationItem(
+                icon = MiuixIcons.Symbol.Info.toImageVector(),
+                label = "关于",
             ),
         )
     }
@@ -91,6 +101,8 @@ private fun HyperPortalMainScreen(resumeKey: Int) {
 
     val onHomePage = remember { computedStateOf { pagerState.currentPage == 0 } }
     val isHomeCurrent: () -> Boolean = remember(onHomePage) { { onHomePage.value } }
+    val onAboutPage = remember { computedStateOf { pagerState.currentPage == 3 } }
+    val isAboutCurrent: () -> Boolean = remember(onAboutPage) { { onAboutPage.value } }
 
     val surfaceColor = MiuixTheme.colorScheme.surface
     val pageBackdrop = rememberMiuixBlurBackdrop()
@@ -116,7 +128,7 @@ private fun HyperPortalMainScreen(resumeKey: Int) {
                 Scaffold(
                     popupHost = {},
                     bottomBar = {
-                        GlassNavigationBar(
+                        DynamicGlassNavigationBar(
                             items = navItems,
                             selectedIndex = selectedIndex,
                             onSelect = ::goToPage,
@@ -144,7 +156,14 @@ private fun HyperPortalMainScreen(resumeKey: Int) {
                                     isCurrent = isHomeCurrent,
                                 )
 
-                                else -> SettingsPage(bottomPadding = navBarHeight)
+                                1 -> DragSharePage(bottomPadding = navBarHeight)
+
+                                2 -> ScreenRecPage(bottomPadding = navBarHeight)
+
+                                else -> AboutPage(
+                                    bottomPadding = navBarHeight,
+                                    isCurrent = isAboutCurrent,
+                                )
                             }
                         }
                     }

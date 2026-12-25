@@ -103,6 +103,8 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_SHORTCUT_DELAY_MS = 350
     const val KEY_SCREENREC_TILE_DELAY_MS = "screenrec_tile_delay_ms"
     const val DEFAULT_SCREENREC_TILE_DELAY_MS = 450
+    const val KEY_SCREENREC_OUTER_BLUR = "screenrec_outer_blur"
+    const val DEFAULT_SCREENREC_OUTER_BLUR = true
 
     const val KEY_BIGBANG_STYLE = "bigbang_style"
     const val BIGBANG_STYLE_GLASS = "glass"
@@ -491,6 +493,15 @@ object HyperPortalPreferences {
     fun setScreenRecTileDelayMs(context: Context, delayMs: Int) {
         getPrefs(context).edit {
             putInt(KEY_SCREENREC_TILE_DELAY_MS, delayMs.coerceIn(100, 1200))
+        }
+    }
+
+    fun getScreenRecOuterBlurEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_OUTER_BLUR, DEFAULT_SCREENREC_OUTER_BLUR)
+
+    fun setScreenRecOuterBlurEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_OUTER_BLUR, enabled)
         }
     }
 

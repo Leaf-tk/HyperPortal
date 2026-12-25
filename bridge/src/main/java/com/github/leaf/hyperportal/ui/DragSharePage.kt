@@ -2,9 +2,6 @@
 package com.github.leaf.hyperportal.ui
 
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -26,9 +23,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.leaf.hyperportal.R
 import com.github.leaf.hyperportal.bigbang.TextSegmenter
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
-import com.github.leaf.hyperportal.screenrec.ScreenRecognitionContract
-import com.github.leaf.hyperportal.screenrec.ScreenRecognitionShortcutHelper
-import com.github.leaf.hyperportal.screenrec.ScreenRecognitionTriggerActivity
 import com.github.leaf.hyperportal.ui.component.PortalPageScaffold
 import com.github.leaf.hyperportal.ui.component.nextBlock
 import com.github.leaf.hyperportal.util.LocalPageBackdrop
@@ -41,13 +35,10 @@ import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 /**
- * 设置页：原来那个唯一的页面，原样搬过来。
- *
- * 它从「打开 App 看到的东西」退成「第二个 Tab」，但内容一条没动 —— 总开关、手势参数、手势
- * 排除都还是原来那几行，读写的也还是同一份 [HyperPortalPreferences]。
+ * 拖拽分享页：原设置页中与传送门拖拽、手势参数、黑名单和日志相关的全部选项。
  */
 @Composable
-fun SettingsPage(bottomPadding: Dp) {
+fun DragSharePage(bottomPadding: Dp) {
     val context = LocalContext.current
     val pageBackdrop = LocalPageBackdrop.current
     var masterSwitch by remember {
@@ -107,12 +98,6 @@ fun SettingsPage(bottomPadding: Dp) {
     var bigBangStyle by remember {
         mutableStateOf(HyperPortalPreferences.getBigBangStyle(context))
     }
-    var screenRecShortcutDelayMs by remember {
-        mutableIntStateOf(HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt())
-    }
-    var screenRecTileDelayMs by remember {
-        mutableIntStateOf(HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt())
-    }
 
     // Refresh state when resuming from BlacklistActivity / TargetSettingsActivity
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -139,16 +124,14 @@ fun SettingsPage(bottomPadding: Dp) {
                 blacklist = config.blacklist
                 preloadTextSegmenter = config.preloadTextSegmenter
                 bigBangStyle = HyperPortalPreferences.getBigBangStyle(context)
-                screenRecShortcutDelayMs = HyperPortalPreferences.getScreenRecShortcutDelayMs(context).toInt()
-                screenRecTileDelayMs = HyperPortalPreferences.getScreenRecTileDelayMs(context).toInt()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    PortalPageScaffold(title = "设置", bottomPadding = bottomPadding) {
-        // Group 1: 总开关
+    PortalPageScaffold(title = "拖拽分享", bottomPadding = bottomPadding) {
+        // Group 1: 总开关与交互展示
         item(key = "title_general") {
             SmallTitle(text = "全局设置")
         }
@@ -437,81 +420,6 @@ fun SettingsPage(bottomPadding: Dp) {
                         val rounded = Math.round(raw).coerceIn(50, 95)
                         triggerThreshold = rounded
                         HyperPortalPreferences.setTriggerThreshold(context, rounded)
-                    },
-                )
-            }
-        }
-
-        // Group: 全屏识别（独立于传送门开关）
-        item(key = "title_screen_rec") {
-            SmallTitle(text = stringResource(R.string.screen_rec_section_title))
-        }
-        item(key = "card_screen_rec") {
-            Card(modifier = Modifier.nextBlock()) {
-                ArrowPreference(
-                    title = stringResource(R.string.screen_rec_pin_title),
-                    summary = stringResource(R.string.screen_rec_pin_summary),
-                    onClick = {
-                        val msg = when (ScreenRecognitionShortcutHelper.requestPinDesktopShortcut(context)) {
-                            ScreenRecognitionShortcutHelper.PinResult.REQUESTED ->
-                                "已请求添加到桌面；若未出现，请开启「桌面快捷方式」权限"
-                            ScreenRecognitionShortcutHelper.PinResult.UNSUPPORTED ->
-                                "当前桌面不支持创建快捷方式"
-                            ScreenRecognitionShortcutHelper.PinResult.FAILED ->
-                                "请求失败，请检查「桌面快捷方式」权限"
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.screen_rec_trigger_title),
-                    summary = stringResource(R.string.screen_rec_trigger_summary),
-                    onClick = {
-                        context.startActivity(
-                            Intent(context, ScreenRecognitionTriggerActivity::class.java).apply {
-                                action = ScreenRecognitionContract.ACTION_START_SCREEN_RECOGNITION
-                            },
-                        )
-                    },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.screen_rec_perm_title),
-                    summary = stringResource(R.string.screen_rec_perm_summary),
-                    onClick = {
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null),
-                            ),
-                        )
-                    },
-                )
-                SliderPreference(
-                    title = "快捷方式 / 外部触发延时",
-                    summary = "$screenRecShortcutDelayMs 毫秒（等待桌面菜单或悬浮触发 UI 淡出后再截屏）",
-                    value = screenRecShortcutDelayMs.toFloat(),
-                    valueRange = 0f..1000f,
-                    steps = 19,
-                    onValueChange = { raw ->
-                        val rounded = ((Math.round(raw) + 25) / 50 * 50).coerceIn(0, 1000)
-                        if (rounded != screenRecShortcutDelayMs) {
-                            screenRecShortcutDelayMs = rounded
-                            HyperPortalPreferences.setScreenRecShortcutDelayMs(context, rounded)
-                        }
-                    },
-                )
-                SliderPreference(
-                    title = "控制中心磁贴延时",
-                    summary = "$screenRecTileDelayMs 毫秒（等待控制中心完全收起后再截屏）",
-                    value = screenRecTileDelayMs.toFloat(),
-                    valueRange = 100f..1200f,
-                    steps = 21,
-                    onValueChange = { raw ->
-                        val rounded = ((Math.round(raw) + 25) / 50 * 50).coerceIn(100, 1200)
-                        if (rounded != screenRecTileDelayMs) {
-                            screenRecTileDelayMs = rounded
-                            HyperPortalPreferences.setScreenRecTileDelayMs(context, rounded)
-                        }
                     },
                 )
             }

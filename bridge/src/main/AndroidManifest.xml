@@ -44,6 +44,10 @@
             android:name=".ui.TargetSettingsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ui.OpenSourceLicensesActivity"
+            android:exported="false" />
+
         <!--
           BigBang text segmentation. Exported because the LSPosed SystemUI module
           runs under com.android.systemui's UID and must be able to launch it.

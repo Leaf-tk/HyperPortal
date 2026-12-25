@@ -19,6 +19,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import com.github.leaf.hyperportal.data.HyperPortalPreferences
 import com.github.leaf.hyperportal.ocr.AicrOcrClient
 import com.github.leaf.hyperportal.smart.AndroidSmartPackageProbe
 import com.github.leaf.hyperportal.smart.SmartActionMatcher
@@ -120,6 +121,7 @@ class ScreenRecognitionActivity : Activity() {
         canvasView = ScreenRecCanvasView(this).apply {
             setStatusBarHeight(safeTopPx)
             setBlurredWallpaper(blurredWp)
+            setOuterBlurEnabled(HyperPortalPreferences.getScreenRecOuterBlurEnabled(this@ScreenRecognitionActivity))
             setScreenshot(bitmap)
             setRecognizing(true)
             startLaunchExpandAnimation()

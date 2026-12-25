@@ -498,15 +498,11 @@ class ScreenRecDocument(
                 )
             }
 
-            // 2. Per-line SmartActionMatcher check (links/phone/email/address/schedule)
+            // 2. Per-line ShortX link/rule check (semantics come from AICR INerService + CVLM-DLA).
             for (line in lines) {
                 val trimmed = line.text.trim()
-                if (trimmed.length < 2 || isUiNoiseEntityText(trimmed)) continue
-                val match = if (trimmed.length >= 4) {
-                    smartMatcher(trimmed)
-                } else {
-                    SmartActionMatcher.matchSchedule(trimmed)
-                } ?: continue
+                if (trimmed.length < 4 || isUiNoiseEntityText(trimmed)) continue
+                val match = smartMatcher(trimmed) ?: continue
                 val span = resolveEntitySpanBounds(line, match)
                 if (match.type == SmartActionMatcher.TYPE_SCHEDULE &&
                     isBareCommentDateNoise(trimmed, span.first)
@@ -527,7 +523,6 @@ class ScreenRecDocument(
                     ),
                 )
             }
-            collectAdjacentScheduleEntities(lines, entities, seen)
 
             return ScreenRecDocument(lines, entities)
         }
@@ -586,12 +581,8 @@ class ScreenRecDocument(
                 }
                 val lineIdx = lines.size
                 lines.add(RecLine(lineIdx, vl.paragraphIndex, text, vl.bounds, chars, isParaEnd))
-                if (text.length >= 2 && !isUiNoiseEntityText(text)) {
-                    val match = if (text.length >= 4) {
-                        smartMatcher(text)
-                    } else {
-                        SmartActionMatcher.matchSchedule(text)
-                    }
+                if (text.length >= 4 && !isUiNoiseEntityText(text)) {
+                    val match = smartMatcher(text)
                     if (match != null) {
                         val builtLine = lines[lineIdx]
                         val span = resolveEntitySpanBounds(builtLine, match)
@@ -615,7 +606,6 @@ class ScreenRecDocument(
                     }
                 }
             }
-            collectAdjacentScheduleEntities(lines, entities, seenEntities)
             return ScreenRecDocument(lines, entities)
         }
 
@@ -675,7 +665,6 @@ class ScreenRecDocument(
             for (oe in ocrDoc.entities) {
                 addEntityIfUnique(mergedEntities, seen, oe)
             }
-            collectAdjacentScheduleEntities(reindexed, mergedEntities, seen)
             return ScreenRecDocument(reindexed, mergedEntities)
         }
 
@@ -724,51 +713,10 @@ class ScreenRecDocument(
             return inter / minArea
         }
 
-        /**
-         * Pairs adjacent date-only + time lines (e.g. "今天" directly above "01:43") into a single
-         * SmartActionMatcher schedule entity anchored on the date line (never spanning two rows).
-         */
-        private fun collectAdjacentScheduleEntities(
-            lines: List<RecLine>,
-            entities: MutableList<RecEntity>,
-            seen: MutableSet<String>,
-        ) {
-            if (lines.size < 2) return
-            for (i in 0 until lines.lastIndex) {
-                val first = lines[i]
-                val t1 = first.text.trim()
-                if (t1.isEmpty() || t1.length > 20) continue
-                if (!SCHEDULE_DATE_ONLY_REGEX.containsMatchIn(t1)) continue
-                if (SCHEDULE_TIME_ONLY_REGEX.containsMatchIn(t1)) continue
-                val h1 = first.bounds.height.coerceAtLeast(1f)
-                for (j in i + 1 until min(lines.size, i + 4)) {
-                    val second = lines[j]
-                    val gapY = second.bounds.top - first.bounds.bottom
-                    if (gapY > h1 * 1.6f) break
-                    if (gapY < -h1 * 0.15f) continue
-                    val horizOverlap = min(first.bounds.right, second.bounds.right) -
-                        max(first.bounds.left, second.bounds.left)
-                    if (horizOverlap <= 0f) continue
-                    val t2 = second.text.trim()
-                    if (t2.isEmpty() || t2.length > 12) continue
-                    if (!SCHEDULE_TIME_ONLY_REGEX.containsMatchIn(t2)) continue
-                    val combined = "$t1 $t2"
-                    val match = SmartActionMatcher.matchSchedule(combined) ?: continue
-                    addEntityIfUnique(
-                        entities,
-                        seen,
-                        RecEntity(combined, first.bounds, first.lineIndex, 0, t1.length, match, first.quad),
-                    )
-                    break
-                }
-            }
-        }
-
         private val UI_NOISE_ENTITY_REGEX = Regex("""^(\u5c55\u5f00\s*\d+\s*\u6761\u56de\u590d.*|\u6536\u8d77.*\u56de\u590d.*|\d+[\u4e07\u5343\u767ekKmM+]*)$""")
         private val COMMENT_META_LINE_REGEX = Regex(
             """^(?:\d+\s*(?:\u5929|\u5c0f\u65f6|\u5206\u949f)\u524d.*|(?:\u6628\u5929|\u524d\u5929)\s+\d{1,2}:\d{2}.*|\d{1,2}-\d{1,2}\s*[\u00b7\s].*(?:\u56de\u590d|\u5317\u4eac|\u4e0a\u6d77|\u5e7f\u4e1c|\u6c5f\u82cf|\u6d59\u6c5f|\u5c71\u4e1c|\u6cb3\u5357|\u56db\u5ddd|\u6e56\u5317|\u6e56\u5357|\u798f\u5efa|\u5b89\u5fbd|\u6cb3\u5317|\u9655\u897f|\u8fbd\u5b81|\u9ed1\u9f99\u6c5f|\u5409\u6797|\u6c5f\u897f|\u5e7f\u897f|\u4e91\u5357|\u5c71\u897f|\u8d35\u5dde|\u91cd\u5e86|\u5929\u6d25|\u5185\u8499\u53e4|\u65b0\u7586|\u7518\u8083|\u6d77\u5357|\u5b81\u590f|\u9752\u6d77|\u897f\u85cf|\u9999\u6e2f|\u6fb3\u95e8|\u53f0\u6e7e).*)$""",
         )
-        private val SCHEDULE_DATE_ONLY_REGEX = Regex("""\u4eca\u5929|\u4eca\u65e5|\u660e\u5929|\u660e\u65e5|\u540e\u5929|\u5927\u540e\u5929|(?:\u4e0b|\u672c)?(?:\u5468|\u661f\u671f|\u793c\u62dc)[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?""")
         private val SCHEDULE_TIME_ONLY_REGEX = Regex("""\d{1,2}\s*[:：]\s*\d{2}(?!\d)|\d{1,2}\s*[\u70b9\u65f6]""")
         private val BARE_SLASH_DATE_REGEX = Regex("""^\d{1,2}\s*[\-/]\s*\d{1,2}$""")
         private val SCHEDULE_SPAN_REGEX = Regex("""(?:\d{4}\s*[\u5e74\-/.]\s*)?\d{1,2}\s*(?:\u6708\s*\d{1,2}\s*[\u65e5\u53f7]?|[\-/]\s*\d{1,2})(?!\d)|(?:\u4eca\u5929|\u660e\u5929|\u540e\u5929|\u5927\u540e\u5929|\u5468[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\u661f\u671f[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929]|\d{1,2}:\d{2})""")

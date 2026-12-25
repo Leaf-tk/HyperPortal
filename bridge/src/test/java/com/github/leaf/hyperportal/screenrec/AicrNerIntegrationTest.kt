@@ -290,55 +290,56 @@ class AicrNerIntegrationTest {
     }
 
     @Test
-    fun examPaperLines_doNotTriggerAddressFallback_andDetectQuestionScene() {
+    fun matchLinksAndRulesOnly_keepsShortXRulesAndDisablesAllSemanticFallbacks() {
         val probe = FakeProbe()
         val rules = sampleRules()
-        val examLines = listOf(
+
+        // ShortX link rules and generic URLs remain enabled.
+        val baidu = SmartActionMatcher.matchLinksAndRulesOnly("https://pan.baidu.com/s/1abcXYZ", rules, probe)
+        assertNotNull(baidu)
+        assertEquals("cloud_rule", baidu!!.scenario)
+        assertEquals("com.baidu.netdisk", baidu.packageName)
+
+        val plainUrl = SmartActionMatcher.matchLinksAndRulesOnly("https://example.org/guide", rules, probe)
+        assertNotNull(plainUrl)
+        assertEquals("url", plainUrl!!.scenario)
+
+        // All regex semantic fallbacks (address, phone, email, schedule, exam text) must return null.
+        val nonLinkSamples = listOf(
+            "北京市海淀区中关村大街1号",
+            "13800138000",
+            "test@example.com",
+            "明天下午3点开会",
+            "12月25日 18:00 聚餐",
             "西北大学《数字电路》2022-2023学年",
-            "第一学期期末试卷",
-            "题号",
-            "一、单项选择题（每题2分，共20分）",
             "1. 在数字电路中，最基本的逻辑运算是什么？",
-            "A. 与（AND）",
-            "B. 或（OR）",
-            "C. 非（NOT）",
-            "D. 异或（XOR）",
             "4. 在数字电路中，以下哪个器件不是存储器件？",
-            "6. 以下哪个不是数字电路中的计数器类型？（",
-            "输入信号",
+            "A. RAM",
+            "题号",
         )
-        for (line in examLines) {
-            assertNull("unexpected match for: $line", SmartActionMatcher.match(line, rules, probe))
+        for (sample in nonLinkSamples) {
+            assertNull(
+                "expected null from matchLinksAndRulesOnly for: $sample",
+                SmartActionMatcher.matchLinksAndRulesOnly(sample, rules, probe),
+            )
         }
-
-        val question = SmartActionMatcher.detectScreenQuestionScene(examLines)
-        assertNotNull(question)
-        assertEquals(SmartActionMatcher.TYPE_ASK_AI, question!!.type)
-        assertEquals("解答题目", question.label)
-        assertEquals("question", question.scenario)
-        assertNull(question.copyText)
-        assertTrue(question.targetUri.startsWith("askai://question?prompt="))
-
-        // Normal social feed / chat lines must not trigger question mode.
-        assertNull(
-            SmartActionMatcher.detectScreenQuestionScene(
-                listOf("今天天气真好", "重庆我太想去了", "2天前 广东 回复", "展开20条回复"),
-            ),
-        )
     }
 
     @Test
-    fun matchSelectedQuestion_detectsSingleQuizAndRejectsPlainText() {
-        val selected = SmartActionMatcher.matchSelectedQuestion(
-            "4. 在数字电路中，以下哪个器件不是存储器件？\nA. RAM\nB. ROM\nC. 计数器\nD. 寄存器",
+    fun cvlmToSmartSuggestions_filtersThresholdAndMapsActionableScenes() {
+        val detections = listOf(
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.QUESTION, 12, 0.88f, 0f, 0f, 100f, 200f),
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.TRANSLATE, 13, 0.72f, 0f, 0f, 100f, 200f),
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.SCHEDULER, 10, 0.59f, 0f, 0f, 100f, 200f), // below 0.6
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.ANIMAL, 1, 0.91f, 0f, 0f, 100f, 200f),
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.PERSON, 3, 0.95f, 0f, 0f, 100f, 200f), // ignored
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.IMAGE, 0, 0.99f, 0f, 0f, 100f, 200f), // ignored
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.ID, 6, 0.95f, 0f, 0f, 100f, 200f), // ignored
+            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.QUESTION, 12, 0.65f, 10f, 10f, 50f, 50f), // duplicate
         )
-        assertNotNull(selected)
-        assertEquals(SmartActionMatcher.TYPE_ASK_AI, selected!!.type)
-        assertEquals("解答题目", selected.label)
-        assertNull(selected.copyText)
-
-        assertNull(SmartActionMatcher.matchSelectedQuestion("你好世界"))
-        assertNull(SmartActionMatcher.matchSelectedQuestion("今天下午两点一起去喝咖啡吧"))
+        val suggestions = CvlmSceneDetector.toSmartSuggestions(detections)
+        assertEquals(listOf("解答题目", "翻译图片", "识物 · 动物"), suggestions.map { it.label })
+        assertEquals(listOf("screenrec://visual/question", "screenrec://visual/translate", "screenrec://visual/search"), suggestions.map { it.targetUri })
     }
 
     @Test

@@ -338,22 +338,17 @@ class FlymeSelectionEngineTest {
             ),
             scheduleMatcher,
         )
-        // Bare comment date "05-02 山东 回复", "作者赞过", and like count "14" must NOT generate entities.
-        assertEquals(1, viewDoc.entities.size)
-        val entity = viewDoc.entities[0]
-        assertEquals("今天 01:43", entity.text)
-        // Anchored strictly on "今天" line (never spanning two rows).
-        assertEquals(600f, entity.bounds.top, 0.5f)
-        assertEquals(640f, entity.bounds.bottom, 0.5f)
+        // Bare comment date, like count, and adjacent split lines must NOT create regex-guessed entities;
+        // semantic schedule extraction is delegated to AICR INerService.
+        assertEquals(0, viewDoc.entities.size)
 
-        // Merging with an overlapping OCR doc containing the same schedule must not duplicate it.
         val ocrLines = listOf(
             AicrOcrResult.Line("今天", null, floatArrayOf(122f, 602f, 222f, 642f), 0, 0, 0.99f, emptyList()),
             AicrOcrResult.Line("01:43", null, floatArrayOf(122f, 652f, 232f, 692f), 1, 1, 0.99f, emptyList()),
         )
         val ocrDoc = ScreenRecDocument.buildFromOcr(AicrOcrResult("今天\n01:43", ocrLines), scheduleMatcher)
         val merged = ScreenRecDocument.mergeViewAndOcr(viewDoc, ocrDoc)
-        assertEquals(1, merged.entities.size)
+        assertEquals(0, merged.entities.size)
     }
 
     @Test

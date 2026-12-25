@@ -20,7 +20,7 @@ anr.txt
 # Reverse engineering dumps & scratch binaries
 oppo/
 honor/
-xiaomi/
+/xiaomi/
 flyme/
 .analysis/
 poc/

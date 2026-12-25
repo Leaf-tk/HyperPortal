@@ -33,6 +33,10 @@
 # method name in JNI_OnLoad. Keeping the whole class also pins the JNI class name.
 -keep class com.github.leaf.hyperportal.bigbang.TextSegmenter { *; }
 
+# JNI stubs mirroring com.miui.voiceassist's libaiimagedetect.so (CVLM-DLA.mnn).
+-keep class com.xiaomi.algorithm.JniAiImageDetect { *; }
+-keep class com.xiaomi.algorithm.model.DetectionBox { *; }
+
 # The libxposed service AAR contributes this ContentProvider to the merged
 # manifest. Keep it and its transitive service-helper classes.
 -keep class io.github.libxposed.service.XposedProvider { *; }

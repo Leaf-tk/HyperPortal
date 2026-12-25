@@ -13,10 +13,14 @@ import android.graphics.RectF
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.Toast
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
@@ -40,8 +44,11 @@ class ScreenRecognitionActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bgExecutor = Executors.newSingleThreadExecutor()
 
+    private var rootView: FrameLayout? = null
     private lateinit var canvasView: ScreenRecCanvasView
     private lateinit var menuOverlay: ScreenRecMenuOverlay
+    private var isDismissing = false
+    private var backInvokedCallback: OnBackInvokedCallback? = null
 
     private var sessionToken: String? = null
     private var frozenBitmap: Bitmap? = null
@@ -118,6 +125,13 @@ class ScreenRecognitionActivity : Activity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
         }
+        rootView = root
+        val backCb = OnBackInvokedCallback { dismissWithFadeOut() }
+        backInvokedCallback = backCb
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            backCb,
+        )
         canvasView = ScreenRecCanvasView(this).apply {
             setStatusBarHeight(safeTopPx)
             setBlurredWallpaper(blurredWp)
@@ -457,7 +471,7 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onClose() {
-            finish()
+            dismissWithFadeOut()
         }
 
         override fun onDockBigBang() {
@@ -768,6 +782,41 @@ class ScreenRecognitionActivity : Activity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        if (isDismissing) return true
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun dismissWithFadeOut() {
+        if (isDismissing || isFinishing || isDestroyed) return
+        isDismissing = true
+        ocrRequest?.cancel()
+        ocrRequest = null
+        LivePhotoDownloadManager.cancelSession(sessionToken)
+        // Clear fallback flags so fade-out reveals the live underlying app directly.
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER or
+                WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+        )
+        val root = rootView
+        if (root == null) {
+            finish()
+            return
+        }
+        root.animate().cancel()
+        root.animate()
+            .alpha(0f)
+            .setDuration(200L)
+            .setInterpolator(DecelerateInterpolator())
+            .withLayer()
+            .withEndAction {
+                if (!isFinishing && !isDestroyed) {
+                    finish()
+                }
+            }
+            .start()
+    }
+
     override fun finish() {
         super.finish()
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
@@ -775,6 +824,14 @@ class ScreenRecognitionActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        rootView?.animate()?.cancel()
+        backInvokedCallback?.let { cb ->
+            try {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            } catch (_: Throwable) {
+            }
+        }
+        backInvokedCallback = null
         try {
             unregisterReceiver(screenOffReceiver)
         } catch (_: Throwable) {

@@ -336,11 +336,11 @@ fun DragSharePage(bottomPadding: Dp) {
                     title = "边缘滚动触发区域",
                     summary = "$edgeScrollMargin dp (手指拖至屏幕左右两侧此宽度内触发应用列表滚动)",
                     value = edgeScrollMargin.toFloat(),
-                    valueRange = 40f..140f,
-                    steps = 19, // 40..140 step 5
+                    valueRange = 40f..450f,
+                    steps = 81, // 40..450 step 5
                     enabled = masterSwitch,
                     onValueChange = { raw ->
-                        val rounded = (Math.round(raw / 5f) * 5).coerceIn(40, 140)
+                        val rounded = (Math.round(raw / 5f) * 5).coerceIn(40, 450)
                         edgeScrollMargin = rounded
                         HyperPortalPreferences.setEdgeScrollMargin(context, rounded)
                     },

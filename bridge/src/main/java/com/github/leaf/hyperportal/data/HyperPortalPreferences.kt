@@ -26,7 +26,7 @@ object HyperPortalPreferences {
     const val KEY_EDGE_SCROLL_MARGIN = "edge_scroll_margin"
     const val DEFAULT_EDGE_SCROLL_MARGIN = 86
     const val MIN_EDGE_SCROLL_MARGIN = 40
-    const val MAX_EDGE_SCROLL_MARGIN = 140
+    const val MAX_EDGE_SCROLL_MARGIN = 450
 
     const val KEY_LONG_PRESS_DURATION = "long_press_duration"
     const val DEFAULT_LONG_PRESS_DURATION = 800

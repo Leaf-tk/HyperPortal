@@ -33,7 +33,6 @@ public final class SmartActionMatcher {
     public static final String TYPE_DIAL = "dial";
     public static final String TYPE_MAIL = "mail";
     public static final String TYPE_SCHEDULE = "schedule";
-    public static final String TYPE_ASK_AI = "ask_ai";
 
     private static final String EXTRACTION_TOKEN = "Extractioncode:";
     private static final String CODE_DELIMITER = " 提取码:";
@@ -78,6 +77,18 @@ public final class SmartActionMatcher {
     private static final Pattern NER_TRAIN_CODE = Pattern.compile("^[GCDZTKYLSC]\\d{1,4}$");
     private static final Pattern NER_FLIGHT_CODE = Pattern.compile(
             "^(?=.*[A-Z])[A-Z0-9]{2}\\d{3,4}[A-Z]?$");
+    private static final Pattern CN_HOTLINE_PATTERN = Pattern.compile(
+            "^(?:10000|10001|10010|10086|11185|12306|12315|12319|12333|12345|12348|12355|12358|12366|12369|955\\d{2}|953\\d{2})$");
+    private static final Pattern STRICT_EXPRESS_PATTERN = Pattern.compile(
+            "^(?:SF|JD|YT|ZT|ST|YD|JT|EMS|DPK)[0-9]{10,15}$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STRICT_FLIGHT_PATTERN = Pattern.compile(
+            "^(?:CA|MU|CZ|HU|ZH|MF|3U|SC|9C|HO|FM|KN|GS|PN|EU|GJ|JD|TV|8L|G5|NS|UQ|AQ|DR|DZ|FU|GX|JR|KY|QW|Y8)\\d{3,4}$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern STRICT_TRAIN_ISOLATED = Pattern.compile(
+            "^[GCDZTK]\\d{1,4}$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STRICT_TRAIN_CONTEXT = Pattern.compile(
+            "(?:车次|高铁|动车)\\s*[:：]?\\s*([GCDZTK]\\d{1,4})|([GCDZTK]\\d{1,4})\\s*次",
+            Pattern.CASE_INSENSITIVE);
     private static final Set<String> BARE_REGION_NAMES = new HashSet<>(Arrays.asList(
             "北京", "上海", "天津", "重庆", "河北", "山西", "辽宁", "吉林", "黑龙江",
             "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南",
@@ -145,9 +156,83 @@ public final class SmartActionMatcher {
     }
 
     /**
+     * Full-Screen Recognition matcher: ShortX link/app rules + ColorOS Breeno Tier-1
+     * high-precision local matchers (email, phone/CN hotlines, strict schedule,
+     * strict carrier-prefixed express, real IATA domestic flight, train).
+     * Intentionally runs NO regex address fallback (addresses come strictly from AICR INerService).
+     */
+    public static MatchResult matchScreenRecPrecise(String input,
+                                                    SmartRuleStore.Rules rules,
+                                                    PackageProbe probe) {
+        if (input == null || probe == null) {
+            return null;
+        }
+        String trimmed = input.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (rules != null) {
+            MatchResult ruleOrLink = matchLinksAndRulesOnly(trimmed, rules, probe);
+            if (ruleOrLink != null) {
+                return ruleOrLink;
+            }
+        }
+        Matcher emailMatcher = EMAIL_PATTERN.matcher(trimmed);
+        if (emailMatcher.find() && trimmed.length() <= 160) {
+            String email = emailMatcher.group();
+            return new MatchResult(TYPE_MAIL, "email", "发邮件", probe.resolveDefaultMail(),
+                    null, "mailto:" + email, null, "email");
+        }
+        String compact = trimmed.replaceAll("\\s+", "");
+        if (CN_HOTLINE_PATTERN.matcher(compact).matches()) {
+            return new MatchResult(TYPE_DIAL, "phone", "拨打 " + truncateLabel(compact, 14),
+                    probe.resolveDefaultDialer(), null, "tel:" + compact, null, "phone");
+        }
+        if (PHONE_PATTERN.matcher(trimmed).matches()) {
+            String digits = trimmed.replaceAll("[^0-9+]", "");
+            if (digits.length() >= 7 && digits.length() <= 15) {
+                return new MatchResult(TYPE_DIAL, "phone", "拨打 " + truncateLabel(trimmed, 14),
+                        probe.resolveDefaultDialer(), null, "tel:" + digits, null, "phone");
+            }
+        }
+        if (!NER_PAST_TIME.matcher(trimmed).find()
+                && !NER_BARE_MONTH_DAY.matcher(trimmed).matches()) {
+            MatchResult sched = matchSchedule(trimmed);
+            if (sched != null) {
+                return new MatchResult(
+                        TYPE_SCHEDULE,
+                        "schedule",
+                        "日程 · " + truncateLabel(trimmed, 10),
+                        null,
+                        null,
+                        sched.targetUri,
+                        null,
+                        "schedule"
+                );
+            }
+        }
+        if (STRICT_EXPRESS_PATTERN.matcher(compact).matches()) {
+            return matchNerExpress(compact, probe);
+        }
+        if (STRICT_FLIGHT_PATTERN.matcher(compact).matches()) {
+            return matchNerFlight(compact, probe);
+        }
+        if (trimmed.length() <= 16 && STRICT_TRAIN_ISOLATED.matcher(compact).matches()) {
+            return matchNerTrain(compact, probe);
+        }
+        Matcher trainCtx = STRICT_TRAIN_CONTEXT.matcher(trimmed);
+        if (trainCtx.find()) {
+            String code = trainCtx.group(1) != null ? trainCtx.group(1) : trainCtx.group(2);
+            if (code != null) {
+                return matchNerTrain(code, probe);
+            }
+        }
+        return null;
+    }
+
+    /**
      * Matches only links, ShortX app-jump rules, and no-link rules without invoking any regex
-     * semantic fallback (addresses, phones, emails, schedules). Used by Full-Screen Recognition
-     * where semantics come strictly from AICR {@code INerService} and {@code CVLM-DLA.mnn}.
+     * semantic fallback (addresses, phones, emails, schedules).
      */
     public static MatchResult matchLinksAndRulesOnly(String input,
                                                      SmartRuleStore.Rules rules,
@@ -195,6 +280,15 @@ public final class SmartActionMatcher {
             String link = split[0];
             String code = split[1];
             List<String> adaptive = checkUriPackages(link, rules.config, probe);
+            if (adaptive.isEmpty() && link.startsWith("http://")) {
+                // Android App Links (e.g. GitHub) often register only https:// intent filters.
+                String httpsLink = "https://" + link.substring(7);
+                List<String> httpsAdaptive = checkUriPackages(httpsLink, rules.config, probe);
+                if (!httpsAdaptive.isEmpty()) {
+                    adaptive = httpsAdaptive;
+                    link = httpsLink;
+                }
+            }
             if (!adaptive.isEmpty()) {
                 String pkg = adaptive.get(0);
                 String appName = nonEmpty(probe.getAppLabel(pkg), pkg);
@@ -918,7 +1012,12 @@ public final class SmartActionMatcher {
                     minute = 30;
                 }
                 if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
-                    hour = applyMeridiem(hour, meridiem);
+                    if ((meridiem == null || meridiem.isEmpty())
+                            && (trimmed.contains("今晚") || trimmed.contains("明晚")) && hour < 12) {
+                        hour += 12;
+                    } else {
+                        hour = applyMeridiem(hour, meridiem);
+                    }
                     cal.set(Calendar.HOUR_OF_DAY, hour);
                     cal.set(Calendar.MINUTE, minute);
                     hasTime = true;

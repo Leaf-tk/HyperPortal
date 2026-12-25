@@ -326,20 +326,80 @@ class AicrNerIntegrationTest {
     }
 
     @Test
-    fun cvlmToSmartSuggestions_filtersThresholdAndMapsActionableScenes() {
-        val detections = listOf(
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.QUESTION, 12, 0.88f, 0f, 0f, 100f, 200f),
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.TRANSLATE, 13, 0.72f, 0f, 0f, 100f, 200f),
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.SCHEDULER, 10, 0.59f, 0f, 0f, 100f, 200f), // below 0.6
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.ANIMAL, 1, 0.91f, 0f, 0f, 100f, 200f),
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.PERSON, 3, 0.95f, 0f, 0f, 100f, 200f), // ignored
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.IMAGE, 0, 0.99f, 0f, 0f, 100f, 200f), // ignored
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.ID, 6, 0.95f, 0f, 0f, 100f, 200f), // ignored
-            CvlmSceneDetector.VisualDetection(CvlmSceneDetector.VisualScene.QUESTION, 12, 0.65f, 10f, 10f, 50f, 50f), // duplicate
+    fun adaptiveAppLink_upgradesBareHttpDomainToHttpsForGithub() {
+        val probe = object : SmartActionMatcher.PackageProbe {
+            override fun isPackageInstalled(packageName: String?): Boolean = packageName == "com.github.android"
+            override fun resolveViewPackages(uri: String?): List<String> = when {
+                uri == "http://example.com" || uri == "https://example.com" -> listOf("mark.via")
+                uri != null && uri.startsWith("https://github.com/") -> listOf("com.github.android", "mark.via")
+                uri != null && uri.startsWith("http://github.com/") -> listOf("mark.via")
+                else -> emptyList()
+            }
+            override fun resolveOpenActivity(uri: String?, packageName: String?): String? =
+                if (packageName == "com.github.android") "com.github.android.DeepLinkAliasActivityApi35" else null
+            override fun resolveDefaultBrowser(): String = "mark.via"
+            override fun resolveDefaultDialer(): String = "com.android.contacts"
+            override fun resolveDefaultMail(): String = "com.android.email"
+            override fun getAppLabel(packageName: String?): String =
+                if (packageName == "com.github.android") "GitHub" else packageName.orEmpty()
+        }
+        val rules = sampleRules()
+
+        val result = SmartActionMatcher.matchScreenRecPrecise("github.com/Leaf-233/ohmyAES", rules, probe)
+        assertNotNull(result)
+        assertEquals("app_link", result!!.scenario)
+        assertEquals("com.github.android", result.packageName)
+        assertEquals("打开GitHub", result.label)
+        assertEquals("https://github.com/Leaf-233/ohmyAES", result.targetUri)
+        assertEquals("com.github.android.DeepLinkAliasActivityApi35", result.activityName)
+    }
+
+    @Test
+    fun matchScreenRecPrecise_keepsTier1PrecisionAndRejectsAddressFallbackAndNoise() {
+        val probe = FakeProbe()
+        val rules = sampleRules()
+
+        // Positive cases: email, hotline, phone, schedule, strict express, real airline flight, train
+        assertEquals("email", SmartActionMatcher.matchScreenRecPrecise("user@company.com", rules, probe)?.scenario)
+        assertEquals("tel:10086", SmartActionMatcher.matchScreenRecPrecise("10086", rules, probe)?.targetUri)
+        assertEquals("tel:12306", SmartActionMatcher.matchScreenRecPrecise("12306", rules, probe)?.targetUri)
+        assertEquals("tel:95533", SmartActionMatcher.matchScreenRecPrecise("95533", rules, probe)?.targetUri)
+        assertEquals("tel:13800138000", SmartActionMatcher.matchScreenRecPrecise("138-0013-8000", rules, probe)?.targetUri)
+
+        val tonight = SmartActionMatcher.matchScreenRecPrecise("今晚8点半聚餐", rules, probe)
+        assertNotNull(tonight)
+        assertEquals("schedule", tonight!!.scenario)
+        val millis = tonight.targetUri.removePrefix("schedule://").substringBefore('?').toLong()
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+        assertEquals(20, cal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(30, cal.get(java.util.Calendar.MINUTE))
+
+        assertEquals("schedule", SmartActionMatcher.matchScreenRecPrecise("明天下午3点开会", rules, probe)?.scenario)
+        assertEquals("schedule", SmartActionMatcher.matchScreenRecPrecise("12月28日 14:00", rules, probe)?.scenario)
+        assertEquals("express", SmartActionMatcher.matchScreenRecPrecise("SF1234567890123", rules, probe)?.scenario)
+        assertEquals("flight", SmartActionMatcher.matchScreenRecPrecise("CA1234", rules, probe)?.scenario)
+        assertEquals("train", SmartActionMatcher.matchScreenRecPrecise("G1234", rules, probe)?.scenario)
+        assertEquals("train", SmartActionMatcher.matchScreenRecPrecise("车次：D2234", rules, probe)?.scenario)
+
+        // Rejected cases: addresses (strictly INerService-only), exam text, past comments, bogus codes
+        val rejected = listOf(
+            "北京市海淀区中关村大街1号",
+            "西北大学《数字电路》2022-2023学年",
+            "1. 在数字电路中，最基本的逻辑运算是什么？",
+            "4. 在数字电路中，以下哪个器件不是存储器件？",
+            "昨天 22:49",
+            "2天前",
+            "03-20",
+            "A1234",
+            "X999",
+            "我今天差点迟到了",
         )
-        val suggestions = CvlmSceneDetector.toSmartSuggestions(detections)
-        assertEquals(listOf("解答题目", "翻译图片", "识物 · 动物"), suggestions.map { it.label })
-        assertEquals(listOf("screenrec://visual/question", "screenrec://visual/translate", "screenrec://visual/search"), suggestions.map { it.targetUri })
+        for (sample in rejected) {
+            assertNull(
+                "expected null from matchScreenRecPrecise for: $sample",
+                SmartActionMatcher.matchScreenRecPrecise(sample, rules, probe),
+            )
+        }
     }
 
     @Test

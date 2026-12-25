@@ -796,8 +796,6 @@ class ScreenRecMenuOverlay(context: Context) : FrameLayout(context) {
         val rows = ArrayList<View>()
         for (match in screenSmartSuggestions) {
             val symbol = when (match.scenario) {
-                "question", "visual_receipt", "visual_search" -> MiuixIcons.Symbol.AiScan
-                "visual_translate" -> MiuixIcons.Symbol.Translate
                 "schedule" -> MiuixIcons.Symbol.Schedule
                 "email" -> MiuixIcons.Symbol.Email
                 "app_link", "url" -> MiuixIcons.Symbol.OpenWithOtherApp

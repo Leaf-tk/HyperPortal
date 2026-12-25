@@ -56,8 +56,6 @@ class ScreenRecognitionActivity : Activity() {
     private var frozenBitmap: Bitmap? = null
     private var ocrRequest: AicrOcrClient.Request? = null
     private var nerRequest: AicrNerClient.Request? = null
-    private var cvlmRequest: CvlmSceneDetector.Request? = null
-    private var cvlmSuggestions: List<SmartActionMatcher.MatchResult> = emptyList()
     private var lastNerInputText: String? = null
     private var activeDoc: ScreenRecDocument = ScreenRecDocument.empty()
     private var lastAnchor: RectF? = null
@@ -297,7 +295,7 @@ class ScreenRecognitionActivity : Activity() {
                         hasVisibleTextContrast(bitmap, line.bounds)
                 }
                 val doc = ScreenRecDocument.buildFromViewLines(filteredLines) { text ->
-                    SmartActionMatcher.matchLinksAndRulesOnly(text, smartRules, packageProbe)
+                    SmartActionMatcher.matchScreenRecPrecise(text, smartRules, packageProbe)
                 }
                 val filteredPairs = snapshot.imageRects.mapIndexedNotNull { idx, r ->
                     if (r.centerY > safeTopPx && r.centerY < safeBottomPx) {
@@ -375,7 +373,7 @@ class ScreenRecognitionActivity : Activity() {
                 bgExecutor.execute {
                     val builtOcrDoc = if (result != null && result.lines.isNotEmpty()) {
                         val fullDoc = ScreenRecDocument.buildFromOcr(result) { text ->
-                            SmartActionMatcher.matchLinksAndRulesOnly(text, smartRules, packageProbe)
+                            SmartActionMatcher.matchScreenRecPrecise(text, smartRules, packageProbe)
                         }
                         // Drop accidental status-bar / gesture-bar OCR hits (e.g. top-left clock).
                         val filteredLines = fullDoc.lines.filter { line ->
@@ -434,17 +432,6 @@ class ScreenRecognitionActivity : Activity() {
                     canvasView.setQrHits(hits)
                 }
                 updateRecognitionDoneState()
-            }
-        }
-
-        // Stage 2c: Parallel on-device CVLM-DLA.mnn visual scene detection (zero APK bloat)
-        cvlmRequest?.cancel()
-        cvlmRequest = CvlmSceneDetector.detect(applicationContext, bitmap) { detections ->
-            if (isDestroyed || isFinishing) return@detect
-            val mapped = CvlmSceneDetector.toSmartSuggestions(detections)
-            if (mapped != cvlmSuggestions) {
-                cvlmSuggestions = mapped
-                menuOverlay.setScreenSmartSuggestions(extractScreenSmartSuggestions(activeDoc))
             }
         }
     }
@@ -512,21 +499,13 @@ class ScreenRecognitionActivity : Activity() {
         val out = ArrayList<SmartActionMatcher.MatchResult>()
         val seenUris = HashSet<String>()
         val seenLabels = HashSet<String>()
-        for (visual in cvlmSuggestions) {
-            val uriKey = "${visual.type}:${visual.targetUri ?: visual.label}"
-            val labelKey = "${visual.type}:${visual.label}"
-            if (seenUris.add(uriKey) && seenLabels.add(labelKey)) {
-                out.add(visual)
-                if (out.size >= 4) return out
-            }
-        }
         val candidates = doc.entities
             .filter { e -> e.matchResult != null && e.bounds.centerY > safeTopPx && e.bounds.centerY < safeBottomPx }
             .sortedBy { e ->
                 when (e.matchResult?.scenario) {
-                    "question" -> -1
                     "schedule" -> 0
                     "app_link" -> 1
+                    "cloud_rule" -> 1
                     "url" -> 2
                     "express" -> 3
                     "train" -> 4
@@ -546,6 +525,9 @@ class ScreenRecognitionActivity : Activity() {
                 if (out.size >= 4) break
             }
         }
+        if (out.isNotEmpty()) {
+            PortalLog.i(TAG, "suggestions=${out.map { "${it.scenario}:${it.label}:${it.packageName}" }}")
+        }
         return out
     }
 
@@ -554,7 +536,7 @@ class ScreenRecognitionActivity : Activity() {
         if (trimmed.length < 3) return null
         canvasView.getMatchingEntityForSelection()?.let { return it.result }
         return try {
-            SmartActionMatcher.matchLinksAndRulesOnly(trimmed, smartRules, packageProbe)
+            SmartActionMatcher.matchScreenRecPrecise(trimmed, smartRules, packageProbe)
         } catch (_: Throwable) {
             null
         }
@@ -681,25 +663,7 @@ class ScreenRecognitionActivity : Activity() {
         }
 
         override fun onSmartAction(match: SmartActionMatcher.MatchResult) {
-            when (match.targetUri) {
-                "screenrec://visual/question" -> {
-                    val allText = canvasView.getAllRecognizedText().trim()
-                    if (allText.isNotBlank() && ScreenRecActionExecutor.isAskXiaoAiAvailable(this@ScreenRecognitionActivity)) {
-                        ScreenRecActionExecutor.askXiaoAiText(
-                            this@ScreenRecognitionActivity,
-                            "请解答以下题目：\n" + allText.take(1200),
-                        )
-                    } else {
-                        onDockAskAi()
-                    }
-                }
-                "screenrec://visual/translate" -> onDockTranslate()
-                "screenrec://visual/scheduler",
-                "screenrec://visual/receipt",
-                -> onDockAskAi()
-                "screenrec://visual/search" -> onDockVisualSearch()
-                else -> ScreenRecActionExecutor.executeSmartMatch(this@ScreenRecognitionActivity, match)
-            }
+            ScreenRecActionExecutor.executeSmartMatch(this@ScreenRecognitionActivity, match)
         }
 
         override fun onClearSelection() {
@@ -936,8 +900,6 @@ class ScreenRecognitionActivity : Activity() {
         ocrRequest = null
         nerRequest?.cancel()
         nerRequest = null
-        cvlmRequest?.cancel()
-        cvlmRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)
         // Clear fallback flags so fade-out reveals the live underlying app directly.
         window.clearFlags(
@@ -988,12 +950,12 @@ class ScreenRecognitionActivity : Activity() {
         ocrRequest = null
         nerRequest?.cancel()
         nerRequest = null
-        cvlmRequest?.cancel()
-        cvlmRequest = null
         LivePhotoDownloadManager.cancelSession(sessionToken)
         ScreenCaptureSessionStore.clearObserver(sessionToken)
         bgExecutor.shutdownNow()
-        canvasView.release()
+        if (::canvasView.isInitialized) {
+            canvasView.release()
+        }
         frozenBitmap?.let {
             if (!it.isRecycled) it.recycle()
         }

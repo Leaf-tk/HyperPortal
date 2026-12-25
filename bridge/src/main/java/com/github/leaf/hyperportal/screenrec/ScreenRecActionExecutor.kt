@@ -406,20 +406,6 @@ object ScreenRecActionExecutor {
             safeStart(context, calIntent, "无法打开日历")
             return
         }
-        if (match.type == SmartActionMatcher.TYPE_ASK_AI) {
-            val prompt = uri.getQueryParameter("prompt")?.trim().orEmpty()
-            if (prompt.isNotEmpty()) {
-                if (isAskXiaoAiAvailable(context)) {
-                    askXiaoAiText(context, prompt)
-                } else {
-                    val query = prompt
-                        .removePrefix("请解答以下题目：\n")
-                        .removePrefix("请解答这道题：\n")
-                    searchText(context, query)
-                }
-            }
-            return
-        }
         val intent = when (match.type) {
             SmartActionMatcher.TYPE_DIAL -> Intent(Intent.ACTION_DIAL, uri)
             SmartActionMatcher.TYPE_MAIL -> Intent(Intent.ACTION_SENDTO, uri)

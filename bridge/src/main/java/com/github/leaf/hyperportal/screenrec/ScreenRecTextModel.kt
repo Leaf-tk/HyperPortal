@@ -498,10 +498,10 @@ class ScreenRecDocument(
                 )
             }
 
-            // 2. Per-line ShortX link/rule check (semantics come from AICR INerService + CVLM-DLA).
+            // 2. Per-line ShortX link/rule + precise local check (addresses stay strictly on AICR INerService).
             for (line in lines) {
                 val trimmed = line.text.trim()
-                if (trimmed.length < 4 || isUiNoiseEntityText(trimmed)) continue
+                if (trimmed.length < 3 || isUiNoiseEntityText(trimmed)) continue
                 val match = smartMatcher(trimmed) ?: continue
                 val span = resolveEntitySpanBounds(line, match)
                 if (match.type == SmartActionMatcher.TYPE_SCHEDULE &&
@@ -581,7 +581,7 @@ class ScreenRecDocument(
                 }
                 val lineIdx = lines.size
                 lines.add(RecLine(lineIdx, vl.paragraphIndex, text, vl.bounds, chars, isParaEnd))
-                if (text.length >= 4 && !isUiNoiseEntityText(text)) {
+                if (text.length >= 3 && !isUiNoiseEntityText(text)) {
                     val match = smartMatcher(text)
                     if (match != null) {
                         val builtLine = lines[lineIdx]

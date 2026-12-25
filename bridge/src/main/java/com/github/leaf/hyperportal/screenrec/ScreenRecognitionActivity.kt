@@ -477,11 +477,14 @@ class ScreenRecognitionActivity : Activity() {
                 PortalLog.i(TAG, "NER unavailable/failed: ${error.message}")
                 return@extractForScreenRecognition
             }
-            if (entities.isNullOrEmpty()) return@extractForScreenRecognition
             bgExecutor.execute {
-                val enriched = doc.withNerEntities(entities) { ner ->
+                val enriched = doc.withNerEntities(
+                    entities ?: emptyList(),
+                    nerSucceeded = true,
+                ) { ner ->
                     SmartActionMatcher.matchNerEntity(ner.type, ner.text, smartRules, packageProbe)
                 }
+                if (enriched.entities == doc.entities) return@execute
                 mainHandler.post {
                     if (isDestroyed || isFinishing || activeDoc !== doc) return@post
                     activeDoc = enriched
@@ -494,11 +497,21 @@ class ScreenRecognitionActivity : Activity() {
 
     private fun extractScreenSmartSuggestions(doc: ScreenRecDocument): List<SmartActionMatcher.MatchResult> {
         val out = ArrayList<SmartActionMatcher.MatchResult>()
-        val seen = HashSet<String>()
+        val seenUris = HashSet<String>()
+        val seenLabels = HashSet<String>()
+        val visibleLines = doc.lines
+            .filter { line -> line.bounds.centerY > safeTopPx && line.bounds.centerY < safeBottomPx }
+            .map { it.text }
+        SmartActionMatcher.detectScreenQuestionScene(visibleLines)?.let { question ->
+            seenUris.add("${question.type}:${question.targetUri ?: question.label}")
+            seenLabels.add("${question.type}:${question.label}")
+            out.add(question)
+        }
         val candidates = doc.entities
             .filter { e -> e.matchResult != null && e.bounds.centerY > safeTopPx && e.bounds.centerY < safeBottomPx }
             .sortedBy { e ->
                 when (e.matchResult?.scenario) {
+                    "question" -> -1
                     "schedule" -> 0
                     "app_link" -> 1
                     "url" -> 2
@@ -513,8 +526,9 @@ class ScreenRecognitionActivity : Activity() {
             }
         for (e in candidates) {
             val m = e.matchResult ?: continue
-            val key = "${m.type}:${m.targetUri ?: m.label}"
-            if (seen.add(key)) {
+            val uriKey = "${m.type}:${m.targetUri ?: m.label}"
+            val labelKey = "${m.type}:${m.label}"
+            if (seenUris.add(uriKey) && seenLabels.add(labelKey)) {
                 out.add(m)
                 if (out.size >= 4) break
             }
@@ -528,6 +542,7 @@ class ScreenRecognitionActivity : Activity() {
         canvasView.getMatchingEntityForSelection()?.let { return it.result }
         return try {
             SmartActionMatcher.match(trimmed, smartRules, packageProbe)
+                ?: SmartActionMatcher.matchSelectedQuestion(trimmed)
         } catch (_: Throwable) {
             null
         }

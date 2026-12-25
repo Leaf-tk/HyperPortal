@@ -33,6 +33,7 @@ public final class SmartActionMatcher {
     public static final String TYPE_DIAL = "dial";
     public static final String TYPE_MAIL = "mail";
     public static final String TYPE_SCHEDULE = "schedule";
+    public static final String TYPE_ASK_AI = "ask_ai";
 
     private static final String EXTRACTION_TOKEN = "Extractioncode:";
     private static final String CODE_DELIMITER = " 提取码:";
@@ -47,9 +48,21 @@ public final class SmartActionMatcher {
     private static final Pattern PHONE_PATTERN = Pattern.compile(
             "^[+]?[0-9][0-9\\s\\-()]{5,19}$");
     private static final Pattern ADDRESS_REGION = Pattern.compile("[省市区县]");
-    private static final Pattern ADDRESS_ROAD = Pattern.compile("[路街道镇乡村]");
-    private static final Pattern ADDRESS_NUMBER = Pattern.compile("[号弄栋楼室]");
-    private static final Pattern ADDRESS_BUILDING = Pattern.compile("[大厦广场小区园区花园公寓中心]");
+    private static final Pattern ADDRESS_ROAD = Pattern.compile(
+            "(?:(?<![电思套网线短通回道公铁管笔门水高])路|街道|大街|大道|胡同|巷|镇|乡|村)");
+    private static final Pattern ADDRESS_NUMBER = Pattern.compile(
+            "(?:\\d+|[一二三四五六七八九十百]+)\\s*[号弄栋楼单元层室座]");
+    private static final Pattern ADDRESS_BUILDING = Pattern.compile(
+            "(?:大厦|广场|小区|园区|花园|公寓|中心|写字楼|商业街|购物中心|地铁站|火车站|机场)");
+    private static final Pattern NUMBERED_ITEM_PREFIX = Pattern.compile("^\\d+\\s*[.、)）]");
+    private static final Pattern QUESTION_OPTION_LINE = Pattern.compile(
+            "^(?:[A-Da-d]\\s*[.、:：)）]|[(（][A-Da-d][)）])\\s*\\S+");
+    private static final Pattern EXAM_HEADER_CUE = Pattern.compile(
+            "(?:试卷|试题|期末|期中|模拟题|练习题|习题|单项选择题|多项选择题|选择题|填空题|判断题|简答题|计算题|解答题|问答题|每题\\s*\\d+\\s*分|总分|得分|题号)");
+    private static final Pattern QUESTION_STEM_PREFIX = Pattern.compile("^\\d+\\s*[.、)）]\\s*.{4,}");
+    private static final Pattern QUESTION_STEM_CUE = Pattern.compile(
+            "(?:[?？]|[（(]\\s*[)）]?|以下哪个|下列|什么是|为什么|属于|不属于|正确的是|错误的是|计算|求证|已知|答案)");
+    private static final int MAX_QUESTION_PROMPT_CHARS = 1200;
     private static final Pattern SCHEDULE_FULL_DATE = Pattern.compile(
             "(?:(\\d{4})\\s*[年\\-/\\.]\\s*)?(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*[日号]?");
     private static final Pattern SCHEDULE_SLASH_DATE = Pattern.compile(
@@ -971,6 +984,14 @@ public final class SmartActionMatcher {
         if (value.length() < 4 || value.length() > 160) {
             return false;
         }
+        if (value.indexOf('?') >= 0 || value.indexOf('？') >= 0
+                || value.indexOf('《') >= 0 || value.indexOf('》') >= 0
+                || value.indexOf('“') >= 0 || value.indexOf('”') >= 0
+                || value.indexOf('；') >= 0 || value.indexOf(';') >= 0
+                || value.indexOf('。') >= 0
+                || NUMBERED_ITEM_PREFIX.matcher(value).find()) {
+            return false;
+        }
         int signals = 0;
         if (ADDRESS_REGION.matcher(value).find()) signals++;
         if (ADDRESS_ROAD.matcher(value).find()) signals++;
@@ -980,6 +1001,115 @@ public final class SmartActionMatcher {
             signals++;
         }
         return signals >= 2;
+    }
+
+    /**
+     * Detects exam / quiz / homework scenes at the whole-screen level (analogous to Super XiaoAi's
+     * {@code IMAGE_QUESTION} tip bubble) and returns a screen-level {@link #TYPE_ASK_AI} suggestion.
+     */
+    public static MatchResult detectScreenQuestionScene(List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return null;
+        }
+        int optionCount = 0;
+        int examHeaderHits = 0;
+        int questionStemHits = 0;
+        List<String> collected = new ArrayList<>();
+        for (String raw : lines) {
+            if (raw == null) continue;
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            boolean isOption = QUESTION_OPTION_LINE.matcher(line).find();
+            boolean isHeader = EXAM_HEADER_CUE.matcher(line).find();
+            boolean isStem = QUESTION_STEM_PREFIX.matcher(line).find()
+                    && QUESTION_STEM_CUE.matcher(line).find();
+            if (isOption) optionCount++;
+            if (isHeader) examHeaderHits++;
+            if (isStem) questionStemHits++;
+            if (isHeader || isStem || isOption) {
+                collected.add(line);
+            }
+        }
+        boolean matched = optionCount >= 3
+                || (optionCount >= 2 && (examHeaderHits >= 1 || questionStemHits >= 1))
+                || (examHeaderHits >= 1 && questionStemHits >= 1)
+                || questionStemHits >= 2;
+        if (!matched) {
+            return null;
+        }
+        StringBuilder body = new StringBuilder();
+        for (String line : collected) {
+            if (body.length() > 0) body.append('\n');
+            if (body.length() + line.length() > MAX_QUESTION_PROMPT_CHARS) {
+                int remain = MAX_QUESTION_PROMPT_CHARS - body.length();
+                if (remain > 0) {
+                    body.append(line, 0, remain);
+                }
+                break;
+            }
+            body.append(line);
+        }
+        String prompt = "请解答以下题目：\n" + body;
+        String encoded = URLEncoder.encode(prompt, StandardCharsets.UTF_8);
+        return new MatchResult(
+                TYPE_ASK_AI,
+                "question",
+                "解答题目",
+                null,
+                null,
+                "askai://question?prompt=" + encoded,
+                null,
+                "question"
+        );
+    }
+
+    /**
+     * Detects when a user's selected text span looks like a single quiz/exam question.
+     */
+    public static MatchResult matchSelectedQuestion(String selectedText) {
+        if (selectedText == null) {
+            return null;
+        }
+        String trimmed = selectedText.trim();
+        if (trimmed.length() < 8) {
+            return null;
+        }
+        String[] rawLines = trimmed.split("\\r?\\n");
+        List<String> lines = new ArrayList<>(rawLines.length);
+        boolean hasStemOrOption = false;
+        boolean hasQuestionCue = false;
+        for (String raw : rawLines) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            lines.add(line);
+            if (QUESTION_STEM_PREFIX.matcher(line).find()
+                    || QUESTION_OPTION_LINE.matcher(line).find()
+                    || EXAM_HEADER_CUE.matcher(line).find()) {
+                hasStemOrOption = true;
+            }
+            if (QUESTION_STEM_CUE.matcher(line).find()) {
+                hasQuestionCue = true;
+            }
+        }
+        boolean matched = detectScreenQuestionScene(lines) != null
+                || (hasStemOrOption && hasQuestionCue);
+        if (!matched) {
+            return null;
+        }
+        String body = trimmed.length() > MAX_QUESTION_PROMPT_CHARS
+                ? trimmed.substring(0, MAX_QUESTION_PROMPT_CHARS) : trimmed;
+        String prompt = "请解答这道题：\n" + body;
+        String encoded = URLEncoder.encode(prompt, StandardCharsets.UTF_8);
+        return new MatchResult(
+                TYPE_ASK_AI,
+                "question",
+                "解答题目",
+                null,
+                null,
+                "askai://question?prompt=" + encoded,
+                null,
+                "question"
+        );
     }
 
     private static String resolveRuleLabel(SmartRuleStore.Rule rule,

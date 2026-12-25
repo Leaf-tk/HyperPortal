@@ -263,9 +263,10 @@ class ScreenRecDocument(
      */
     fun withNerEntities(
         nerEntities: List<AicrNerEntity>,
+        nerSucceeded: Boolean = false,
         nerMatcher: (AicrNerEntity) -> SmartActionMatcher.MatchResult?,
     ): ScreenRecDocument {
-        if (lines.isEmpty() || nerEntities.isEmpty()) return this
+        if (lines.isEmpty() || (!nerSucceeded && nerEntities.isEmpty())) return this
 
         val lineStarts = IntArray(lines.size)
         var offset = 0
@@ -333,8 +334,11 @@ class ScreenRecDocument(
             )
         }
 
-        // 3. Keep remaining non-overlapping fallback entities.
+        // 3. Keep remaining non-overlapping fallback entities (let successful NER supersede weak regex addresses).
         for (existing in entities) {
+            if (nerSucceeded && existing.matchResult?.ruleName == "address") {
+                continue
+            }
             addEntityIfUnique(mergedEntities, seen, existing)
         }
 

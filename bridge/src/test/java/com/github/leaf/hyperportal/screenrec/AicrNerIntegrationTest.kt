@@ -288,4 +288,110 @@ class AicrNerIntegrationTest {
         assertEquals(1, enriched.entities.size)
         assertEquals("flight", enriched.entities[0].matchResult?.scenario)
     }
+
+    @Test
+    fun examPaperLines_doNotTriggerAddressFallback_andDetectQuestionScene() {
+        val probe = FakeProbe()
+        val rules = sampleRules()
+        val examLines = listOf(
+            "西北大学《数字电路》2022-2023学年",
+            "第一学期期末试卷",
+            "题号",
+            "一、单项选择题（每题2分，共20分）",
+            "1. 在数字电路中，最基本的逻辑运算是什么？",
+            "A. 与（AND）",
+            "B. 或（OR）",
+            "C. 非（NOT）",
+            "D. 异或（XOR）",
+            "4. 在数字电路中，以下哪个器件不是存储器件？",
+            "6. 以下哪个不是数字电路中的计数器类型？（",
+            "输入信号",
+        )
+        for (line in examLines) {
+            assertNull("unexpected match for: $line", SmartActionMatcher.match(line, rules, probe))
+        }
+
+        val question = SmartActionMatcher.detectScreenQuestionScene(examLines)
+        assertNotNull(question)
+        assertEquals(SmartActionMatcher.TYPE_ASK_AI, question!!.type)
+        assertEquals("解答题目", question.label)
+        assertEquals("question", question.scenario)
+        assertNull(question.copyText)
+        assertTrue(question.targetUri.startsWith("askai://question?prompt="))
+
+        // Normal social feed / chat lines must not trigger question mode.
+        assertNull(
+            SmartActionMatcher.detectScreenQuestionScene(
+                listOf("今天天气真好", "重庆我太想去了", "2天前 广东 回复", "展开20条回复"),
+            ),
+        )
+    }
+
+    @Test
+    fun matchSelectedQuestion_detectsSingleQuizAndRejectsPlainText() {
+        val selected = SmartActionMatcher.matchSelectedQuestion(
+            "4. 在数字电路中，以下哪个器件不是存储器件？\nA. RAM\nB. ROM\nC. 计数器\nD. 寄存器",
+        )
+        assertNotNull(selected)
+        assertEquals(SmartActionMatcher.TYPE_ASK_AI, selected!!.type)
+        assertEquals("解答题目", selected.label)
+        assertNull(selected.copyText)
+
+        assertNull(SmartActionMatcher.matchSelectedQuestion("你好世界"))
+        assertNull(SmartActionMatcher.matchSelectedQuestion("今天下午两点一起去喝咖啡吧"))
+    }
+
+    @Test
+    fun withNerEntities_successfulEmptyNerDropsWeakRegexAddressOnly() {
+        val probe = FakeProbe()
+        val rules = sampleRules()
+        val line0 = makeLine(0, "北京市海淀区中关村大街1号", top = 0f)
+        val line1 = makeLine(1, "13800138000", top = 60f)
+        val line2 = makeLine(2, "明天下午3点开会", top = 120f)
+        val line3 = makeLine(3, "https://pan.baidu.com/s/1abc", top = 180f)
+
+        val entities = listOf(
+            RecEntity(
+                "北京市海淀区中关村大街1号",
+                line0.bounds,
+                0,
+                0,
+                13,
+                SmartActionMatcher.MatchResult(SmartActionMatcher.TYPE_URL, "address", "搜索地址", "com.autonavi.minimap", null, "amapuri://search", null, "address"),
+            ),
+            RecEntity(
+                "13800138000",
+                line1.bounds,
+                1,
+                0,
+                11,
+                SmartActionMatcher.MatchResult(SmartActionMatcher.TYPE_DIAL, "phone", "拨打电话", "com.android.contacts", null, "tel:13800138000", null, "phone"),
+            ),
+            RecEntity(
+                "明天下午3点开会",
+                line2.bounds,
+                2,
+                0,
+                8,
+                SmartActionMatcher.MatchResult(SmartActionMatcher.TYPE_SCHEDULE, "schedule", "智能日程", null, null, "schedule://1", null, "schedule"),
+            ),
+            RecEntity(
+                "https://pan.baidu.com/s/1abc",
+                line3.bounds,
+                3,
+                0,
+                28,
+                SmartActionMatcher.MatchResult(SmartActionMatcher.TYPE_URL, "百度网盘", "打开百度网盘", "com.baidu.netdisk", null, "bdnetdisk://s", null, "cloud_rule"),
+            ),
+        )
+        val enriched = ScreenRecDocument(listOf(line0, line1, line2, line3), entities)
+            .withNerEntities(emptyList(), nerSucceeded = true) { ner ->
+                SmartActionMatcher.matchNerEntity(ner.type, ner.text, rules, probe)
+            }
+        assertEquals(3, enriched.entities.size)
+        assertTrue(enriched.entities.none { it.matchResult?.ruleName == "address" })
+        assertTrue(enriched.entities.any { it.matchResult?.scenario == "phone" })
+        assertTrue(enriched.entities.any { it.matchResult?.scenario == "schedule" })
+        assertTrue(enriched.entities.any { it.matchResult?.scenario == "cloud_rule" })
+    }
 }

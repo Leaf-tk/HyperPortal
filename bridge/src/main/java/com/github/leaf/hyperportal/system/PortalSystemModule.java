@@ -187,6 +187,11 @@ public final class PortalSystemModule {
     private static volatile boolean sScreenRecNavDoubleClick = false;
     private static volatile long sLastNavScreenRecTriggerMs = 0L;
     private static volatile boolean sNavGestureHookInstalled = false;
+    private static volatile boolean sScreenRecBackDoubleTap = false;
+    private static volatile boolean sScreenRecBackTripleTap = false;
+    private static volatile long sLastBackTapScreenRecTriggerMs = 0L;
+    private static volatile boolean sBackTapGestureHookInstalled = false;
+    private static final long BACK_TAP_DEBOUNCE_MS = 600L;
     private static volatile boolean sLoggedGateOverride = false;
     private static volatile Object sWms;
     private static volatile String sDragSourcePackage;
@@ -304,6 +309,7 @@ public final class PortalSystemModule {
             installUriGrantWhitelistHook(classLoader);
             installUriGrantGateHook(classLoader);
             installNavGestureHook(classLoader);
+            installBackTapGestureHook(classLoader);
             scheduleInitialConfigLoad();
         } catch (Throwable throwable) {
             log(PortalLog.ERROR, TAG, "installHooks failed", throwable);
@@ -2532,6 +2538,125 @@ public final class PortalSystemModule {
         }
     }
 
+    private static void installBackTapGestureHook(ClassLoader classLoader) {
+        if (sBackTapGestureHookInstalled) return;
+        try {
+            Class<?> shortcutUtils = null;
+            ClassLoader[] candidates = new ClassLoader[] {
+                    classLoader,
+                    ClassLoader.getSystemClassLoader(),
+                    Thread.currentThread().getContextClassLoader()
+            };
+            for (ClassLoader candidate : candidates) {
+                if (candidate == null) continue;
+                try {
+                    shortcutUtils = Class.forName(
+                            "com.miui.server.input.util.ShortCutActionsUtils", false, candidate);
+                    break;
+                } catch (ClassNotFoundException ignored) {
+                }
+            }
+            if (shortcutUtils == null) {
+                log(PortalLog.INFO, TAG, "back tap gesture hook skipped: ShortCutActionsUtils not found");
+                return;
+            }
+            Method target5 = null;
+            Method target4 = null;
+            for (Method method : shortcutUtils.getDeclaredMethods()) {
+                if (!"triggerFunction".equals(method.getName())
+                        || method.getReturnType() != boolean.class) {
+                    continue;
+                }
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 5
+                        && params[0] == String.class
+                        && params[1] == String.class
+                        && params[2] == Bundle.class
+                        && params[3] == boolean.class
+                        && params[4] == String.class) {
+                    target5 = method;
+                } else if (params.length == 4
+                        && params[0] == String.class
+                        && params[1] == String.class
+                        && params[2] == Bundle.class
+                        && params[3] == boolean.class) {
+                    target4 = method;
+                }
+            }
+            Method target = (target5 != null) ? target5 : target4;
+            if (target == null) {
+                log(PortalLog.WARN, TAG, "back tap gesture hook found no matching triggerFunction overload");
+                return;
+            }
+            sXposed.hook(target)
+                    .setId("shortcut-backtap-triggerFunction-" + target.getParameterCount())
+                    .intercept(PortalSystemModule::onShortCutTriggerFunction);
+            sBackTapGestureHookInstalled = true;
+            log(PortalLog.INFO, TAG, "back tap gesture hook installed on " + target);
+        } catch (Throwable t) {
+            log(PortalLog.WARN, TAG, "installBackTapGestureHook failed: " + t);
+        }
+    }
+
+    private static Object onShortCutTriggerFunction(XposedInterface.Chain chain) throws Throwable {
+        if (!sScreenRecBackDoubleTap && !sScreenRecBackTripleTap) {
+            return chain.proceed();
+        }
+        Object arg0 = chain.getArg(0);
+        Object arg1 = chain.getArg(1);
+        String function = (arg0 instanceof String) ? (String) arg0 : null;
+        String action = (arg1 instanceof String) ? (String) arg1 : null;
+        if (!BackTapGesturePolicy.shouldIntercept(
+                function, action, sScreenRecBackDoubleTap, sScreenRecBackTripleTap)) {
+            return chain.proceed();
+        }
+
+        Object thisObj = chain.getThisObject();
+        if (Boolean.FALSE.equals(getField(thisObj, "mIsSystemReady"))) {
+            return chain.proceed();
+        }
+        if (Boolean.TRUE.equals(getField(thisObj, "mIsKidMode"))) {
+            return chain.proceed();
+        }
+
+        Object rawCtx = getField(thisObj, "mContext");
+        Context ctx = (rawCtx instanceof Context) ? (Context) rawCtx : sSystemContext;
+        if (ctx == null) {
+            return chain.proceed();
+        }
+
+        android.app.KeyguardManager km = ctx.getSystemService(android.app.KeyguardManager.class);
+        if (km != null && km.isKeyguardLocked()) {
+            return chain.proceed();
+        }
+        android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
+        if (pm != null && !pm.isInteractive()) {
+            return chain.proceed();
+        }
+
+        int userId = 0;
+        Object rawUserId = getField(thisObj, "mCurrentUserId");
+        if (rawUserId instanceof Integer) {
+            userId = (Integer) rawUserId;
+        } else {
+            Object wms = resolveWindowManagerService();
+            Object wmsUserId = (wms != null) ? getField(wms, "mCurrentUserId") : null;
+            if (wmsUserId instanceof Integer) {
+                userId = (Integer) wmsUserId;
+            }
+        }
+
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!BackTapGesturePolicy.isDebounced(now, sLastBackTapScreenRecTriggerMs, BACK_TAP_DEBOUNCE_MS)) {
+            sLastBackTapScreenRecTriggerMs = now;
+            final int targetUserId = userId;
+            log(PortalLog.INFO, TAG, "intercepted back tap action=" + action
+                    + " origFunction=" + function + " user=" + targetUserId);
+            sScreenRecExecutor.execute(() -> triggerScreenRecFromNavGesture(ctx, targetUserId));
+        }
+        return Boolean.TRUE;
+    }
+
     private static Object onAmsStartService(XposedInterface.Chain chain,
                                             int intentIdx,
                                             String methodName) throws Throwable {
@@ -2901,6 +3026,14 @@ public final class PortalSystemModule {
                             sScreenRecNavDoubleClick = intent.getBooleanExtra("screenrec_nav_double_click", false);
                             log(PortalLog.INFO, TAG, "screenrec nav double click updated: " + sScreenRecNavDoubleClick);
                         }
+                        if (intent.hasExtra("screenrec_back_double_tap")) {
+                            sScreenRecBackDoubleTap = intent.getBooleanExtra("screenrec_back_double_tap", false);
+                            log(PortalLog.INFO, TAG, "screenrec back double tap updated: " + sScreenRecBackDoubleTap);
+                        }
+                        if (intent.hasExtra("screenrec_back_triple_tap")) {
+                            sScreenRecBackTripleTap = intent.getBooleanExtra("screenrec_back_triple_tap", false);
+                            log(PortalLog.INFO, TAG, "screenrec back triple tap updated: " + sScreenRecBackTripleTap);
+                        }
                     }
                 }
             };
@@ -2999,8 +3132,12 @@ public final class PortalSystemModule {
                     log(PortalLog.INFO, TAG, "coloros consume anim queried: " + sColorosConsumeAnim);
                     sScreenRecNavLongPress = res.getBoolean("screenrec_nav_long_press", sScreenRecNavLongPress);
                     sScreenRecNavDoubleClick = res.getBoolean("screenrec_nav_double_click", sScreenRecNavDoubleClick);
-                    log(PortalLog.INFO, TAG, "screenrec nav gestures queried: long="
-                            + sScreenRecNavLongPress + " double=" + sScreenRecNavDoubleClick);
+                    sScreenRecBackDoubleTap = res.getBoolean("screenrec_back_double_tap", sScreenRecBackDoubleTap);
+                    sScreenRecBackTripleTap = res.getBoolean("screenrec_back_triple_tap", sScreenRecBackTripleTap);
+                    log(PortalLog.INFO, TAG, "screenrec gestures queried: navLong="
+                            + sScreenRecNavLongPress + " navDouble=" + sScreenRecNavDoubleClick
+                            + " backDouble=" + sScreenRecBackDoubleTap
+                            + " backTriple=" + sScreenRecBackTripleTap);
                     broadcastConfigSnapshot(ctx);
                 }
             } catch (Throwable ignored) {

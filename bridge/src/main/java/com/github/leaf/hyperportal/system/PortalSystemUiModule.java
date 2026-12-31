@@ -879,6 +879,10 @@ public final class PortalSystemUiModule {
                     prefs.getBoolean("screenrec_nav_long_press", false));
             bundle.putBoolean("screenrec_nav_double_click",
                     prefs.getBoolean("screenrec_nav_double_click", false));
+            bundle.putBoolean("screenrec_back_double_tap",
+                    prefs.getBoolean("screenrec_back_double_tap", false));
+            bundle.putBoolean("screenrec_back_triple_tap",
+                    prefs.getBoolean("screenrec_back_triple_tap", false));
             bundle.putInt("edge_scroll_margin", prefs.getInt("edge_scroll_margin", 86));
             Set<String> blacklist = prefs.getStringSet("gesture_blacklist", null);
             bundle.putStringArrayList("gesture_blacklist",
@@ -1275,6 +1279,14 @@ public final class PortalSystemUiModule {
                 if (bundle.containsKey("screenrec_nav_double_click")) {
                     editor.putBoolean("screenrec_nav_double_click",
                             bundle.getBoolean("screenrec_nav_double_click", false));
+                }
+                if (bundle.containsKey("screenrec_back_double_tap")) {
+                    editor.putBoolean("screenrec_back_double_tap",
+                            bundle.getBoolean("screenrec_back_double_tap", false));
+                }
+                if (bundle.containsKey("screenrec_back_triple_tap")) {
+                    editor.putBoolean("screenrec_back_triple_tap",
+                            bundle.getBoolean("screenrec_back_triple_tap", false));
                 }
                 if (bundle.containsKey("edge_scroll_margin")) {
                     editor.putInt("edge_scroll_margin", bundle.getInt("edge_scroll_margin", 86));

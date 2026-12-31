@@ -115,6 +115,10 @@ object HyperPortalPreferences {
     const val DEFAULT_SCREENREC_NAV_LONG_PRESS = false
     const val KEY_SCREENREC_NAV_DOUBLE_CLICK = "screenrec_nav_double_click"
     const val DEFAULT_SCREENREC_NAV_DOUBLE_CLICK = false
+    const val KEY_SCREENREC_BACK_DOUBLE_TAP = "screenrec_back_double_tap"
+    const val DEFAULT_SCREENREC_BACK_DOUBLE_TAP = false
+    const val KEY_SCREENREC_BACK_TRIPLE_TAP = "screenrec_back_triple_tap"
+    const val DEFAULT_SCREENREC_BACK_TRIPLE_TAP = false
     const val KEY_SCREENREC_OCR_ENABLED = "screenrec_ocr_enabled"
     const val DEFAULT_SCREENREC_OCR_ENABLED = true
 
@@ -209,6 +213,8 @@ object HyperPortalPreferences {
         val targetUsage: Map<String, Int>,
         val screenRecNavLongPress: Boolean = DEFAULT_SCREENREC_NAV_LONG_PRESS,
         val screenRecNavDoubleClick: Boolean = DEFAULT_SCREENREC_NAV_DOUBLE_CLICK,
+        val screenRecBackDoubleTap: Boolean = DEFAULT_SCREENREC_BACK_DOUBLE_TAP,
+        val screenRecBackTripleTap: Boolean = DEFAULT_SCREENREC_BACK_TRIPLE_TAP,
     )
 
     fun getPrefs(context: Context): SharedPreferences {
@@ -286,6 +292,14 @@ object HyperPortalPreferences {
             screenRecNavDoubleClick = prefs.getBoolean(
                 KEY_SCREENREC_NAV_DOUBLE_CLICK,
                 DEFAULT_SCREENREC_NAV_DOUBLE_CLICK,
+            ),
+            screenRecBackDoubleTap = prefs.getBoolean(
+                KEY_SCREENREC_BACK_DOUBLE_TAP,
+                DEFAULT_SCREENREC_BACK_DOUBLE_TAP,
+            ),
+            screenRecBackTripleTap = prefs.getBoolean(
+                KEY_SCREENREC_BACK_TRIPLE_TAP,
+                DEFAULT_SCREENREC_BACK_TRIPLE_TAP,
             ),
         )
     }
@@ -556,6 +570,26 @@ object HyperPortalPreferences {
         notifyChanged(context)
     }
 
+    fun getScreenRecBackDoubleTap(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_BACK_DOUBLE_TAP, DEFAULT_SCREENREC_BACK_DOUBLE_TAP)
+
+    fun setScreenRecBackDoubleTap(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_BACK_DOUBLE_TAP, enabled)
+        }
+        notifyChanged(context)
+    }
+
+    fun getScreenRecBackTripleTap(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_SCREENREC_BACK_TRIPLE_TAP, DEFAULT_SCREENREC_BACK_TRIPLE_TAP)
+
+    fun setScreenRecBackTripleTap(context: Context, enabled: Boolean) {
+        getPrefs(context).edit {
+            putBoolean(KEY_SCREENREC_BACK_TRIPLE_TAP, enabled)
+        }
+        notifyChanged(context)
+    }
+
     fun getScreenRecOcrEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_SCREENREC_OCR_ENABLED, DEFAULT_SCREENREC_OCR_ENABLED)
 
@@ -655,6 +689,8 @@ object HyperPortalPreferences {
             intent.putExtra(KEY_ENABLE_SMART_RECOGNIZE, cfg.enableSmartRecognize)
             intent.putExtra(KEY_SCREENREC_NAV_LONG_PRESS, cfg.screenRecNavLongPress)
             intent.putExtra(KEY_SCREENREC_NAV_DOUBLE_CLICK, cfg.screenRecNavDoubleClick)
+            intent.putExtra(KEY_SCREENREC_BACK_DOUBLE_TAP, cfg.screenRecBackDoubleTap)
+            intent.putExtra(KEY_SCREENREC_BACK_TRIPLE_TAP, cfg.screenRecBackTripleTap)
             intent.putStringArrayListExtra("gesture_blacklist", ArrayList(cfg.blacklist))
             intent.putStringArrayListExtra("target_pinned", ArrayList(cfg.pinnedTargetKeys))
             intent.putStringArrayListExtra("target_order", ArrayList(cfg.pinnedTargetOrder))

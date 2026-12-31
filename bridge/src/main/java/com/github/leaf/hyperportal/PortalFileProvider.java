@@ -140,6 +140,14 @@ public class PortalFileProvider extends ContentProvider {
                     HyperPortalPreferences.KEY_SCREENREC_NAV_DOUBLE_CLICK,
                     cfg.getScreenRecNavDoubleClick()
             );
+            bundle.putBoolean(
+                    HyperPortalPreferences.KEY_SCREENREC_BACK_DOUBLE_TAP,
+                    cfg.getScreenRecBackDoubleTap()
+            );
+            bundle.putBoolean(
+                    HyperPortalPreferences.KEY_SCREENREC_BACK_TRIPLE_TAP,
+                    cfg.getScreenRecBackTripleTap()
+            );
             StringBuilder usage = new StringBuilder();
             for (java.util.Map.Entry<String, Integer> entry : cfg.getTargetUsage().entrySet()) {
                 if (usage.length() > 0) usage.append('\n');

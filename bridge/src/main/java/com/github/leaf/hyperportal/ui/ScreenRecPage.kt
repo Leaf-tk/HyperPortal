@@ -69,6 +69,18 @@ fun ScreenRecPage(bottomPadding: Dp) {
     var sysNavDoubleClick by remember {
         mutableStateOf(readSecureSetting(context, "NavDoubleClick"))
     }
+    var backDoubleTapEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecBackDoubleTap(context))
+    }
+    var backTripleTapEnabled by remember {
+        mutableStateOf(HyperPortalPreferences.getScreenRecBackTripleTap(context))
+    }
+    var sysBackDoubleTap by remember {
+        mutableStateOf(readBackTapSetting(context, "back_double_tap"))
+    }
+    var sysBackTripleTap by remember {
+        mutableStateOf(readBackTapSetting(context, "back_triple_tap"))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -83,6 +95,10 @@ fun ScreenRecPage(bottomPadding: Dp) {
                 navDoubleClickEnabled = HyperPortalPreferences.getScreenRecNavDoubleClick(context)
                 sysNavLongPress = readSecureSetting(context, "NavLongPress")
                 sysNavDoubleClick = readSecureSetting(context, "NavDoubleClick")
+                backDoubleTapEnabled = HyperPortalPreferences.getScreenRecBackDoubleTap(context)
+                backTripleTapEnabled = HyperPortalPreferences.getScreenRecBackTripleTap(context)
+                sysBackDoubleTap = readBackTapSetting(context, "back_double_tap")
+                sysBackTripleTap = readBackTapSetting(context, "back_triple_tap")
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -181,6 +197,66 @@ fun ScreenRecPage(bottomPadding: Dp) {
                     onClick = {
                         val opened = runCatching {
                             context.startActivity(Intent("com.miui.home.action.navigation_bar_type_settings"))
+                        }.isSuccess
+                        if (!opened) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        item(key = "title_screen_rec_back_tap") {
+            SmallTitle(text = "背部轻敲手势唤醒")
+        }
+        item(key = "card_screen_rec_back_tap") {
+            Card(modifier = Modifier.nextBlock()) {
+                val doubleConfigured = isBackTapConfigured(sysBackDoubleTap)
+                val tripleConfigured = isBackTapConfigured(sysBackTripleTap)
+                val doubleLabel = formatBackTapLabel(sysBackDoubleTap)
+                val tripleLabel = formatBackTapLabel(sysBackTripleTap)
+                SwitchPreference(
+                    title = "背部轻敲两下唤醒",
+                    summary = when {
+                        !doubleConfigured ->
+                            "接管系统「背部轻敲两下」直接触发全屏识别（当前系统未设置，请先在下方系统设置中任选一个非「无」项以启用传感器）"
+                        backDoubleTapEnabled ->
+                            "已接管系统「背部轻敲两下」（系统当前：$doubleLabel），轻敲两下直接触发全屏识别"
+                        else ->
+                            "开启后将接管系统「背部轻敲两下」（系统当前：$doubleLabel）以触发全屏识别"
+                    },
+                    checked = backDoubleTapEnabled,
+                    onCheckedChange = { checked ->
+                        backDoubleTapEnabled = checked
+                        HyperPortalPreferences.setScreenRecBackDoubleTap(context, checked)
+                    },
+                )
+                SwitchPreference(
+                    title = "背部轻敲三下唤醒",
+                    summary = when {
+                        !tripleConfigured ->
+                            "接管系统「背部轻敲三下」直接触发全屏识别（当前系统未设置，请先在下方系统设置中任选一个非「无」项以启用传感器）"
+                        backTripleTapEnabled ->
+                            "已接管系统「背部轻敲三下」（系统当前：$tripleLabel），轻敲三下直接触发全屏识别"
+                        else ->
+                            "开启后将接管系统「背部轻敲三下」（系统当前：$tripleLabel）以触发全屏识别"
+                    },
+                    checked = backTripleTapEnabled,
+                    onCheckedChange = { checked ->
+                        backTripleTapEnabled = checked
+                        HyperPortalPreferences.setScreenRecBackTripleTap(context, checked)
+                    },
+                )
+                ArrowPreference(
+                    title = "打开系统背部轻敲设置",
+                    summary = "先将系统「背部轻敲 → 轻敲两下 / 三下」设为任意非「无」项以启用硬件传感器，再开启上方接管开关（首次启用需重启系统框架生效）",
+                    onClick = {
+                        val opened = runCatching {
+                            context.startActivity(Intent("com.miui.miinput.action.BACK_TAP_SETTINGS"))
+                        }.isSuccess || runCatching {
+                            context.startActivity(Intent("com.miui.miinput.action.GESTURE_SHORTCUT"))
                         }.isSuccess
                         if (!opened) {
                             runCatching {
@@ -297,3 +373,38 @@ private fun readSecureSetting(context: Context, key: String): String = try {
 
 private fun isVoiceAssistGestureBound(raw: String): Boolean =
     raw.isNotEmpty() && !raw.equals("None", ignoreCase = true) && raw.contains("VoiceAssistant", ignoreCase = true)
+
+private fun readBackTapSetting(context: Context, key: String): String {
+    val fromSystem = try {
+        Settings.System.getString(context.contentResolver, key)
+    } catch (_: Throwable) {
+        null
+    }
+    if (!fromSystem.isNullOrBlank()) return fromSystem
+    return try {
+        Settings.Secure.getString(context.contentResolver, key).orEmpty()
+    } catch (_: Throwable) {
+        ""
+    }
+}
+
+private fun isBackTapConfigured(raw: String): Boolean =
+    raw.isNotBlank() && !raw.equals("none", ignoreCase = true)
+
+private fun formatBackTapLabel(raw: String): String = when (raw.trim()) {
+    "launch_xiaoai_screen_identification" -> "小爱识屏"
+    "launch_voice_assistant" -> "超级小爱"
+    "screen_shot" -> "截屏"
+    "launch_camera" -> "启动相机"
+    "launch_control_center" -> "控制中心"
+    "launch_notification_center" -> "通知栏"
+    "mute" -> "静音"
+    "launch_calculator" -> "计算器"
+    "launch_alipay_payment_code" -> "支付宝付款码"
+    "launch_wechat_payment_code" -> "微信付款码"
+    "launch_alipay_scanner" -> "支付宝扫一扫"
+    "launch_wechat_scanner" -> "微信扫一扫"
+    "turn_on_torch" -> "手电筒"
+    "launch_xiaoai_memorize" -> "小爱记忆"
+    else -> raw
+}

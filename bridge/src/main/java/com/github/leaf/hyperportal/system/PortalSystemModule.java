@@ -2612,14 +2612,14 @@ public final class PortalSystemModule {
         }
 
         Object thisObj = chain.getThisObject();
-        if (Boolean.FALSE.equals(getField(thisObj, "mIsSystemReady"))) {
+        if (Boolean.FALSE.equals(getFieldOrNull(thisObj, "mIsSystemReady"))) {
             return chain.proceed();
         }
-        if (Boolean.TRUE.equals(getField(thisObj, "mIsKidMode"))) {
+        if (Boolean.TRUE.equals(getFieldOrNull(thisObj, "mIsKidMode"))) {
             return chain.proceed();
         }
 
-        Object rawCtx = getField(thisObj, "mContext");
+        Object rawCtx = getFieldOrNull(thisObj, "mContext");
         Context ctx = (rawCtx instanceof Context) ? (Context) rawCtx : sSystemContext;
         if (ctx == null) {
             return chain.proceed();
@@ -2635,12 +2635,12 @@ public final class PortalSystemModule {
         }
 
         int userId = 0;
-        Object rawUserId = getField(thisObj, "mCurrentUserId");
+        Object rawUserId = getFieldOrNull(thisObj, "mCurrentUserId");
         if (rawUserId instanceof Integer) {
             userId = (Integer) rawUserId;
         } else {
             Object wms = resolveWindowManagerService();
-            Object wmsUserId = (wms != null) ? getField(wms, "mCurrentUserId") : null;
+            Object wmsUserId = getFieldOrNull(wms, "mCurrentUserId");
             if (wmsUserId instanceof Integer) {
                 userId = (Integer) wmsUserId;
             }
@@ -3539,6 +3539,15 @@ public final class PortalSystemModule {
             }
         }
         throw new NoSuchFieldException(name + " in " + target.getClass());
+    }
+
+    private static Object getFieldOrNull(Object target, String name) {
+        if (target == null) return null;
+        try {
+            return getField(target, name);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

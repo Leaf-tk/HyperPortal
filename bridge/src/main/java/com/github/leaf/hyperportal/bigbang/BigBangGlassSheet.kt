@@ -67,7 +67,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Cut
 import top.yukonga.miuix.kmp.icon.symbol.Edit
-import top.yukonga.miuix.kmp.icon.symbol.Notes
+import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
@@ -83,7 +83,7 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 /**
  * Miuix 0.9.5-rc06 GlassBottomSheet style for text extraction, BigBang word segmentation,
  * and image OCR results. Retains full parity with the classic Smartisan BigBang overlay
- * (tap & swipe word selection, split-to-chars, edit, copy, search, dictionary, translate, share).
+ * (tap & swipe word selection, split-to-chars, edit, copy, search, save to transfer dock, translate, share).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,7 +103,7 @@ internal fun BigBangGlassContent(
     onDone: (String) -> Unit,
     onCopy: (String) -> Unit,
     onSearchWeb: (String) -> Unit,
-    onSearchDict: (String) -> Unit,
+    onSaveToTransferDock: (String) -> Unit,
     onTranslate: (String) -> Unit,
     onShare: (String) -> Unit,
     onSplitSelected: () -> Unit,
@@ -335,10 +335,10 @@ internal fun BigBangGlassContent(
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(
-                                    symbol = MiuixIcons.Symbol.Notes,
-                                    contentDescription = "词典",
+                                    symbol = MiuixIcons.Symbol.Import,
+                                    contentDescription = "存入中转站",
                                     enabled = activeText.isNotBlank(),
-                                    onClick = { onSearchDict(activeText) },
+                                    onClick = { onSaveToTransferDock(activeText) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 SheetActionItem(

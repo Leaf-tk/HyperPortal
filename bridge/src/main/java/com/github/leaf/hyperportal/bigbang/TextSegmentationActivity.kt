@@ -134,7 +134,7 @@ class TextSegmentationActivity : ComponentActivity() {
                     },
                     onCopy = { text -> copyText(text) },
                     onSearchWeb = { text -> openSearch(text, BoomActionHandler.SEARCH_WEB) },
-                    onSearchDict = { text -> openSearch(text, BoomActionHandler.SEARCH_DICTIONARY) },
+                    onSaveToTransferDock = { text -> saveTextToTransferDock(text) },
                     onTranslate = { text -> ScreenRecActionExecutor.translateText(this, text) },
                     onShare = { text -> shareText(text) },
                     onSplitSelected = {
@@ -370,6 +370,16 @@ class TextSegmentationActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, null).apply {
             addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
         })
+    }
+
+    private fun saveTextToTransferDock(text: String) {
+        if (text.isBlank()) return
+        val saveIntent = Intent(TransferDockContract.ACTION_SAVE_TRANSFER_DOCK).apply {
+            setPackage("com.android.systemui")
+            putExtra(TransferDockContract.EXTRA_TEXT, text)
+        }
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+        sendBroadcast(saveIntent, null, options.toBundle())
     }
 
     private fun commitGlassEdit(newText: String) {
